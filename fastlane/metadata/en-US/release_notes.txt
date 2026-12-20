@@ -1,4 +1,3 @@
-A fresh new look with a ⌘K command palette.
-See what Claude Code really lists of your skills in each project, and choose per project how each skill is listed.
-Usage counts and a local security scan for every skill.
-Projects and Plugins pages show skills outside your global folder.
+SkillsMate is now a native app, rebuilt from the ground up in Rust. It opens faster, uses less memory and scrolls smoothly through long lists.
+Drag the window by its top edge, and use the standard Hide, Minimize and Edit menus.
+Recommendations on Discover load reliably right after launch.
