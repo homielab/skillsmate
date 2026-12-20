@@ -100,7 +100,8 @@ pub fn run(state: AppState) {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1180.), px(780.)), cx);
+        let (width, height) = window_size();
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(820.), px(540.))),
@@ -184,4 +185,20 @@ fn app_menus(cx: &mut App) {
             disabled: false,
         },
     ]);
+}
+
+/// The window's starting size. Debug builds take `SKILLSMATE_WINDOW=<w>x<h>`,
+/// for store screenshots at an exact size.
+fn window_size() -> (f32, f32) {
+    let default = (1180., 780.);
+    if !cfg!(debug_assertions) {
+        return default;
+    }
+    std::env::var("SKILLSMATE_WINDOW")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or(default)
 }
