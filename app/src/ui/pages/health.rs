@@ -1,0 +1,366 @@
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::observe;
+use crate::data::actions;
+use crate::data::health::FindingRow;
+use crate::ui::store::Store;
+use crate::ui::theme::{pal, GAP};
+use crate::ui::widgets::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    All,
+    Problems,
+    Warnings,
+    Tips,
+}
+
+impl Level {
+    fn kind(self) -> Option<u8> {
+        match self {
+            Level::All => None,
+            Level::Problems => Some(2),
+            Level::Warnings => Some(1),
+            Level::Tips => Some(4),
+        }
+    }
+}
+
+/// A health finding, with its fix when there is one. Shared with the detail
+/// view.
+pub fn finding_item(
+    f: &FindingRow,
+    show_skill: bool,
+    store: &Entity<Store>,
+    cx: &App,
+) -> AnyElement {
+    let p = pal(cx);
+    let index = f.index;
+    let key = f.key.clone();
+    div()
+        .flex()
+        .items_start()
+        .gap(px(GAP))
+        .py(px(10.))
+        .child(status_mark(f.kind, cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(strong(f.title.clone()))
+                        .when(show_skill && !f.skill.is_empty(), |el| {
+                            let store = store.clone();
+                            el.child(
+                                div()
+                                    .id(("finding-skill", index))
+                                    .px(px(7.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .text_size(px(11.))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.hover))
+                                    .child(format!("{} ›", f.skill))
+                                    .on_click(move |_, _, cx| {
+                                        let key = key.clone();
+                                        store.update(cx, |s, cx| s.open_skill(key, cx))
+                                    }),
+                            )
+                        }),
+                )
+                .child(muted(f.detail.clone(), cx)),
+        )
+        .when(!f.fix_label.is_empty(), |el| {
+            el.child(
+                button(("fix", index), f.fix_label.clone()).on_click(on_store(
+                    store,
+                    move |s, cx| {
+                        s.act(cx, move |st| async move {
+                            actions::prepare_fix(&st, index).await.map(Some)
+                        })
+                    },
+                )),
+            )
+        })
+        .into_any_element()
+}
+
+/// Rows split by hairlines, without a card.
+fn divided(rows: Vec<AnyElement>, cx: &App) -> Div {
+    let p = pal(cx);
+    div()
+        .flex()
+        .flex_col()
+        .children(rows.into_iter().enumerate().map(move |(i, row)| {
+            div()
+                .when(i > 0, |el| el.border_t_1().border_color(p.separator))
+                .child(row)
+        }))
+}
+
+pub struct HealthPage {
+    store: Entity<Store>,
+    level: Level,
+    scroll: ScrollHandle,
+    _sub: Subscription,
+}
+
+impl HealthPage {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        Self {
+            _sub: observe(&store, cx),
+            store,
+            level: Level::All,
+            scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+impl Render for HealthPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.store.read(cx);
+        let store = &self.store;
+        let page = page_scroll("health").track_scroll(&self.scroll);
+        let Some(lib) = s.library.clone() else {
+            return page
+                .child(page_header("Health", "", true, None, vec![], cx))
+                .child(skeleton(4, cx));
+        };
+        let h = &lib.health;
+        let checking = s.checking_updates;
+
+        let header = page_header(
+            "Health",
+            h.summary.clone(),
+            s.loading || checking,
+            None,
+            vec![button("refresh", "Refresh")
+                .disabled(s.loading)
+                .on_click(on_store(store, |s, cx| s.refresh(cx)))
+                .into_any_element()],
+            cx,
+        );
+
+        let tiles = tiles(vec![
+            stat_tile(
+                "t-problems",
+                "Problems",
+                h.problems.to_string(),
+                "Broken or not loading",
+                None,
+                cx,
+            )
+            .into_any_element(),
+            stat_tile(
+                "t-warnings",
+                "Warnings",
+                h.warnings.to_string(),
+                "Working, but not as intended",
+                None,
+                cx,
+            )
+            .into_any_element(),
+            stat_tile(
+                "t-tips",
+                "Tips",
+                h.tips.to_string(),
+                "Ways to improve",
+                None,
+                cx,
+            )
+            .into_any_element(),
+            stat_tile(
+                "t-startup",
+                "Loaded every session",
+                h.startup.clone(),
+                h.startup_note.clone(),
+                None,
+                cx,
+            )
+            .into_any_element(),
+        ]);
+
+        let checked = !h.updates_status.is_empty();
+        let updates = section(
+            "Updates",
+            if checking {
+                "Checking…".to_owned()
+            } else {
+                h.updates_status.clone()
+            },
+            vec![button(
+                "check-updates",
+                if checked {
+                    "Check again"
+                } else {
+                    "Check for updates"
+                },
+            )
+            .variant(if checked {
+                Variant::Default
+            } else {
+                Variant::Primary
+            })
+            .busy(checking)
+            .on_click(on_store(store, |s, cx| s.check_updates(cx)))
+            .into_any_element()],
+            cx,
+        )
+        .child(if h.updates.is_empty() {
+            muted(
+                if checked {
+                    "Every skill from skills.sh matches its published version."
+                } else {
+                    "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh."
+                },
+                cx,
+            )
+            .into_any_element()
+        } else {
+            divided(
+                h.updates
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| {
+                        let (k1, k2) = (u.key.clone(), u.key.clone());
+                        let mut meta = u.source.clone();
+                        if !u.summary.is_empty() {
+                            meta.push_str(" · ");
+                            meta.push_str(&u.summary);
+                        }
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(GAP))
+                            .py(px(10.))
+                            .child(status_mark(u.kind, cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(strong(u.name.clone()).ellipsis())
+                                            .child(div().flex_none().child(u.label.clone())),
+                                    )
+                                    .child(small(meta, cx).ellipsis()),
+                            )
+                            .child(
+                                button(("what-changed", i), "What changed")
+                                    .ghost()
+                                    .on_click(on_store(store, move |s, cx| {
+                                        s.open_skill(k1.clone(), cx)
+                                    })),
+                            )
+                            .child(
+                                button(("update", i), "Update")
+                                    .primary()
+                                    .on_click(on_store(store, move |s, cx| {
+                                        s.update_skill(k2.clone(), cx)
+                                    })),
+                            )
+                            .into_any_element()
+                    })
+                    .collect(),
+                cx,
+            )
+            .into_any_element()
+        });
+
+        let counts = [
+            (Level::All, "All", h.findings.len()),
+            (Level::Problems, "Problems", h.problems),
+            (Level::Warnings, "Warnings", h.warnings),
+            (Level::Tips, "Tips", h.tips),
+        ];
+        let levels: Vec<_> = counts
+            .iter()
+            .filter(|(l, _, n)| *l == Level::All || *n > 0)
+            .map(|(l, label, n)| (*l, SharedString::from(*label), Some(*n)))
+            .collect();
+        let level = if levels.iter().any(|(l, _, _)| *l == self.level) {
+            self.level
+        } else {
+            Level::All
+        };
+        let this = cx.entity().downgrade();
+        let on_level = Rc::new(move |l: Level, _: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                this.level = l;
+                cx.notify();
+            })
+            .ok();
+        });
+        let mut actions_row = vec![];
+        if levels.len() > 1 {
+            actions_row.push(chips("levels", level, levels, on_level, cx).into_any_element());
+        }
+
+        let p = pal(cx);
+        let broken = h.broken_links;
+        let findings: Vec<AnyElement> = h
+            .findings
+            .iter()
+            .filter(|f| level.kind().is_none_or(|k| f.kind == k))
+            .map(|f| finding_item(f, true, store, cx))
+            .collect();
+        let findings_section = section("Findings", "", actions_row, cx)
+            .when(broken > 1, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.))
+                        .bg(p.subtle)
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(format!("{broken} links point to skills that no longer exist.")),
+                        )
+                        .child(
+                            button("fix-all", format!("Remove all {broken}")).on_click(on_store(
+                                store,
+                                |s, cx| {
+                                    s.act(cx, |st| async move {
+                                        actions::prepare_fix_all_links(&st).await.map(Some)
+                                    })
+                                },
+                            )),
+                        ),
+                )
+            })
+            .child(if h.findings.is_empty() {
+                muted(
+                    "Nothing to report. Your skills follow the Agent Skills spec and every agent can see them.",
+                    cx,
+                )
+                .into_any_element()
+            } else {
+                divided(findings, cx).into_any_element()
+            });
+
+        page.child(header)
+            .child(tiles)
+            .child(div().mb(px(GAP)).child(updates))
+            .child(findings_section)
+    }
+}

@@ -1,0 +1,748 @@
+//! The Projects, Plugins and Visibility pages: skills that live outside the
+//! global skills folders, grouped by the project or Claude Code plugin they
+//! belong to, and what Claude Code lists of all of them in a session.
+//! Read-only.
+
+use skills_core::files::read_skill_files;
+use skills_core::health::{pretty_path, round_k, startup_tokens};
+use skills_core::listing::{
+    likely_dropped, simulate, Candidate, Listing, ListingSettings, Override, Shown,
+    DEFAULT_WINDOW_TOKENS,
+};
+use skills_core::plugins::{scan_plugins, Plugin};
+use skills_core::projects::{known_projects, scan_projects, ProjectSkills};
+use skills_core::scan::InstalledSkill;
+use skills_core::security::{self, Level};
+use skills_core::skill_md::SkillMeta;
+use skills_core::stats::{format_count, relative_date};
+use skills_core::usage::Usage;
+use skills_core::Env;
+
+use crate::data::library::display_name;
+use crate::data::state::plural;
+
+#[derive(Debug, Clone)]
+pub struct GroupSkill {
+    pub name: String,
+    pub description: String,
+    /// Who loads it, "" when the group already says so.
+    pub note: String,
+    pub tokens: String,
+    /// Set when the user can change how Claude Code lists this skill.
+    pub control: Option<Control>,
+}
+
+/// The current `skillOverrides` state of a skill: "on", "name-only" or "off".
+#[derive(Debug, Clone)]
+pub struct Control {
+    pub skill: String,
+    pub state: &'static str,
+}
+
+/// One project or plugin and its skills.
+#[derive(Debug, Clone)]
+pub struct SkillGroup {
+    pub id: String,
+    pub title: String,
+    /// Where it is, or which version of what.
+    pub place: String,
+    /// A state worth a label, such as "Disabled"; "" otherwise.
+    pub pill: String,
+    /// Its skills aren't loaded anywhere right now.
+    pub off: bool,
+    /// The pill reports something to fix.
+    pub warn: bool,
+    pub summary: String,
+    pub skills: Vec<GroupSkill>,
+    pub problems: Vec<String>,
+    /// Where a change to this group's skills is saved: "global", a project
+    /// folder, or "" when nothing here can be changed.
+    pub scope: String,
+    /// Label of the group's one-step fix; "" when there is none.
+    pub bulk: String,
+    /// The skills that fix would list by name only.
+    pub trim: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GroupList {
+    pub groups: Vec<SkillGroup>,
+    pub status: String,
+    /// Number shown beside the page in the sidebar; 0 for none.
+    pub badge: usize,
+}
+
+/// The three pages built from one scan.
+#[derive(Debug, Clone, Default)]
+pub struct Groups {
+    pub projects: GroupList,
+    pub plugins: GroupList,
+    pub listing: GroupList,
+}
+
+impl GroupList {
+    pub fn badge(&self) -> usize {
+        self.badge
+    }
+
+    /// The skills a group's one-step fix would change.
+    pub fn trim(&self, scope: &str) -> Vec<String> {
+        self.groups
+            .iter()
+            .find(|g| g.scope == scope && !scope.is_empty())
+            .map(|g| g.trim.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// The `scope` of the group for skills outside any project.
+pub const GLOBAL_SCOPE: &str = "global";
+
+/// Blocking: scans every known project and installed plugin. `global` is the
+/// result of the global scan.
+pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: i64) -> Groups {
+    let used = Used { usage, today };
+    let known = known_projects(env).len();
+    let scanned = scan_projects(env);
+    let installed = scan_plugins(env);
+    Groups {
+        projects: projects(env, known, &scanned, &used),
+        plugins: plugins(env, &installed, &used),
+        listing: listing(env, global, &scanned, &installed, &used),
+    }
+}
+
+/// Claude Code's use counts and the day to count back from.
+struct Used<'a> {
+    pub usage: &'a Usage,
+    pub today: i64,
+}
+
+impl Used<'_> {
+    fn note(&self, name: &str) -> String {
+        usage_note(self.usage, name, self.today)
+    }
+}
+
+/// "used 14 times, last 3 days ago", "never used by Claude Code", or "" when
+/// the transcripts haven't been read yet.
+pub fn usage_note(usage: &Usage, name: &str, today: i64) -> String {
+    if !usage.has_history() {
+        return String::new();
+    }
+    match usage.skills.get(name) {
+        Some(u) if u.count > 0 => {
+            let times = plural(
+                usize::try_from(u.count).unwrap_or(usize::MAX),
+                "time",
+                "times",
+            );
+            match u.last.as_deref().and_then(|d| relative_date(d, today)) {
+                Some(when) => format!("used {times}, last {when}"),
+                None => format!("used {times}"),
+            }
+        }
+        _ => "never used by Claude Code".to_owned(),
+    }
+}
+
+/// One line per serious risk in a skill's folder, for a group's problems.
+fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
+    let files = read_skill_files(dir).unwrap_or_default();
+    security::scan(&files, Some(meta))
+        .into_iter()
+        .filter(|r| r.rule.level() == Level::High)
+        .map(|r| {
+            format!(
+                "{}: {}. {}",
+                meta.display_name(),
+                r.rule.title(),
+                r.evidence()
+            )
+        })
+        .collect()
+}
+
+fn join_note(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .filter(|p| !p.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn skill_row(meta: &SkillMeta, note: String) -> (usize, GroupSkill) {
+    let tokens = startup_tokens(meta);
+    let row = GroupSkill {
+        name: meta.display_name(),
+        description: meta.description.clone(),
+        note,
+        tokens: format!("~{} tokens", round_k(tokens)),
+        control: None,
+    };
+    (tokens, row)
+}
+
+fn startup(tokens: usize) -> String {
+    format!("~{} tokens at every session start", round_k(tokens))
+}
+
+// --------------------------------------------------------------- projects
+
+fn projects(env: &Env, known: usize, scanned: &[ProjectSkills], used: &Used) -> GroupList {
+    let mut scanned: Vec<(usize, SkillGroup)> = scanned
+        .iter()
+        .map(|p| project_group(env, p, used))
+        .collect();
+    scanned.sort_by(|(an, a), (bn, b)| {
+        bn.cmp(an)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    let skills: usize = scanned.iter().map(|(n, _)| n).sum();
+    let with_skills = scanned.iter().filter(|(n, _)| *n > 0).count();
+
+    let status = if known == 0 {
+        "No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex."
+            .to_owned()
+    } else if skills == 0 {
+        format!(
+            "No project skills in the {} you opened in Claude Code and Codex",
+            plural(known, "project", "projects")
+        )
+    } else {
+        format!(
+            "{} in {with_skills} of {}",
+            plural(skills, "project skill", "project skills"),
+            plural(known, "known project", "known projects")
+        )
+    };
+    GroupList {
+        groups: scanned.into_iter().map(|(_, g)| g).collect(),
+        status,
+        badge: skills,
+    }
+}
+
+/// The agents that load a skill, as one line.
+pub fn agent_names(skill: &InstalledSkill) -> String {
+    let mut names: Vec<&str> = skill
+        .installs
+        .iter()
+        .filter(|i| i.agent != "universal")
+        .map(|i| display_name(i.agent))
+        .collect();
+    names.sort_unstable_by_key(|a| a.to_lowercase());
+    names.dedup();
+    match names.len() {
+        0 => "Not visible to any detected agent".to_owned(),
+        n if n <= 4 => names.join(" · "),
+        n => format!("{} · +{} more", names[..3].join(" · "), n - 3),
+    }
+}
+
+fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, SkillGroup) {
+    let report = &project.report;
+    let mut total = 0;
+    let skills: Vec<GroupSkill> = report
+        .skills
+        .iter()
+        .map(|s| {
+            let usage = if s.installs.iter().any(|i| i.agent == CLAUDE_CODE) {
+                used.note(&s.meta.name)
+            } else {
+                String::new()
+            };
+            let (tokens, row) = skill_row(&s.meta, join_note(&[&agent_names(s), &usage]));
+            total += tokens;
+            row
+        })
+        .collect();
+
+    let mut problems: Vec<String> = report
+        .problems
+        .iter()
+        .map(|p| format!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
+        .collect();
+    for s in &report.skills {
+        problems.extend(risk_lines(&s.meta, s.primary_path()));
+    }
+    if !report.broken_links.is_empty() {
+        problems.push(format!(
+            "{} to a skill that no longer exists",
+            plural(report.broken_links.len(), "link points", "links point")
+        ));
+    }
+
+    let summary = match skills.len() {
+        0 => "No loadable skills".to_owned(),
+        n => format!(
+            "{} · {} in this project",
+            plural(n, "skill", "skills"),
+            startup(total)
+        ),
+    };
+    let group = SkillGroup {
+        id: project.dir.display().to_string(),
+        title: folder_name(&project.dir),
+        place: pretty_path(&project.dir, env.home()),
+        pill: String::new(),
+        off: false,
+        warn: false,
+        summary,
+        skills,
+        problems,
+        scope: String::new(),
+        bulk: String::new(),
+        trim: Vec::new(),
+    };
+    (report.skills.len(), group)
+}
+
+fn folder_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+// ---------------------------------------------------------------- plugins
+
+fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
+    let mut groups: Vec<(bool, usize, SkillGroup)> = installed
+        .iter()
+        .filter(|p| !p.skills.is_empty() || !p.problems.is_empty())
+        .map(|p| plugin_group(env, p, used))
+        .collect();
+    // Loaded plugins first, the most expensive on top.
+    groups.sort_by(|(a_on, a_tokens, a), (b_on, b_tokens, b)| {
+        b_on.cmp(a_on)
+            .then_with(|| b_tokens.cmp(a_tokens))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+
+    let loaded: Vec<&(bool, usize, SkillGroup)> = groups.iter().filter(|(on, ..)| *on).collect();
+    let skills: usize = loaded.iter().map(|(_, _, g)| g.skills.len()).sum();
+    let tokens: usize = loaded.iter().map(|(_, t, _)| t).sum();
+    let disabled = groups.len() - loaded.len();
+
+    let mut status = if groups.is_empty() {
+        "No Claude Code plugins with skills are installed".to_owned()
+    } else if loaded.is_empty() {
+        "No enabled Claude Code plugin has skills".to_owned()
+    } else {
+        format!(
+            "{} from {} · {}",
+            plural(skills, "skill", "skills"),
+            plural(
+                loaded.len(),
+                "enabled Claude Code plugin",
+                "enabled Claude Code plugins"
+            ),
+            startup(tokens)
+        )
+    };
+    if disabled > 0 {
+        status.push_str(&format!(" · {disabled} disabled"));
+    }
+    GroupList {
+        groups: groups.into_iter().map(|(_, _, g)| g).collect(),
+        status,
+        badge: skills,
+    }
+}
+
+fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (bool, usize, SkillGroup) {
+    let mut total = 0;
+    let skills: Vec<GroupSkill> = plugin
+        .skills
+        .iter()
+        .map(|s| {
+            let usage = used.note(&format!("{}:{}", plugin.name, s.meta.name));
+            let (tokens, row) = skill_row(&s.meta, usage);
+            total += tokens;
+            row
+        })
+        .collect();
+
+    let everywhere = plugin.enabled_everywhere();
+    let in_projects = plugin.enabled_projects();
+    let on = everywhere || !in_projects.is_empty();
+    let count = plural(skills.len(), "skill", "skills");
+    let (pill, summary) = if everywhere {
+        (
+            String::new(),
+            format!("{count} · {} in every project", startup(total)),
+        )
+    } else if let [only] = in_projects.as_slice() {
+        (
+            "One project".to_owned(),
+            format!(
+                "{count} · {} in {}",
+                startup(total),
+                pretty_path(only, env.home())
+            ),
+        )
+    } else if on {
+        (
+            plural(in_projects.len(), "project", "projects"),
+            format!(
+                "{count} · {} in {}",
+                startup(total),
+                plural(in_projects.len(), "project", "projects")
+            ),
+        )
+    } else {
+        (
+            "Disabled".to_owned(),
+            format!("{count} · not loaded while the plugin is disabled"),
+        )
+    };
+
+    let mut place = Vec::new();
+    if !plugin.marketplace.is_empty() {
+        place.push(plugin.marketplace.clone());
+    }
+    if let Some(version) = &plugin.version {
+        place.push(format!("version {version}"));
+    }
+    place.push(pretty_path(&plugin.path, env.home()));
+
+    let group = SkillGroup {
+        id: format!("{}:{}", plugin.id, plugin.path.display()),
+        title: skills_core::sanitize::sanitize_display(&plugin.name),
+        place: skills_core::sanitize::sanitize_display(&place.join(" · ")),
+        pill,
+        off: !on,
+        warn: !on,
+        summary,
+        skills,
+        problems: plugin
+            .problems
+            .iter()
+            .map(|p| format!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
+            .chain(
+                plugin
+                    .skills
+                    .iter()
+                    .flat_map(|s| risk_lines(&s.meta, &s.path)),
+            )
+            .collect(),
+        scope: String::new(),
+        bulk: String::new(),
+        trim: Vec::new(),
+    };
+    (on, total, group)
+}
+
+// ------------------------------------------------------------- visibility
+
+/// How many skills to name in one line before counting the rest.
+const MAX_CUT_NAMES: usize = 5;
+pub const CLAUDE_CODE: &str = "claude-code";
+
+/// A skill Claude Code could list, and where it comes from.
+struct Listed<'a> {
+    pub name: String,
+    pub meta: &'a SkillMeta,
+    pub origin: String,
+    pub from_plugin: bool,
+}
+
+fn claude_skills<'a>(skills: &'a [InstalledSkill], origin: &str) -> Vec<Listed<'a>> {
+    skills
+        .iter()
+        .filter(|s| s.installs.iter().any(|i| i.agent == CLAUDE_CODE))
+        .map(|s| Listed {
+            name: s.meta.name.clone(),
+            meta: &s.meta,
+            origin: origin.to_owned(),
+            from_plugin: false,
+        })
+        .collect()
+}
+
+fn plugin_skills<'a>(plugin: &'a Plugin) -> impl Iterator<Item = Listed<'a>> {
+    plugin.skills.iter().map(|s| Listed {
+        name: format!("{}:{}", plugin.name, s.meta.name),
+        meta: &s.meta,
+        origin: format!("Plugin {}", plugin.name),
+        from_plugin: true,
+    })
+}
+
+/// What Claude Code lists in a session outside any project, and in each
+/// project that adds skills or plugins of its own.
+fn listing(
+    env: &Env,
+    global: &[InstalledSkill],
+    projects: &[ProjectSkills],
+    plugins: &[Plugin],
+    used: &Used,
+) -> GroupList {
+    let base: Vec<Listed> = claude_skills(global, "Global")
+        .into_iter()
+        .chain(
+            plugins
+                .iter()
+                .filter(|p| p.enabled_everywhere())
+                .flat_map(plugin_skills),
+        )
+        .collect();
+
+    let mut groups = Vec::new();
+    let mut over = 0;
+    if !base.is_empty() {
+        let (is_over, group) = listing_group(
+            "Outside a project".to_owned(),
+            "Global skills and plugins enabled everywhere".to_owned(),
+            GLOBAL_SCOPE.to_owned(),
+            &base,
+            &ListingSettings::read(env, None),
+            used,
+        );
+        over += usize::from(is_over);
+        groups.push(group);
+    }
+
+    for project in projects {
+        let own = claude_skills(&project.report.skills, "This project");
+        let own_plugins: Vec<&Plugin> = plugins
+            .iter()
+            .filter(|p| {
+                !p.enabled_everywhere() && p.enabled_projects().contains(&project.dir.as_path())
+            })
+            .collect();
+        if own.is_empty() && own_plugins.is_empty() {
+            continue;
+        }
+        // A personal skill wins over a project skill with the same name.
+        let mut all: Vec<Listed> = base
+            .iter()
+            .map(|l| Listed {
+                name: l.name.clone(),
+                meta: l.meta,
+                origin: l.origin.clone(),
+                from_plugin: l.from_plugin,
+            })
+            .collect();
+        for l in own {
+            if !all.iter().any(|a| !a.from_plugin && a.name == l.name) {
+                all.push(l);
+            }
+        }
+        all.extend(own_plugins.into_iter().flat_map(plugin_skills));
+
+        let (is_over, group) = listing_group(
+            folder_name(&project.dir),
+            pretty_path(&project.dir, env.home()),
+            project.dir.display().to_string(),
+            &all,
+            &ListingSettings::read(env, Some(&project.dir)),
+            used,
+        );
+        over += usize::from(is_over);
+        groups.push(group);
+    }
+    // Sessions over budget first.
+    groups.sort_by_key(|g| !g.warn);
+
+    let status = if groups.is_empty() {
+        "Claude Code has no skills to list".to_owned()
+    } else if over == 0 {
+        "Claude Code's skill listing fits its budget everywhere · estimated for a 200k-token model, without Claude Code's bundled skills".to_owned()
+    } else {
+        format!(
+            "Claude Code's skill listing is over budget in {over} of {} · estimated for a 200k-token model, without Claude Code's bundled skills",
+            plural(groups.len(), "place", "places")
+        )
+    };
+    GroupList {
+        groups,
+        status,
+        badge: over,
+    }
+}
+
+/// The first few names, then how many more.
+fn short_list(names: &[&str]) -> String {
+    match names.len() {
+        n if n > MAX_CUT_NAMES => format!(
+            "{} and {} more",
+            names[..MAX_CUT_NAMES].join(", "),
+            n - MAX_CUT_NAMES
+        ),
+        _ => names.join(", "),
+    }
+}
+
+fn chars(n: usize) -> String {
+    format!("{} characters", format_count(n as u64))
+}
+
+fn listing_group(
+    title: String,
+    place: String,
+    scope: String,
+    listed: &[Listed],
+    settings: &ListingSettings,
+    used: &Used,
+) -> (bool, SkillGroup) {
+    let candidates: Vec<Candidate> = listed
+        .iter()
+        .map(|l| Candidate {
+            name: l.name.clone(),
+            meta: l.meta,
+            from_plugin: l.from_plugin,
+        })
+        .collect();
+    let result: Listing = simulate(&candidates, settings, DEFAULT_WINDOW_TOKENS);
+    let is_over = result.over_by() > 0;
+
+    let mut problems = Vec::new();
+    if is_over {
+        let large = settings.budget_chars(1_000_000);
+        let fits_large = result.wanted_chars <= large;
+        problems.push(format!(
+            "Over budget by {}: Claude Code drops the descriptions of at least {}, the ones you invoke least, and can no longer match them to what you ask.{}",
+            chars(result.over_by()),
+            plural(result.min_dropped, "skill", "skills"),
+            if fits_large && large > result.budget_chars {
+                format!(" A 1M-token model has room for {}, so it fits there.", chars(large))
+            } else {
+                String::new()
+            }
+        ));
+    }
+    // With use counts, name the skills that lose their description.
+    let dropped = if used.usage.has_history() {
+        likely_dropped(&result, |name| used.usage.count(name))
+    } else {
+        Vec::new()
+    };
+    if !dropped.is_empty() {
+        let names: Vec<&str> = dropped
+            .iter()
+            .map(|i| result.entries[*i].name.as_str())
+            .collect();
+        problems.push(format!(
+            "Likely dropped, as the least used: {}",
+            skills_core::sanitize::sanitize_display(&short_list(&names))
+        ));
+    }
+    let cut: Vec<&str> = result
+        .entries
+        .iter()
+        .filter(|e| e.shown == Shown::Cut)
+        .map(|e| e.name.as_str())
+        .collect();
+    // A cap the user set is their choice; the default one cutting a
+    // description is worth fixing at the source.
+    let custom_cap = settings.max_desc_chars != skills_core::listing::DEFAULT_MAX_DESC_CHARS;
+    if !cut.is_empty() && !custom_cap {
+        let names = short_list(&cut);
+        problems.push(format!(
+            "{} cut at {}, so put the main use first: {}",
+            plural(cut.len(), "description is", "descriptions are"),
+            chars(settings.max_desc_chars),
+            skills_core::sanitize::sanitize_display(&names)
+        ));
+    }
+
+    // Over budget, the one-step fix lists by name only the skills Claude
+    // Code never used: they stay usable and stop taking room. Plugin skills
+    // can't be changed this way.
+    let trim: Vec<String> = if is_over && used.usage.has_history() {
+        result
+            .entries
+            .iter()
+            .zip(listed)
+            .filter(|(e, l)| !l.from_plugin && e.desc_chars > 0 && used.usage.count(&e.name) == 0)
+            .map(|(e, _)| e.name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    // Largest entries first.
+    let mut order: Vec<usize> = (0..result.entries.len()).collect();
+    order.sort_by(|a, b| result.entries[*b].chars.cmp(&result.entries[*a].chars));
+    let skills: Vec<GroupSkill> = order
+        .into_iter()
+        .map(|i| {
+            let (entry, source) = (&result.entries[i], &listed[i]);
+            let by_frontmatter = source.meta.model_invocation_disabled;
+            let state = match entry.shown {
+                Shown::Full if dropped.contains(&i) => " · description likely dropped",
+                Shown::Full => "",
+                Shown::Cut => " · description cut",
+                Shown::NameOnly => " · name only",
+                Shown::Hidden if by_frontmatter => {
+                    " · hidden from Claude by its own SKILL.md, you can still run it yourself"
+                }
+                Shown::Hidden => " · hidden from Claude",
+            };
+            let control = (!source.from_plugin && !by_frontmatter).then(|| Control {
+                skill: entry.name.clone(),
+                state: match settings.state(&entry.name) {
+                    Override::On => "on",
+                    Override::NameOnly => "name-only",
+                    Override::Hidden => "off",
+                },
+            });
+            GroupSkill {
+                name: skills_core::sanitize::sanitize_display(&entry.name),
+                description: source.meta.description.clone(),
+                note: join_note(&[
+                    &format!("{}{state}", source.origin),
+                    &used.note(&entry.name),
+                ]),
+                tokens: match entry.shown {
+                    Shown::Hidden => "not listed".to_owned(),
+                    _ => chars(entry.chars),
+                },
+                control,
+            }
+        })
+        .collect();
+
+    let listed_count = result.listed();
+    let mut summary = format!(
+        "{} listed · {} of {}",
+        plural(listed_count, "skill", "skills"),
+        format_count(result.wanted_chars as u64),
+        chars(result.budget_chars)
+    );
+    if !cut.is_empty() && custom_cap {
+        summary.push_str(&format!(
+            " · {} cut at your limit of {}",
+            plural(cut.len(), "description", "descriptions"),
+            chars(settings.max_desc_chars)
+        ));
+    }
+    let group = SkillGroup {
+        id: format!("listing:{place}"),
+        title,
+        place,
+        pill: if is_over {
+            "Over budget".to_owned()
+        } else {
+            String::new()
+        },
+        off: false,
+        warn: is_over,
+        summary,
+        skills,
+        problems,
+        scope,
+        bulk: match trim.len() {
+            0 => String::new(),
+            n => format!(
+                "List {} by name only",
+                plural(n, "unused skill", "unused skills")
+            ),
+        },
+        trim,
+    };
+    (is_over, group)
+}

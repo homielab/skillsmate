@@ -1,0 +1,17 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.4.0] - 2026-12-21
+
+First release of this repository.
+
+### Added
+- A native desktop app for the skills.sh skills of Claude Code, Codex, Cursor, Gemini CLI and 70+ more coding agents, written in Rust with a GPU-drawn interface. It starts fast, uses little memory and scrolls smoothly through long lists.
+- Overview, Installed, Projects and Plugins: every skill on your computer, where it comes from, which agents use it and what it costs at every session start.
+- Visibility: what Claude Code really lists of your skills in each project, and per project whether each skill is listed in full, by name only or not at all.
+- Health and a local security scan: broken links, out-of-sync copies, invalid SKILL.md files and risky content, with one-click fixes. Nothing leaves your computer.
+- Install, update, remove and edit skills, with a backup and Undo for every change.
+- Discover, Official and Topics to browse skills.sh, with recommendations based on the skills you already use.
+- A ⌘K / Ctrl K command palette, light and dark mode.
+- Downloads for macOS (signed and notarized), Linux (deb, AppImage) and Windows.

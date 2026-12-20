@@ -1,0 +1,477 @@
+//! The state every page shares: the scanned library, what's running, the
+//! open page, the confirmation dialog and the toast. Pages read it and call
+//! its methods; the shell renders the overlays it holds.
+
+use std::future::Future;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::data::actions::{self, Confirm};
+use crate::data::app::{self, AppUpdate, Bootstrap};
+use crate::data::audits::{self, AuditsView};
+use crate::data::health;
+use crate::data::library::{self, LibraryView};
+use crate::data::state::AppState;
+use crate::runtime::run;
+
+/// How long a result toast stays up.
+const TOAST: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Page {
+    Overview,
+    Installed,
+    Projects,
+    Plugins,
+    Visibility,
+    Health,
+    Audits,
+    Discover,
+    Official,
+    Topics,
+    Agents,
+}
+
+pub const NAV: &[(&str, &[(Page, &str)])] = &[
+    (
+        "Library",
+        &[
+            (Page::Overview, "Overview"),
+            (Page::Installed, "Installed"),
+            (Page::Projects, "Projects"),
+            (Page::Plugins, "Plugins"),
+            (Page::Visibility, "Visibility"),
+            (Page::Health, "Health"),
+            (Page::Audits, "Audits"),
+        ],
+    ),
+    (
+        "Explore",
+        &[
+            (Page::Discover, "Discover"),
+            (Page::Official, "Official"),
+            (Page::Topics, "Topics"),
+        ],
+    ),
+    ("Setup", &[(Page::Agents, "Agents")]),
+];
+
+/// Every page in sidebar order (⌘1–⌘9 follow it).
+pub fn pages() -> impl Iterator<Item = (Page, &'static str)> {
+    NAV.iter().flat_map(|(_, pages)| pages.iter().copied())
+}
+
+pub fn page_label(page: Page) -> &'static str {
+    pages()
+        .find(|(p, _)| *p == page)
+        .map(|(_, l)| l)
+        .unwrap_or("Back")
+}
+
+#[derive(Clone, Default)]
+pub struct Toast {
+    pub text: SharedString,
+    pub busy: bool,
+    pub undo: bool,
+    pub error: bool,
+}
+
+pub struct Store {
+    pub state: Arc<AppState>,
+    pub boot: Bootstrap,
+
+    /// `None` until the first scan finishes.
+    pub library: Option<Rc<LibraryView>>,
+    /// A scan is running.
+    pub loading: bool,
+    /// Grows every time the library changes; pages re-read what depends on it.
+    pub revision: usize,
+    pub checking_updates: bool,
+    pub audits: Option<Rc<AuditsView>>,
+    pub checking_audits: bool,
+    /// `source/slug` of the skill being downloaded for install, if any.
+    pub installing: Option<String>,
+
+    pub page: Page,
+    /// Frontmatter name of the skill open in the detail view.
+    pub skill: Option<String>,
+
+    pub dialog: Option<Rc<Confirm>>,
+    pub toast: Option<Toast>,
+    toast_timer: Option<Task<()>>,
+    /// SKILL.md is open in the editor; Escape must not leave the page.
+    pub editing: bool,
+
+    pub app_update: AppUpdate,
+    pub checking_app: bool,
+}
+
+impl Store {
+    pub fn new(state: Arc<AppState>) -> Self {
+        let boot = app::bootstrap(&state);
+        Self {
+            state,
+            boot,
+            library: None,
+            loading: false,
+            revision: 0,
+            checking_updates: false,
+            audits: None,
+            checking_audits: false,
+            installing: None,
+            page: Page::Overview,
+            skill: None,
+            dialog: None,
+            toast: None,
+            toast_timer: None,
+            editing: false,
+            app_update: AppUpdate::default(),
+            checking_app: false,
+        }
+    }
+
+    /// Runs `work` on the background runtime with the shared state, then
+    /// `done` on the UI thread with its result.
+    pub fn spawn<T, F, Fut>(
+        &self,
+        cx: &mut Context<Self>,
+        work: F,
+        done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut,
+        Fut: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        let task = run(work(self.state.clone()));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------ toast
+
+    pub fn show(&mut self, toast: Option<Toast>, cx: &mut Context<Self>) {
+        self.toast_timer = None;
+        if let Some(t) = &toast {
+            if !t.busy {
+                self.toast_timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TOAST).await;
+                    this.update(cx, |this, cx| {
+                        this.toast = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            }
+        }
+        self.toast = toast;
+        cx.notify();
+    }
+
+    pub fn notify(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show(
+            Some(Toast {
+                text: text.into(),
+                ..Default::default()
+            }),
+            cx,
+        );
+    }
+
+    pub fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show(
+            Some(Toast {
+                text: text.into(),
+                error: true,
+                ..Default::default()
+            }),
+            cx,
+        );
+    }
+
+    fn busy(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show(
+            Some(Toast {
+                text: text.into(),
+                busy: true,
+                ..Default::default()
+            }),
+            cx,
+        );
+    }
+
+    // ---------------------------------------------------------- library
+
+    fn set_library(&mut self, library: LibraryView) {
+        self.library = Some(Rc::new(library));
+        self.revision += 1;
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.loading = true;
+        cx.notify();
+        self.spawn(
+            cx,
+            |s| async move { library::refresh(&s).await },
+            |this, result, cx| {
+                this.loading = false;
+                match result {
+                    Ok(lib) => {
+                        this.set_library(lib);
+                        // Audit results describe the previous scan; drop them.
+                        this.audits = None;
+                    }
+                    Err(e) => this.error(e, cx),
+                }
+                // Use counts arrive later: the first scan reads every transcript.
+                this.spawn(
+                    cx,
+                    |s| async move { library::scan_usage(&s).await },
+                    |this, result, _| {
+                        if let Ok(Some(lib)) = result {
+                            this.set_library(lib);
+                        }
+                    },
+                );
+            },
+        );
+    }
+
+    pub fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.checking_updates = true;
+        cx.notify();
+        self.spawn(
+            cx,
+            |s| async move { health::check_updates(&s).await },
+            |this, result, cx| {
+                this.checking_updates = false;
+                match result {
+                    Ok(r) => {
+                        this.set_library(r.library);
+                        if let Some(note) = r.note {
+                            this.notify(note, cx);
+                        }
+                    }
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    pub fn check_audits(&mut self, cx: &mut Context<Self>) {
+        self.checking_audits = true;
+        cx.notify();
+        self.spawn(
+            cx,
+            |s| async move { audits::check_audits(&s).await },
+            |this, result, cx| {
+                this.checking_audits = false;
+                match result {
+                    Ok(r) => {
+                        if let Some(lib) = &this.library {
+                            let mut lib = (**lib).clone();
+                            lib.overview = r.overview.clone();
+                            this.library = Some(Rc::new(lib));
+                        }
+                        this.audits = Some(Rc::new(r));
+                    }
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    // ------------------------------------------------------- navigation
+
+    pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.skill = None;
+        self.editing = false;
+        self.page = page;
+        cx.notify();
+    }
+
+    pub fn open_skill(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
+        self.skill = Some(key.into());
+        self.editing = false;
+        cx.notify();
+    }
+
+    pub fn close_skill(&mut self, cx: &mut Context<Self>) {
+        self.skill = None;
+        self.editing = false;
+        cx.notify();
+    }
+
+    pub fn open_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        match app::checked_url(url) {
+            Ok(url) => cx.open_url(url),
+            Err(e) => self.error(e, cx),
+        }
+    }
+
+    // ---------------------------------------------------------- actions
+
+    /// Asks the data layer to prepare a change, then asks the user to
+    /// confirm it. `None` means there was nothing to ask.
+    pub fn act<F, Fut>(&mut self, cx: &mut Context<Self>, prepare: F)
+    where
+        F: FnOnce(Arc<AppState>) -> Fut,
+        Fut: Future<Output = Result<Option<Confirm>, String>> + Send + 'static,
+    {
+        self.spawn(cx, prepare, |this, result, cx| match result {
+            Ok(Some(confirm)) => this.dialog = Some(Rc::new(confirm)),
+            Ok(None) => {}
+            Err(e) => this.error(e, cx),
+        });
+    }
+
+    pub fn install(&mut self, source: String, slug: String, cx: &mut Context<Self>) {
+        self.installing = Some(format!("{source}/{slug}"));
+        self.busy(format!("Getting {slug} from skills.sh…"), cx);
+        self.spawn(
+            cx,
+            |s| async move { actions::prepare_install(&s, source, slug).await },
+            |this, result, cx| {
+                this.installing = None;
+                this.show(None, cx);
+                match result {
+                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    pub fn update_skill(&mut self, key: String, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            |s| async move { actions::prepare_update(&s, key).await },
+            |this, result, cx| match result {
+                Ok(Some(confirm)) => this.dialog = Some(Rc::new(confirm)),
+                // Not checked yet: find out what's published first.
+                Ok(None) => this.check_updates(cx),
+                Err(e) => this.error(e, cx),
+            },
+        );
+    }
+
+    pub fn accept_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(confirm) = self.dialog.take() else {
+            return;
+        };
+        self.busy(confirm.busy.clone(), cx);
+        self.spawn(
+            cx,
+            |s| async move { actions::confirm_pending(&s).await },
+            |this, result, cx| {
+                match result {
+                    Ok(text) => this.show(
+                        Some(Toast {
+                            text: text.into(),
+                            undo: true,
+                            ..Default::default()
+                        }),
+                        cx,
+                    ),
+                    Err(e) => this.error(e, cx),
+                }
+                this.refresh(cx);
+            },
+        );
+    }
+
+    pub fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.notify();
+        self.spawn(
+            cx,
+            |s| async move { actions::cancel_pending(&s).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        self.busy("Undoing…", cx);
+        self.spawn(
+            cx,
+            |s| async move { actions::undo(&s).await },
+            |this, result, cx| {
+                match result {
+                    Ok(text) => this.notify(text, cx),
+                    Err(e) => this.error(e, cx),
+                }
+                this.refresh(cx);
+            },
+        );
+    }
+
+    /// A change made outside a confirmation (saving SKILL.md): offers Undo
+    /// and rescans.
+    pub fn changed(&mut self, text: String, cx: &mut Context<Self>) {
+        self.show(
+            Some(Toast {
+                text: text.into(),
+                undo: true,
+                ..Default::default()
+            }),
+            cx,
+        );
+        self.refresh(cx);
+    }
+
+    // ------------------------------------------------------- app update
+
+    pub fn check_app(&mut self, manual: bool, cx: &mut Context<Self>) {
+        self.checking_app = true;
+        cx.notify();
+        self.spawn(
+            cx,
+            move |_| async move { app::check_app_update(manual).await },
+            move |this, result, _| {
+                this.checking_app = false;
+                match result {
+                    Ok(u) if !u.status.is_empty() || !u.url.is_empty() => this.app_update = u,
+                    Ok(_) => {}
+                    Err(_) if manual => {
+                        this.app_update = AppUpdate {
+                            status: "Couldn't check for updates".into(),
+                            url: String::new(),
+                        }
+                    }
+                    Err(_) => {}
+                }
+            },
+        );
+    }
+
+    /// Sidebar badge of a page, "" for none.
+    pub fn badge(&self, page: Page) -> String {
+        let Some(lib) = &self.library else {
+            return String::new();
+        };
+        let n = |v: usize| if v > 0 { v.to_string() } else { String::new() };
+        match page {
+            Page::Installed => n(lib.skills.len()),
+            Page::Projects => n(lib.projects.badge),
+            Page::Plugins => n(lib.plugins.badge),
+            Page::Visibility if lib.listing.badge > 0 => format!("{} over", lib.listing.badge),
+            Page::Health => n(lib.health.badge),
+            Page::Audits => match &self.audits {
+                Some(a) if a.flagged > 0 => format!("{} flagged", a.flagged),
+                _ => String::new(),
+            },
+            Page::Agents => n(lib.detected_agents),
+            _ => String::new(),
+        }
+    }
+}

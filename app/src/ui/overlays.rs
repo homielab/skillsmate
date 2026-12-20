@@ -1,0 +1,516 @@
+//! Things that sit above the pages: confirmation dialog, toast, command
+//! palette and the first-launch access screen of the Mac App Store build.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::store::{pages, Page, Store, Toast};
+use super::theme::{pal, RADIUS};
+use super::widgets::*;
+use crate::data::actions::Confirm;
+use crate::data::state::AppState;
+
+fn scrim(cx: &App) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .bg(pal(cx).scrim)
+}
+
+pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let dismiss = store.clone();
+    let accept = button("dialog-accept", confirm.confirm.clone())
+        .variant(if confirm.destructive {
+            Variant::Danger
+        } else {
+            Variant::Primary
+        })
+        .on_click(on_store(store, |s, cx| s.accept_dialog(cx)));
+    deferred(
+        scrim(cx)
+            .id("dialog-scrim")
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(move |_, _, cx| dismiss.update(cx, |s, cx| s.dismiss_dialog(cx)))
+            .child(
+                div()
+                    .id("dialog")
+                    .w(px(440.))
+                    .max_w(relative(0.9))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded(px(14.))
+                    .shadow_lg()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(confirm.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("dialog-message")
+                            .max_h(px(380.))
+                            .overflow_y_scroll()
+                            .text_color(p.body)
+                            .child(confirm.message.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .mt_1()
+                            .child(
+                                button("dialog-cancel", "Cancel")
+                                    .on_click(on_store(store, |s, cx| s.dismiss_dialog(cx))),
+                            )
+                            .child(accept),
+                    ),
+            ),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+pub fn toast(toast: Toast, store: &Entity<Store>, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    div()
+        .absolute()
+        .bottom(px(20.))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .id("toast")
+                .occlude()
+                .flex()
+                .items_center()
+                .gap_3()
+                .max_w(px(620.))
+                .px_4()
+                .py_2p5()
+                .rounded(px(RADIUS))
+                .bg(if p.dark { p.card } else { p.text })
+                .border_1()
+                .border_color(p.border)
+                .text_color(if p.dark { p.text } else { p.window })
+                .shadow_lg()
+                .when(toast.busy, |el| {
+                    el.child(
+                        gpui_kit::component::spinner::Spinner::new().color(if p.dark {
+                            p.text
+                        } else {
+                            p.window
+                        }),
+                    )
+                })
+                .when(toast.error, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(18.))
+                            .rounded_full()
+                            .bg(p.danger)
+                            .text_color(white())
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(12.))
+                            .child("!"),
+                    )
+                })
+                .child(div().flex_1().min_w_0().child(toast.text.clone()))
+                .when(toast.undo, |el| {
+                    let store = store.clone();
+                    el.child(
+                        div()
+                            .id("toast-undo")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .px_1()
+                            .child("Undo")
+                            .on_click(move |_, _, cx| store.update(cx, |s, cx| s.undo(cx))),
+                    )
+                })
+                .when(!toast.busy, |el| {
+                    let store = store.clone();
+                    el.child(
+                        div()
+                            .id("toast-close")
+                            .cursor_pointer()
+                            .px_1()
+                            .opacity(0.7)
+                            .child("×")
+                            .on_click(move |_, _, cx| store.update(cx, |s, cx| s.show(None, cx))),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+/// The command palette under a scrim, near the top of the window.
+pub fn scrim_top(palette: Entity<CommandPalette>, cx: &App) -> AnyElement {
+    let close = palette.clone();
+    deferred(
+        scrim(cx)
+            .id("palette-scrim")
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(90.))
+            .on_click(move |_, window, cx| {
+                let f = close.read(cx).on_close.clone();
+                f(window, cx);
+            })
+            .child(palette),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+// ------------------------------------------------------- command palette
+
+#[derive(Clone)]
+struct Command {
+    label: SharedString,
+    hint: SharedString,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+/// ⌘K: jump to a page, a skill or an action by typing part of its name.
+pub struct CommandPalette {
+    input: Entity<InputState>,
+    commands: Vec<Command>,
+    matches: Vec<usize>,
+    index: usize,
+    scroll: ScrollHandle,
+    pub on_close: Handler,
+    _sub: Subscription,
+}
+
+impl CommandPalette {
+    pub fn new(
+        store: Entity<Store>,
+        on_close: Handler,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Go to a page, skill or action…"));
+        input.update(cx, |i, cx| i.focus(window, cx));
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    this.filter(cx);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.run(window, cx),
+                _ => {}
+            },
+        );
+        let commands = commands(&store, cx);
+        let mut this = Self {
+            input,
+            commands,
+            matches: Vec::new(),
+            index: 0,
+            scroll: ScrollHandle::new(),
+            on_close,
+            _sub: sub,
+        };
+        this.filter(cx);
+        this
+    }
+
+    fn filter(&mut self, cx: &App) {
+        let query = input_text(&self.input, cx).to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        self.matches = self
+            .commands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                let text = format!("{} {}", c.label, c.hint).to_lowercase();
+                words.iter().all(|w| text.contains(w))
+            })
+            .map(|(i, _)| i)
+            .take(50)
+            .collect();
+        self.index = 0;
+        self.scroll.scroll_to_item(0);
+    }
+
+    fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = self
+            .matches
+            .get(self.index)
+            .and_then(|&i| self.commands.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        (self.on_close)(window, cx);
+        (command.run)(cx);
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.index = index.min(self.matches.len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.index);
+        cx.notify();
+    }
+}
+
+fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
+    let mac = store.read(cx).boot.mac;
+    let go = |page: Page| -> Rc<dyn Fn(&mut App)> {
+        let store = store.clone();
+        Rc::new(move |cx| store.update(cx, |s, cx| s.go(page, cx)))
+    };
+    let mut list: Vec<Command> = pages()
+        .enumerate()
+        .map(|(i, (page, label))| Command {
+            label: label.into(),
+            hint: if i < 9 {
+                format!("Page · {}{}", if mac { "⌘" } else { "Ctrl " }, i + 1).into()
+            } else {
+                "Page".into()
+            },
+            run: go(page),
+        })
+        .collect();
+    let st = store.clone();
+    list.push(Command {
+        label: "Refresh".into(),
+        hint: if mac {
+            "Action · ⌘R".into()
+        } else {
+            "Action · Ctrl R".into()
+        },
+        run: Rc::new(move |cx| st.update(cx, |s, cx| s.refresh(cx))),
+    });
+    let st = store.clone();
+    list.push(Command {
+        label: "Check for skill updates".into(),
+        hint: "Action".into(),
+        run: Rc::new(move |cx| {
+            st.update(cx, |s, cx| {
+                s.go(Page::Health, cx);
+                s.check_updates(cx);
+            })
+        }),
+    });
+    let st = store.clone();
+    list.push(Command {
+        label: "Check security audits".into(),
+        hint: "Action".into(),
+        run: Rc::new(move |cx| {
+            st.update(cx, |s, cx| {
+                s.go(Page::Audits, cx);
+                s.check_audits(cx);
+            })
+        }),
+    });
+    if let Some(lib) = &store.read(cx).library {
+        for skill in &lib.skills {
+            let st = store.clone();
+            let key = skill.key.clone();
+            list.push(Command {
+                label: skill.name.clone().into(),
+                hint: format!("Skill · {}", skill.source).into(),
+                run: Rc::new(move |cx| {
+                    let key = key.clone();
+                    st.update(cx, |s, cx| s.open_skill(key, cx))
+                }),
+            });
+        }
+    }
+    list
+}
+
+impl Render for CommandPalette {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = pal(cx);
+        let rows = self.matches.iter().enumerate().map(|(row, &i)| {
+            let c = &self.commands[i];
+            let on = row == self.index;
+            div()
+                .id(row)
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(px(32.))
+                .px_3()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .when(on, |el| el.bg(p.selected))
+                .child(div().flex_1().ellipsis().child(c.label.clone()))
+                .child(small(c.hint.clone(), cx).flex_none())
+                .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.index != row {
+                        this.index = row;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.index = row;
+                    this.run(window, cx);
+                }))
+        });
+        div()
+            .id("palette")
+            .w(px(560.))
+            .max_w(relative(0.9))
+            .h_auto()
+            .max_h(px(440.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
+            .rounded(px(14.))
+            .shadow_lg()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "down" => this.select(this.index + 1, cx),
+                    "up" => this.select(this.index.saturating_sub(1), cx),
+                    "escape" => (this.on_close.clone())(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(Input::new(&self.input).cleanable(false))
+            .child(
+                div()
+                    .id("palette-list")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(rows)
+                    .when(self.matches.is_empty(), |el| {
+                        el.child(muted("Nothing matches.", cx).p_3())
+                    }),
+            )
+    }
+}
+
+// --------------------------------------------------------- access screen
+
+/// Full-window first-launch screen of the sandboxed Mac App Store build: asks
+/// for access to the home folder, where agents keep their skills.
+pub struct AccessScreen {
+    home: String,
+    state: Arc<AppState>,
+    error: String,
+    on_granted: Handler,
+}
+
+impl AccessScreen {
+    pub fn new(home: String, state: Arc<AppState>, on_granted: Handler) -> Self {
+        Self {
+            home,
+            state,
+            error: String::new(),
+            on_granted,
+        }
+    }
+}
+
+impl Render for AccessScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = pal(cx);
+        let this = cx.entity().downgrade();
+        let grant = handler(move |window, cx| {
+            let Some(this) = this.upgrade() else { return };
+            let state = this.read(cx).state.clone();
+            // The folder picker is modal and runs on the main thread. A task
+            // runs it outside this event handler, so GPUI's state isn't
+            // borrowed while the picker's run loop draws the window.
+            window
+                .spawn(cx, async move |cx| {
+                    let result = crate::data::app::grant_access(&state);
+                    cx.update(|window, cx| match result {
+                        Ok(()) => {
+                            let f = this.read(cx).on_granted.clone();
+                            f(window, cx);
+                        }
+                        // An empty message means the user closed the picker.
+                        Err(e) => this.update(cx, |t, cx| {
+                            t.error = e;
+                            cx.notify();
+                        }),
+                    })
+                    .ok();
+                })
+                .detach();
+        });
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .max_w(px(460.))
+                    .text_center()
+                    .child(logo(56., cx))
+                    .child(
+                        div()
+                            .text_size(px(22.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("Allow access to your skills"),
+                    )
+                    .child(body(
+                        "Coding agents keep their skills in folders inside your home folder, \
+                         like ~/.claude/skills and ~/.agents/skills. macOS needs you to choose \
+                         your home folder once so SkillsMate can read and update them.",
+                        cx,
+                    ))
+                    .child(muted(
+                        "SkillsMate only changes skill folders, and backs up before every change.",
+                        cx,
+                    ))
+                    .child(
+                        button("grant", "Choose Home Folder…")
+                            .primary()
+                            .on_click(grant),
+                    )
+                    .when(!self.home.is_empty(), |el| {
+                        el.child(small(format!("Your home folder is {}", self.home), cx))
+                    })
+                    .when(!self.error.is_empty(), |el| {
+                        el.child(div().text_color(p.danger).child(self.error.clone()))
+                    }),
+            )
+    }
+}

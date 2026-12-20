@@ -1,0 +1,4 @@
+A fresh new look with a ⌘K command palette.
+See what Claude Code really lists of your skills in each project, and choose per project how each skill is listed.
+Usage counts and a local security scan for every skill.
+Projects and Plugins pages show skills outside your global folder.

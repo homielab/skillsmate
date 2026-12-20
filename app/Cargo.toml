@@ -1,0 +1,60 @@
+[package]
+name = "skillsmate"
+description = "SkillsMate: a fast desktop app for managing skills.sh skills"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+skills-core.workspace = true
+tokio.workspace = true
+gpui-kit.workspace = true
+
+# Home folder access in the sandboxed Mac App Store build (`home_access.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSData", "NSError", "NSString", "NSURL", "NSArray"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSResponder", "NSApplication", "NSRunningApplication"] }
+
+# The .exe icon (build.rs). Windows packages are only built on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[features]
+# Mac App Store build: sandboxed home folder access, no self-update check.
+app-store = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit"]
+
+[lints]
+workspace = true
+
+# Linux and Windows packages, built with cargo-packager
+# (`cargo packager --release -f deb,appimage` / `-f nsis`). macOS has its own
+# scripts in packaging/macos.
+[package.metadata.packager]
+product-name = "SkillsMate"
+identifier = "com.homielab.SkillsMate"
+publisher = "HomieLab.com"
+copyright = "Copyright © 2026 HomieLab.com"
+category = "DeveloperTool"
+description = "Manage skills.sh skills for your coding agents"
+long-description = "A fast desktop app for the skills.sh ecosystem. Browse and search skills, see what is installed for each coding agent (Claude Code, Codex, Cursor and many more), and manage skills without the terminal."
+before-packaging-command = "cargo build --release --locked -p skillsmate"
+icons = [
+    "../packaging/icons/skillsmate-32.png",
+    "../packaging/icons/skillsmate-128.png",
+    "../packaging/icons/skillsmate-256.png",
+    "../packaging/icons/skillsmate-512.png",
+    "../packaging/icons/skillsmate.ico",
+]
+binaries = [{ path = "skillsmate", main = true }]
+
+[package.metadata.packager.deb]
+section = "devel"
+package-name = "skills-mate"
+# GPUI draws with Vulkan on X11 or Wayland.
+depends = ["libvulkan1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libfontconfig1", "libx11-xcb1"]
+
+[package.metadata.packager.nsis]
+installer-icon = "../packaging/icons/skillsmate.ico"
