@@ -318,6 +318,18 @@ impl InstalledPage {
             );
         }
         out.push(
+            button("import-set", "Import…")
+                .disabled(s.loading)
+                .on_click(on_store(&store, |s, cx| s.import_set(cx)))
+                .into_any_element(),
+        );
+        out.push(
+            button("export-set", "Export…")
+                .disabled(s.loading)
+                .on_click(on_store(&store, |s, cx| s.export_set(cx)))
+                .into_any_element(),
+        );
+        out.push(
             button("refresh", "Refresh")
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.refresh(cx)))

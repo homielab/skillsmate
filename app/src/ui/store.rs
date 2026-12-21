@@ -15,6 +15,7 @@ use crate::data::app::{self, AppUpdate, Bootstrap};
 use crate::data::audits::{self, AuditsView};
 use crate::data::health;
 use crate::data::library::{self, LibraryView};
+use crate::data::skillset;
 use crate::data::state::AppState;
 use crate::runtime::run;
 
@@ -431,6 +432,65 @@ impl Store {
         self.act(cx, |s| async move {
             actions::prepare_remove_many(&s, keys).await.map(Some)
         });
+    }
+
+    /// Asks where to save the global skills.sh skills, then saves them.
+    pub fn export_set(&mut self, cx: &mut Context<Self>) {
+        let Ok(env) = self.state.env() else {
+            return;
+        };
+        let chosen = cx.prompt_for_new_path(env.home(), Some(skillset::EXPORT_NAME));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.spawn(
+                    cx,
+                    |s| async move { skillset::export_set(&s, path).await },
+                    |this, result, cx| match result {
+                        Ok(text) => this.notify(text, cx),
+                        Err(e) => this.error(e, cx),
+                    },
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for a skill set file, then shows what importing it would do.
+    pub fn import_set(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.busy("Checking the skill set on skills.sh…", cx);
+                this.spawn(
+                    cx,
+                    |s| async move { skillset::prepare_import(&s, path).await },
+                    |this, result, cx| {
+                        this.show(None, cx);
+                        match result {
+                            Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                            Err(e) => this.error(e, cx),
+                        }
+                    },
+                );
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Asks to install a global skill into a project too.

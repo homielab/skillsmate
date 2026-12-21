@@ -17,6 +17,7 @@ use skills_core::projects::known_projects;
 use skills_core::sanitize::{sanitize_display, sanitize_name};
 use skills_core::scan::{scan_scope, InstalledSkill};
 use skills_core::security::{self, Risk};
+use skills_core::skillset;
 use skills_core::{skill_md, Env, Scope};
 
 use crate::data::groups::{folder_name, GLOBAL_SCOPE};
@@ -45,6 +46,8 @@ pub enum Pending {
     UpdateMany(Vec<(String, String, FileMap)>),
     /// Several global skills, by key.
     RemoveMany(Vec<String>),
+    /// Skills of an imported set: name, source, published files, agent ids.
+    InstallMany(Vec<(String, String, FileMap, Vec<String>)>),
     /// Put a skill back as it was before a backup's change: id, skill.
     Restore(String, String),
     /// Delete a backup for good: id, skill.
@@ -93,7 +96,7 @@ pub struct Place {
 }
 
 /// Remembers `pending` and returns the dialog that asks about it.
-fn ask(
+pub(crate) fn ask(
     state: &AppState,
     title: String,
     message: String,
@@ -112,6 +115,9 @@ fn ask(
             format!("Updating {}…", plural(items.len(), "skill", "skills"))
         }
         Pending::RemoveMany(keys) => format!("Removing {}…", plural(keys.len(), "skill", "skills")),
+        Pending::InstallMany(items) => {
+            format!("Installing {}…", plural(items.len(), "skill", "skills"))
+        }
         Pending::Restore(_, skill) => format!("Restoring {skill}…"),
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleting…".to_owned(),
         Pending::Fix(_) => "Fixing…".to_owned(),
@@ -197,7 +203,7 @@ pub async fn prepare_add_to_project(state: &AppState, key: String) -> Result<Con
 
 /// The skills.sh slugs to try for a skill: its folder name, then its name as
 /// a slug.
-fn slugs(dir_name: &str, name: &str) -> Vec<String> {
+pub(crate) fn slugs(dir_name: &str, name: &str) -> Vec<String> {
     let mut out = vec![dir_name.to_owned()];
     let alt = to_skill_slug(name);
     if !out.contains(&alt) {
@@ -207,7 +213,7 @@ fn slugs(dir_name: &str, name: &str) -> Vec<String> {
 }
 
 /// The first published copy found under one of `slugs`.
-async fn download(
+pub(crate) async fn download(
     client: &DirectoryClient,
     source: &str,
     slugs: &[String],
@@ -639,7 +645,7 @@ pub fn update_all_keys(st: &State) -> Vec<String> {
 }
 
 /// Names for a confirmation: "a, b and c", at most 8 before "and N more".
-fn list_names(names: &[String]) -> String {
+pub(crate) fn list_names(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -795,6 +801,7 @@ async fn confirm_many(
 ) -> Result<String, String> {
     let (done_word, removing) = match &pending {
         Pending::UpdateMany(_) => ("Updated", false),
+        Pending::InstallMany(_) => ("Installed", false),
         _ => ("Removed", true),
     };
     let skills = state.lock().library.skills.clone();
@@ -806,6 +813,18 @@ async fn confirm_many(
                 &items,
                 |(key, ..)| key.clone(),
                 |(_, source, files)| manage::install(&env, source, files, &agents),
+            )
+        }
+        Pending::InstallMany(items) => {
+            let available = install_agents(&env);
+            manage::batch(
+                &env,
+                &items,
+                |(name, ..)| name.clone(),
+                |(_, source, files, agents)| {
+                    let to = skillset::import_agents(agents, &available);
+                    manage::install(&env, source, files, &to)
+                },
             )
         }
         Pending::RemoveMany(keys) => manage::batch(&env, &keys, Clone::clone, |key| {
@@ -1188,7 +1207,10 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         };
         (pending, skill)
     };
-    if matches!(pending, Pending::UpdateMany(_) | Pending::RemoveMany(_)) {
+    if matches!(
+        pending,
+        Pending::UpdateMany(_) | Pending::RemoveMany(_) | Pending::InstallMany(_)
+    ) {
         return confirm_many(state, env, pending).await;
     }
     if matches!(
@@ -1205,6 +1227,7 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         | Pending::FixAllLinks(_)
         | Pending::RemoveMany(_) => "Removed",
         Pending::UpdateMany(_) => "Updated",
+        Pending::InstallMany(_) => "Installed",
         Pending::Restore(..) => "Restored",
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleted",
         Pending::Fix(_) => "Fixed",
@@ -1255,6 +1278,7 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
             } => manage::set_visibility(&env, project.as_deref(), &changes, &label),
             Pending::UpdateMany(_)
             | Pending::RemoveMany(_)
+            | Pending::InstallMany(_)
             | Pending::Restore(..)
             | Pending::DeleteBackup(..)
             | Pending::PruneBackups(_) => return Err("Handled before.".to_owned()),
@@ -1343,7 +1367,7 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
 
 /// Agents to link a new global skill into: detected agents that support
 /// global skills.
-fn install_agents(env: &Env) -> Vec<Agent> {
+pub(crate) fn install_agents(env: &Env) -> Vec<Agent> {
     detected_agents(env, None)
         .into_iter()
         .filter(|a| a.id() != "universal" && a.supports_global())

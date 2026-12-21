@@ -32,6 +32,7 @@ pub mod scan;
 pub mod search;
 pub mod security;
 pub mod skill_md;
+pub mod skillset;
 pub mod stats;
 pub mod usage;
 pub mod watch;
