@@ -257,6 +257,30 @@ impl GroupsPage {
                     .items_end()
                     .gap_1()
                     .child(small(s.tokens.clone(), cx))
+                    .when_some(s.project.clone(), |el, ps| {
+                        let mut row = div().flex().gap_1();
+                        if ps.updatable {
+                            let (dir, key) = (ps.dir.clone(), ps.key.clone());
+                            row = row.child(
+                                button(SharedString::from(format!("pupd-{group}-{i}")), "Update")
+                                    .small()
+                                    .on_click(on_store(&self.store, move |s, cx| {
+                                        s.update_project_skill(dir.clone(), key.clone(), cx)
+                                    })),
+                            );
+                        }
+                        let (dir, key) = (ps.dir, ps.key);
+                        el.child(
+                            row.child(
+                                button(SharedString::from(format!("prm-{group}-{i}")), "Remove…")
+                                    .small()
+                                    .danger()
+                                    .on_click(on_store(&self.store, move |s, cx| {
+                                        s.remove_project_skill(dir.clone(), key.clone(), cx)
+                                    })),
+                            ),
+                        )
+                    })
                     .when_some(s.control.as_ref(), |el, control| {
                         el.child(self.visibility_control(
                             group,

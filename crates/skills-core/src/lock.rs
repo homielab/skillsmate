@@ -2,10 +2,12 @@
 //!
 //! - Global: `$XDG_STATE_HOME/skills/.skill-lock.json`, else
 //!   `~/.agents/.skill-lock.json`. Schema version 3.
-//! - Project: `<project>/skills-lock.json`. Schema version 1, checked into VCS.
+//! - Project: `<project>/skills-lock.json`. Schema version 2 (version 1 is
+//!   read and upgraded on write, like the CLI does), checked into VCS.
 //!
-//! Unknown fields are kept (`extra`) and key order is preserved, so a file we
-//! write round-trips cleanly through the CLI and produces minimal git diffs.
+//! Unknown fields are kept (`extra`). The global lock keeps its key order; the
+//! project lock is written like the CLI writes it, every object's keys sorted,
+//! so a file we write round-trips cleanly and produces minimal git diffs.
 //! Writes are atomic (temp file + rename in the same directory).
 //!
 //! Unlike the CLI, we never treat an unreadable or older lockfile as empty:
@@ -23,7 +25,9 @@ use crate::env::{join_rel, Env};
 use crate::error::{Error, Result};
 
 pub const GLOBAL_LOCK_VERSION: u32 = 3;
-pub const LOCAL_LOCK_VERSION: u32 = 1;
+pub const LOCAL_LOCK_VERSION: u32 = 2;
+/// The oldest project lock the CLI still reads and upgrades.
+pub const LOCAL_LOCK_MIN_VERSION: u32 = 1;
 pub const LOCAL_LOCK_FILE: &str = "skills-lock.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,7 +107,8 @@ pub struct LocalLockEntry {
     pub source_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_path: Option<String>,
-    /// SHA-256 over the skill folder's files on disk.
+    /// SHA-256 over the skill folder's files ([`crate::files::lock_hash`]);
+    /// empty when a version 1 entry couldn't be verified.
     pub computed_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_mode: Option<String>,
@@ -152,11 +157,55 @@ pub fn local_lock_path(project: &Path) -> PathBuf {
 }
 
 pub fn read_global(env: &Env) -> Result<LockState<GlobalLock>> {
-    read_versioned(&global_lock_path(env), GLOBAL_LOCK_VERSION)
+    read_versioned(
+        &global_lock_path(env),
+        GLOBAL_LOCK_VERSION,
+        GLOBAL_LOCK_VERSION,
+    )
 }
 
+/// Reads a project lock as it is on disk: version 1 and 2 both load.
 pub fn read_local(project: &Path) -> Result<LockState<LocalLock>> {
-    read_versioned(&local_lock_path(project), LOCAL_LOCK_VERSION)
+    read_versioned(
+        &local_lock_path(project),
+        LOCAL_LOCK_MIN_VERSION,
+        LOCAL_LOCK_VERSION,
+    )
+}
+
+/// The project lock to modify, upgraded to version 2, or `None` when it is
+/// from a CLI we don't understand. A file that fails to parse is an error, so
+/// it is never overwritten.
+pub fn read_local_writable(project: &Path) -> Result<Option<LocalLock>> {
+    let Some(mut lock) = read_local(project)?.into_writable() else {
+        return Ok(None);
+    };
+    upgrade_local(project, &mut lock);
+    Ok(Some(lock))
+}
+
+/// Upgrades a version 1 project lock the way the CLI does: an entry keeps a
+/// hash only when the installed files still match its version 1 hash, then
+/// gets the version 2 hash of those files; otherwise its hash is left empty.
+pub fn upgrade_local(project: &Path, lock: &mut LocalLock) {
+    if lock.version != 1 {
+        return;
+    }
+    for (name, entry) in lock.skills.iter_mut() {
+        let dir = join_rel(project, crate::agents::CANONICAL_SKILLS_DIR)
+            .join(crate::sanitize::sanitize_name(name));
+        let verified = !entry.computed_hash.is_empty()
+            && dir.join(crate::skill_md::SKILL_FILE).is_file()
+            && crate::files::legacy_lock_hash(&dir).as_deref() == Some(&entry.computed_hash);
+        entry.computed_hash = if verified {
+            crate::files::read_skill_files(&dir)
+                .map(|f| crate::files::lock_hash(&f))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+    }
+    lock.version = LOCAL_LOCK_VERSION;
 }
 
 /// Writes the global lock the way the CLI does: 2-space JSON, no trailing newline.
@@ -169,21 +218,45 @@ pub fn write_global(env: &Env, lock: &GlobalLock) -> Result<()> {
     write_atomic(&path, json.as_bytes())
 }
 
-/// Writes the project lock the way the CLI does: skills sorted by name,
-/// 2-space JSON, trailing newline.
+/// Writes the project lock the way the CLI does: every object's keys sorted,
+/// 2-space JSON, trailing newline. Only a version 2 lock is written.
 pub fn write_local(project: &Path, lock: &LocalLock) -> Result<()> {
     let path = local_lock_path(project);
-    let mut sorted = lock.clone();
-    sorted.skills.sort_keys();
-    let mut json = serde_json::to_string_pretty(&sorted).map_err(|e| Error::Json {
+    if lock.version != LOCAL_LOCK_VERSION {
+        return Err(Error::InvalidLock {
+            path,
+            reason: format!("only version {LOCAL_LOCK_VERSION} is written"),
+        });
+    }
+    let json_err = |e| Error::Json {
         path: path.clone(),
         source: e,
-    })?;
+    };
+    let value = sort_keys(serde_json::to_value(lock).map_err(json_err)?);
+    let mut json = serde_json::to_string_pretty(&value).map_err(json_err)?;
     json.push('\n');
     write_atomic(&path, json.as_bytes())
 }
 
-fn read_versioned<T: DeserializeOwned>(path: &Path, expected: u32) -> Result<LockState<T>> {
+/// Sorts the keys of every object, like the CLI's `stringifyLock`.
+fn sort_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, sort_keys(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sort_keys).collect()),
+        other => other,
+    }
+}
+
+fn read_versioned<T: DeserializeOwned>(path: &Path, min: u32, max: u32) -> Result<LockState<T>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LockState::Missing),
@@ -205,10 +278,10 @@ fn read_versioned<T: DeserializeOwned>(path: &Path, expected: u32) -> Result<Loc
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| invalid("missing or invalid \"version\"".into()))?;
-    if version < expected {
+    if version < min {
         return Ok(LockState::Outdated { version });
     }
-    if version > expected {
+    if version > max {
         return Ok(LockState::Newer { version });
     }
     if !raw.get("skills").is_some_and(Value::is_object) {

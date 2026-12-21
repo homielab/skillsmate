@@ -6,14 +6,20 @@
 //!   into a backup under `<data dir>/backups/<id>/`, described by a
 //!   `manifest.json` that [`undo`] uses to put everything back.
 //! - Every path touched must sit directly inside a known skills folder (the
-//!   canonical `~/.agents/skills` or an agent's global skills folder).
+//!   canonical `.agents/skills` or an agent's skills folder, globally or in a
+//!   project SkillsMate knows).
 //! - New files are written to a temporary folder next to the target and moved
 //!   into place in one rename, so agents never see a half-written skill.
 //! - On failure mid-way, completed steps are rolled back from the backup.
-//! - The global lockfile is only written when it is safely writable (see
-//!   [`LockState::into_writable`]); it keeps the CLI's format.
+//! - A lockfile (global `.skill-lock.json`, project `skills-lock.json`) is only
+//!   written when it is safely writable (see [`LockState::into_writable`]); it
+//!   keeps the CLI's format. One that fails to parse is never overwritten.
 //!
-//! Global scope only for now. Blocking; run off the UI thread.
+//! Project installs match the CLI's `skills add` without `-g`: the skill goes
+//! to `<project>/.agents/skills/<name>`, agents that read another folder get a
+//! relative link to it, and `skills-lock.json` records it.
+//!
+//! Blocking; run off the UI thread.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,9 +30,12 @@ use serde_json::Map;
 use crate::agents::{canonical_skills_dir, Agent, AgentId};
 use crate::env::{join_rel, Env, Scope};
 use crate::error::{Error, Result};
-use crate::files::{content_hash, validate_snapshot_path, FileMap};
+use crate::files::{content_hash, lock_hash, validate_snapshot_path, FileMap};
 use crate::listing::{overrides_file, settings_below, Override};
-use crate::lock::{read_global, write_atomic, write_global, GlobalLock, GlobalLockEntry};
+use crate::lock::{
+    local_lock_path, read_global, read_local, read_local_writable, write_atomic, write_global,
+    write_local, GlobalLock, GlobalLockEntry, LocalLockEntry,
+};
 use crate::projects::{known_projects, read_capped};
 use crate::sanitize::sanitize_name;
 use crate::scan::{InstalledSkill, LinkKind};
@@ -133,6 +142,13 @@ struct Manifest {
     lock_before: Option<serde_json::Value>,
     lock_touched: bool,
     baseline_before: Option<String>,
+    /// The project this operation changed; `None` = global skills. Its lock
+    /// is the project's `skills-lock.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<PathBuf>,
+    /// The operation created the project's `skills-lock.json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lock_created: bool,
 }
 
 /// What an operation did, for the UI's confirmation and Undo.
@@ -162,6 +178,10 @@ struct Backup<'a> {
 
 impl<'a> Backup<'a> {
     fn new(env: &'a Env, action: &str, skill: &str) -> Result<Self> {
+        Self::new_in(env, None, action, skill)
+    }
+
+    fn new_in(env: &'a Env, project: Option<&Path>, action: &str, skill: &str) -> Result<Self> {
         let root = backups_dir(env);
         std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
         let stamp: String = now_iso()
@@ -192,13 +212,15 @@ impl<'a> Backup<'a> {
                 lock_before: None,
                 lock_touched: false,
                 baseline_before: None,
+                project: project.map(Path::to_path_buf),
+                lock_created: false,
             },
         })
     }
 
     /// Moves a skill folder or link out of the way, into the backup.
     fn stash(&mut self, path: &Path) -> Result<()> {
-        ensure_managed(self.env, path)?;
+        ensure_managed(self.env, self.m.project.as_deref(), path)?;
         let meta = path.symlink_metadata().map_err(|e| Error::io(path, e))?;
         if meta.file_type().is_symlink() {
             let target = std::fs::read_link(path).map_err(|e| Error::io(path, e))?;
@@ -305,13 +327,33 @@ fn prune_backups(env: &Env) {
 /// each of `agents` that needs a link. Replaced folders and links go to a
 /// backup first.
 pub fn install(env: &Env, source: &str, files: &FileMap, agents: &[Agent]) -> Result<Outcome> {
+    install_in(env, None, source, files, agents)
+}
+
+/// [`install`] into `project` (a project SkillsMate knows) instead of
+/// globally, like the CLI's `skills add` without `-g`. An agent whose folder
+/// root (such as `.claude`) isn't in the project gets no link, as with the
+/// CLI, unless it creates that folder by default.
+pub fn install_in(
+    env: &Env,
+    project: Option<&Path>,
+    source: &str,
+    files: &FileMap,
+    agents: &[Agent],
+) -> Result<Outcome> {
+    if let Some(dir) = project {
+        ensure_known_project(env, dir)?;
+        // Refuse before touching anything when the lockfile can't be read.
+        read_local(dir)?;
+    }
+    let scope = scope_of(project);
     let skill_md = files
         .get("SKILL.md")
         .ok_or_else(|| Error::Parse("no SKILL.md".into()))?;
     let meta = skill_md::parse(&String::from_utf8_lossy(skill_md))
         .map_err(|e| Error::Parse(format!("SKILL.md: {e}")))?;
     let dir_name = sanitize_name(&meta.name);
-    let base = canonical_skills_dir(env, &Scope::Global);
+    let base = canonical_skills_dir(env, &scope);
     std::fs::create_dir_all(&base).map_err(|e| Error::io(&base, e))?;
     let target = base.join(&dir_name);
 
@@ -320,7 +362,7 @@ pub fn install(env: &Env, source: &str, files: &FileMap, agents: &[Agent]) -> Re
     } else {
         "install"
     };
-    let mut backup = Backup::new(env, action, &meta.name)?;
+    let mut backup = Backup::new_in(env, project, action, &meta.name)?;
     match install_steps(env, &mut backup, source, files, &meta.name, &target, agents) {
         Ok((linked, note)) => Ok(backup.outcome(linked, note)),
         Err(e) => {
@@ -364,6 +406,8 @@ fn install_steps(
     backup.created(target)?;
 
     // 3. Link into agents that don't read the canonical folder.
+    let project = backup.m.project.clone();
+    let scope = scope_of(project.as_deref());
     let dir_name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -374,9 +418,18 @@ fn install_steps(
             linked.push(agent.id());
             continue;
         }
-        let Some(agent_dir) = agent.skills_dir(env, &Scope::Global) else {
+        let Some(agent_dir) = agent.skills_dir(env, &scope) else {
             continue;
         };
+        if agent_dir == base {
+            linked.push(agent.id());
+            continue;
+        }
+        if let Some(dir) = &project {
+            if !agent.creates_project_dir_by_default() && !project_root_exists(dir, &agent_dir) {
+                continue;
+            }
+        }
         let link = agent_dir.join(&dir_name);
         if is_link_to(&link, target) {
             linked.push(agent.id());
@@ -386,12 +439,31 @@ fn install_steps(
             backup.stash(&link)?;
         }
         std::fs::create_dir_all(&agent_dir).map_err(|e| Error::io(&agent_dir, e))?;
-        link_dir(target, &link)?;
+        if project.is_some() {
+            link_dir_relative(target, &link)?;
+        } else {
+            link_dir(target, &link)?;
+        }
         backup.created(&link)?;
         linked.push(agent.id());
     }
 
     // 4. Record it like the CLI does, and remember what we installed.
+    if let Some(dir) = &project {
+        let note = update_local_lock(dir, backup, name, |previous| {
+            Some(LocalLockEntry {
+                source: source.to_owned(),
+                source_url: None,
+                git_ref: None,
+                source_type: "github".into(),
+                skill_path: previous.and_then(|p| p.skill_path.clone()),
+                computed_hash: lock_hash(files),
+                install_mode: None,
+                extra: Map::new(),
+            })
+        })?;
+        return Ok((linked, note));
+    }
     let note = update_lock(env, backup, name, |previous| {
         let now = now_iso();
         Some(GlobalLockEntry {
@@ -419,12 +491,15 @@ fn install_steps(
 /// Removes a global skill: its main folder, agent links and copies, and its
 /// lock entry. Everything goes to a backup.
 pub fn remove(env: &Env, skill: &InstalledSkill) -> Result<Outcome> {
-    if skill.scope != Scope::Global {
-        return Err(Error::Parse(
-            "only global skills can be removed for now".into(),
-        ));
-    }
-    let mut backup = Backup::new(env, "remove", &skill.meta.name)?;
+    let project = match &skill.scope {
+        Scope::Global => None,
+        Scope::Project(dir) => {
+            ensure_known_project(env, dir)?;
+            read_local(dir)?;
+            Some(dir.as_path())
+        }
+    };
+    let mut backup = Backup::new_in(env, project, "remove", &skill.meta.name)?;
     let result = (|| -> Result<Option<String>> {
         for install in &skill.installs {
             if install.kind != LinkKind::Canonical
@@ -438,6 +513,9 @@ pub fn remove(env: &Env, skill: &InstalledSkill) -> Result<Outcome> {
             if c.symlink_metadata().is_ok() {
                 backup.stash(c)?;
             }
+        }
+        if let Some(dir) = project {
+            return update_local_lock(dir, &mut backup, &skill.meta.name, |_| None);
         }
         let note = update_lock(env, &mut backup, &skill.meta.name, |_| None)?;
         backup.m.baseline_before = load_baselines(env).get(&skill.meta.name).cloned();
@@ -501,7 +579,7 @@ pub fn remove_broken_links(env: &Env, paths: &[PathBuf]) -> Result<Outcome> {
 
 /// Replaces an agent's separate copy of a skill with a link to the main copy.
 pub fn relink_copy(env: &Env, copy: &Path, canonical: &Path, skill: &str) -> Result<Outcome> {
-    ensure_managed(env, canonical)?;
+    ensure_managed(env, None, canonical)?;
     let mut backup = Backup::new(env, "fix", skill)?;
     let result = (|| -> Result<()> {
         backup.stash(copy)?;
@@ -534,7 +612,7 @@ pub fn edit_skill_md(env: &Env, skill: &InstalledSkill, text: &str) -> Result<Ou
         .canonical_path
         .clone()
         .unwrap_or_else(|| skill.primary_path().to_path_buf());
-    ensure_managed(env, &link_path)?;
+    ensure_managed(env, None, &link_path)?;
 
     let mut backup = Backup::new(env, "edit", &skill.meta.name)?;
     let result = (|| -> Result<()> {
@@ -614,12 +692,7 @@ pub fn set_visibility(
     label: &str,
 ) -> Result<Outcome> {
     if let Some(dir) = project {
-        if !known_projects(env).iter().any(|p| p == dir) {
-            return Err(Error::Refused(format!(
-                "{} isn't a project SkillsMate knows.",
-                dir.display()
-            )));
-        }
+        ensure_known_project(env, dir)?;
     }
     let path = overrides_file(env, project);
     let existed = path.symlink_metadata().is_ok();
@@ -733,6 +806,11 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
     let dir = backups_dir(env).join(backup_id);
     let m = read_manifest(&dir)?;
 
+    let project = m.project.as_deref();
+    if let Some(p) = project {
+        ensure_known_project(env, p)?;
+    }
+
     if m.action == SETTINGS_ACTION {
         undo_settings(env, &dir, &m)?;
         let _ = std::fs::remove_dir_all(&dir);
@@ -748,7 +826,7 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
                 .symlink_metadata()
                 .is_ok_and(|md| md.file_type().is_symlink())
             {
-                ensure_managed(env, &item.original)?;
+                ensure_managed(env, project, &item.original)?;
                 let real = std::fs::canonicalize(&item.original)
                     .map_err(|e| Error::io(&item.original, e))?;
                 let stored = dir.join(item.stored.as_deref().unwrap_or("item-0"));
@@ -764,7 +842,7 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
 
     // Remove what the operation created, newest first.
     for path in m.created.iter().rev() {
-        ensure_managed(env, path)?;
+        ensure_managed(env, project, path)?;
         match path.symlink_metadata() {
             Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => {
                 std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
@@ -777,7 +855,7 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
     }
     // Put back what it moved away, oldest last so nested order is preserved.
     for item in m.items.iter().rev() {
-        ensure_managed(env, &item.original)?;
+        ensure_managed(env, project, &item.original)?;
         if item.original.symlink_metadata().is_ok() {
             return Err(Error::Parse(format!(
                 "can't restore {}: something is already there",
@@ -794,18 +872,34 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
         }
     }
     if m.lock_touched {
-        let before: Option<GlobalLockEntry> = m
-            .lock_before
-            .clone()
-            .and_then(|v| serde_json::from_value(v).ok());
         let mut b = Backup {
             env,
             dir: dir.clone(),
             m: m.clone(),
         };
-        update_lock(env, &mut b, &m.skill, |_| before.clone())?;
+        match project {
+            Some(p) => {
+                let before: Option<LocalLockEntry> = m
+                    .lock_before
+                    .clone()
+                    .and_then(|v| serde_json::from_value(v).ok());
+                update_local_lock(p, &mut b, &m.skill, |_| before.clone())?;
+                if m.lock_created {
+                    remove_empty_local_lock(p)?;
+                }
+            }
+            None => {
+                let before: Option<GlobalLockEntry> = m
+                    .lock_before
+                    .clone()
+                    .and_then(|v| serde_json::from_value(v).ok());
+                update_lock(env, &mut b, &m.skill, |_| before.clone())?;
+            }
+        }
     }
-    set_baseline(env, &m.skill, m.baseline_before.clone())?;
+    if project.is_none() {
+        set_baseline(env, &m.skill, m.baseline_before.clone())?;
+    }
     let _ = std::fs::remove_dir_all(&dir);
     Ok(m.skill)
 }
@@ -847,21 +941,119 @@ fn update_lock(
     Ok(None)
 }
 
+/// Applies `change` to the skill's entry in a project's `skills-lock.json`,
+/// recording the previous entry in the backup. A lockfile that fails to parse
+/// is an error and stays untouched; one from a newer CLI is left alone with a
+/// note for the user.
+fn update_local_lock(
+    project: &Path,
+    backup: &mut Backup<'_>,
+    name: &str,
+    change: impl FnOnce(Option<&LocalLockEntry>) -> Option<LocalLockEntry>,
+) -> Result<Option<String>> {
+    let Some(mut lock) = read_local_writable(project)? else {
+        return Ok(Some(
+            "The project's skills-lock.json is from a different CLI version, so it wasn't changed."
+                .into(),
+        ));
+    };
+    let existed = local_lock_path(project).symlink_metadata().is_ok();
+    let previous = lock.skills.get(name).cloned();
+    if !backup.m.lock_touched {
+        backup.m.lock_before = previous.as_ref().and_then(|p| serde_json::to_value(p).ok());
+        backup.m.lock_touched = true;
+        backup.m.lock_created = !existed;
+        backup.save()?;
+    }
+    let next = change(previous.as_ref());
+    if next.is_none() && previous.is_none() {
+        return Ok(None);
+    }
+    match next {
+        Some(entry) => {
+            lock.skills.insert(name.to_owned(), entry);
+        }
+        None => {
+            lock.skills.shift_remove(name);
+        }
+    }
+    write_local(project, &lock)?;
+    Ok(None)
+}
+
+/// Deletes a project lock left with no skills, when SkillsMate created it.
+fn remove_empty_local_lock(project: &Path) -> Result<()> {
+    if let crate::lock::LockState::Loaded(lock) = read_local(project)? {
+        if lock.skills.is_empty() {
+            let path = local_lock_path(project);
+            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+        }
+    }
+    Ok(())
+}
+
+fn scope_of(project: Option<&Path>) -> Scope {
+    project.map_or(Scope::Global, |p| Scope::Project(p.to_path_buf()))
+}
+
+/// Refuses a project folder that Claude Code or Codex didn't open.
+fn ensure_known_project(env: &Env, dir: &Path) -> Result<()> {
+    if known_projects(env).iter().any(|p| p == dir) {
+        Ok(())
+    } else {
+        Err(Error::Refused(format!(
+            "{} isn't a project SkillsMate knows.",
+            dir.display()
+        )))
+    }
+}
+
+/// The agents a project install reaches: detected agents that read the
+/// canonical folder, create their project folder by default, or whose folder
+/// root is already in the project.
+pub fn project_agents(env: &Env, project: &Path) -> Vec<Agent> {
+    let scope = Scope::Project(project.to_path_buf());
+    crate::agents::detected_agents(env, Some(project))
+        .into_iter()
+        .filter(|a| a.id() != "universal")
+        .filter(|a| {
+            a.is_universal()
+                || a.creates_project_dir_by_default()
+                || a.skills_dir(env, &scope)
+                    .is_some_and(|d| project_root_exists(project, &d))
+        })
+        .collect()
+}
+
+/// Whether the first folder of `agent_dir` below `project` (such as
+/// `.claude` for `.claude/skills`) exists, the CLI's test for linking a
+/// project skill into an agent.
+fn project_root_exists(project: &Path, agent_dir: &Path) -> bool {
+    agent_dir
+        .strip_prefix(project)
+        .ok()
+        .and_then(|rel| rel.components().next())
+        .is_some_and(|first| project.join(first).is_dir())
+}
+
 /// Every folder SkillsMate may change: the canonical skills folder and each
-/// agent's global skills folder.
-fn managed_roots(env: &Env) -> Vec<PathBuf> {
-    let mut roots = vec![canonical_skills_dir(env, &Scope::Global)];
+/// agent's skills folder, global ones or, for a project, the project's.
+fn managed_roots(env: &Env, project: Option<&Path>) -> Vec<PathBuf> {
+    let scope = scope_of(project);
+    let mut roots = vec![canonical_skills_dir(env, &scope)];
     for agent in Agent::all() {
-        roots.extend(agent.skills_dir(env, &Scope::Global));
-        roots.extend(agent.native_global_dir(env));
+        roots.extend(agent.skills_dir(env, &scope));
+        if project.is_none() {
+            roots.extend(agent.native_global_dir(env));
+        }
     }
     roots
 }
 
 /// Refuses paths that aren't a direct child of a managed skills folder.
-fn ensure_managed(env: &Env, path: &Path) -> Result<()> {
+fn ensure_managed(env: &Env, project: Option<&Path>, path: &Path) -> Result<()> {
     let ok = path.parent().is_some_and(|parent| {
-        managed_roots(env).iter().any(|r| r == parent)
+        managed_roots(env, project).iter().any(|r| r == parent)
             && path
                 .file_name()
                 .is_some_and(|n| !n.is_empty() && n != "." && n != "..")
@@ -871,13 +1063,52 @@ fn ensure_managed(env: &Env, path: &Path) -> Result<()> {
     } else {
         Err(Error::PathEscape {
             path: path.to_path_buf(),
-            base: canonical_skills_dir(env, &Scope::Global),
+            base: canonical_skills_dir(env, &scope_of(project)),
         })
     }
 }
 
+/// Whether `link` is a link that resolves to `target`.
 fn is_link_to(link: &Path, target: &Path) -> bool {
-    std::fs::read_link(link).is_ok_and(|t| t == target)
+    std::fs::read_link(link).is_ok()
+        && matches!(
+            (std::fs::canonicalize(link), std::fs::canonicalize(target)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
+/// Links `link` to `target` with a relative path, like the CLI does in a
+/// project, so the links still work when the project is moved or cloned. The
+/// path starts from the link folder's real location, in case it is a link
+/// itself. Windows gets an absolute link (the CLI uses a junction there).
+fn link_dir_relative(target: &Path, link: &Path) -> Result<()> {
+    if cfg!(windows) {
+        return link_dir(target, link);
+    }
+    let parent = link.parent().unwrap_or(Path::new(""));
+    let from = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let to = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let rel = relative_path(&from, &to).unwrap_or(to);
+    link_raw(&rel, link)
+}
+
+/// The path from folder `from` to `to`; both absolute. `None` when they share
+/// no root.
+fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if common == 0 {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for c in &to[common..] {
+        out.push(c);
+    }
+    Some(out)
 }
 
 /// Links `link` to the folder `target`: a symlink on Unix. On Windows a
@@ -1236,6 +1467,177 @@ mod tests {
             );
         }
         assert!(list_backups(&e).is_empty());
+    }
+
+    /// A home whose Claude Code knows one project, which has a `.claude`
+    /// folder but no `.windsurf` one.
+    fn known_project() -> (tempfile::TempDir, tempfile::TempDir, Env) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let project = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(project.path().join(".claude")).expect("mkdir");
+        std::fs::write(
+            home.path().join(".claude.json"),
+            serde_json::json!({"projects": {project.path().to_string_lossy(): {}}}).to_string(),
+        )
+        .expect("write");
+        let e = env(home.path());
+        (home, project, e)
+    }
+
+    #[test]
+    fn project_install_matches_the_cli_and_undoes() {
+        let (home, project, e) = known_project();
+        let dir = project.path();
+        let out = install_in(
+            &e,
+            Some(dir),
+            "acme/skills",
+            &files("v1"),
+            &agents(&["claude-code", "codex", "windsurf"]),
+        )
+        .expect("install");
+        // Windsurf's folder isn't in the project, so like the CLI no link.
+        assert_eq!(out.linked, vec!["claude-code", "codex"]);
+        assert!(!dir.join(".windsurf").exists());
+
+        let canonical = dir.join(".agents/skills/pdf");
+        assert!(canonical.join("references/forms.md").is_file());
+        let link = dir.join(".claude/skills/pdf");
+        assert_eq!(
+            std::fs::read_link(&link).expect("link"),
+            PathBuf::from("../../.agents/skills/pdf")
+        );
+        assert!(link.join("SKILL.md").is_file());
+        // Exactly what `skills add acme/skills` writes; the hash is the CLI's
+        // hashSkillFiles() of these files.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("skills-lock.json")).expect("lock"),
+            "{\n  \"skills\": {\n    \"pdf\": {\n      \"computedHash\": \"3b17eee1aca049b351e21e01be26c7157285319164cd5c400a2600fca70dd1d2\",\n      \"source\": \"acme/skills\",\n      \"sourceType\": \"github\"\n    }\n  },\n  \"version\": 2\n}\n"
+        );
+        // Nothing global changed.
+        assert!(!home.path().join(".agents").exists());
+        assert!(load_baselines(&e).is_empty());
+        let report = scan_scope(&e, &Scope::Project(dir.to_path_buf()));
+        assert_eq!(report.skills.len(), 1);
+
+        undo(&e, &out.backup_id).expect("undo");
+        assert!(!canonical.exists());
+        assert!(link.symlink_metadata().is_err());
+        assert!(!dir.join("skills-lock.json").exists());
+    }
+
+    #[test]
+    fn project_update_and_remove_back_up_and_undo() {
+        let (_home, project, e) = known_project();
+        let dir = project.path();
+        let lock = dir.join("skills-lock.json");
+        let claude = agents(&["claude-code"]);
+        install_in(&e, Some(dir), "acme/skills", &files("v1"), &claude).expect("v1");
+        let v1_lock = std::fs::read_to_string(&lock).expect("lock");
+
+        let up = install_in(&e, Some(dir), "acme/skills", &files("v2"), &claude).expect("v2");
+        let forms = dir.join(".agents/skills/pdf/references/forms.md");
+        assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v2");
+        assert_ne!(std::fs::read_to_string(&lock).expect("lock"), v1_lock);
+        undo(&e, &up.backup_id).expect("undo update");
+        assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v1");
+        assert_eq!(std::fs::read_to_string(&lock).expect("lock"), v1_lock);
+
+        let scope = Scope::Project(dir.to_path_buf());
+        let skill = scan_scope(&e, &scope).skills.remove(0);
+        let gone = remove(&e, &skill).expect("remove");
+        assert!(scan_scope(&e, &scope).skills.is_empty());
+        assert!(dir.join(".claude/skills/pdf").symlink_metadata().is_err());
+        assert_eq!(
+            std::fs::read_to_string(&lock).expect("lock"),
+            "{\n  \"skills\": {},\n  \"version\": 2\n}\n"
+        );
+        undo(&e, &gone.backup_id).expect("undo remove");
+        assert_eq!(scan_scope(&e, &scope).skills.len(), 1);
+        assert!(dir.join(".claude/skills/pdf/SKILL.md").is_file());
+        assert_eq!(std::fs::read_to_string(&lock).expect("lock"), v1_lock);
+    }
+
+    #[test]
+    fn project_lock_that_fails_to_parse_is_never_overwritten() {
+        let (_home, project, e) = known_project();
+        let dir = project.path();
+        let claude = agents(&["claude-code"]);
+        install_in(&e, Some(dir), "acme/skills", &files("v1"), &claude).expect("v1");
+        let skill = scan_scope(&e, &Scope::Project(dir.to_path_buf()))
+            .skills
+            .remove(0);
+
+        let lock = dir.join("skills-lock.json");
+        for broken in [
+            "{ not json",
+            "{\"version\": 2}",
+            "{\n<<<<<<< HEAD\n\"version\": 2\n=======\n>>>>>>> b\n}",
+        ] {
+            std::fs::write(&lock, broken).expect("write");
+            assert!(install_in(&e, Some(dir), "acme/skills", &files("v2"), &claude).is_err());
+            assert!(remove(&e, &skill).is_err());
+            assert_eq!(std::fs::read_to_string(&lock).expect("read"), broken);
+            let forms = dir.join(".agents/skills/pdf/references/forms.md");
+            assert_eq!(std::fs::read_to_string(forms).expect("read"), "v1");
+        }
+
+        // A newer CLI's lock is left as it is, with a note.
+        let newer = "{\"version\": 9, \"skills\": {}}";
+        std::fs::write(&lock, newer).expect("write");
+        let out = install_in(&e, Some(dir), "acme/skills", &files("v2"), &claude).expect("v2");
+        assert!(out.note.is_some());
+        assert_eq!(std::fs::read_to_string(&lock).expect("read"), newer);
+    }
+
+    #[test]
+    fn project_installs_need_a_known_project() {
+        let (_home, _project, e) = known_project();
+        let stranger = tempfile::tempdir().expect("tempdir");
+        let err = install_in(
+            &e,
+            Some(stranger.path()),
+            "acme/skills",
+            &files("v1"),
+            &agents(&["claude-code"]),
+        );
+        assert!(matches!(err, Err(Error::Refused(_))));
+        assert!(!stranger.path().join(".agents").exists());
+        assert!(list_backups(&e).is_empty());
+    }
+
+    #[test]
+    fn version_1_project_lock_is_upgraded_like_the_cli() {
+        let (_home, project, e) = known_project();
+        let dir = project.path();
+        // A skill the old CLI installed, with its version 1 hash.
+        let old = dir.join(".agents/skills/old");
+        std::fs::create_dir_all(&old).expect("mkdir");
+        std::fs::write(
+            old.join("SKILL.md"),
+            "---\nname: old\ndescription: Old one. Use for old things.\n---\n",
+        )
+        .expect("write");
+        let legacy = crate::files::legacy_lock_hash(&old).expect("hash");
+        std::fs::write(
+            dir.join("skills-lock.json"),
+            serde_json::json!({"version": 1, "skills": {
+                "old": {"source": "o/r", "sourceType": "github", "computedHash": legacy},
+                "edited": {"source": "o/r", "sourceType": "github", "computedHash": "stale"}
+            }})
+            .to_string(),
+        )
+        .expect("write");
+
+        install_in(&e, Some(dir), "acme/skills", &files("v1"), &agents(&[])).expect("install");
+        let crate::lock::LockState::Loaded(lock) = read_local(dir).expect("read") else {
+            panic!("expected a lock");
+        };
+        assert_eq!(lock.version, 2);
+        let files_of_old = crate::files::read_skill_files(&old).expect("read");
+        assert_eq!(lock.skills["old"].computed_hash, lock_hash(&files_of_old));
+        assert_eq!(lock.skills["edited"].computed_hash, "");
+        assert_eq!(lock.skills["pdf"].source, "acme/skills");
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Install a skill into one of your projects instead of globally, and update or remove project skills from the Projects page, with a backup and Undo for every change.
+
 ## [0.4.0] - 2026-12-21
 
 First release of this repository.

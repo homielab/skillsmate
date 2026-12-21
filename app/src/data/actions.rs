@@ -4,16 +4,22 @@
 //! and remembers what was asked), then runs on `confirm_pending`. Every change
 //! is backed up, so `undo` can restore it.
 
+use std::path::{Path, PathBuf};
+
 use skills_core::agents::{canonical_skills_dir, detected_agents, Agent};
-use skills_core::files::{read_skill_files, script_files, FileMap};
+use skills_core::directory::{to_skill_slug, DirectoryClient};
+use skills_core::files::{diff, lock_hash, read_skill_files, script_files, FileMap};
 use skills_core::health::{pretty_path, Finding, Fix};
 use skills_core::listing::overrides_file;
+use skills_core::lock::{read_local, LockState};
 use skills_core::manage::{self, UpdateState};
+use skills_core::projects::known_projects;
 use skills_core::sanitize::{sanitize_display, sanitize_name};
+use skills_core::scan::{scan_scope, InstalledSkill};
 use skills_core::security::{self, Risk};
 use skills_core::{skill_md, Env, Scope};
 
-use crate::data::groups::GLOBAL_SCOPE;
+use crate::data::groups::{folder_name, GLOBAL_SCOPE};
 use crate::data::health::broken_links;
 use crate::data::library::display_name;
 use crate::data::state::{blocking, plural, AppState};
@@ -25,8 +31,16 @@ pub enum Pending {
         files: FileMap,
         name: String,
         update: bool,
+        /// Where it can go, in the order of `Confirm::places`: `None` is
+        /// global, otherwise a project folder. Never empty.
+        targets: Vec<Option<PathBuf>>,
     },
     Remove(String),
+    /// A skill inside a project, by frontmatter name.
+    RemoveProject {
+        project: PathBuf,
+        name: String,
+    },
     Fix(Finding),
     FixAllLinks(Vec<std::path::PathBuf>),
     /// How Claude Code lists some skills, in one project or (`None`) all.
@@ -53,6 +67,17 @@ pub struct Confirm {
     pub destructive: bool,
     /// What to show while the action runs, e.g. "Installing pdf…".
     pub busy: String,
+    /// Places to choose from (global, projects); the first is selected.
+    /// Empty when there is nothing to choose.
+    pub places: Vec<Place>,
+}
+
+/// A place a skill can be installed to.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub label: String,
+    /// Where it is and which agents get the skill there.
+    pub note: String,
 }
 
 /// Remembers `pending` and returns the dialog that asks about it.
@@ -70,6 +95,7 @@ fn ask(
         } => format!("Updating {name}…"),
         Pending::Install { name, .. } => format!("Installing {name}…"),
         Pending::Remove(key) => format!("Removing {key}…"),
+        Pending::RemoveProject { name, .. } => format!("Removing {name}…"),
         Pending::Fix(_) => "Fixing…".to_owned(),
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
@@ -81,12 +107,24 @@ fn ask(
         confirm: confirm.to_owned(),
         destructive,
         busy,
+        places: Vec::new(),
     }
 }
 
 // ---------------------------------------------------------------- install
 
-/// Downloads a skill from skills.sh, then asks to confirm installing it.
+/// Where an install can go.
+enum Where {
+    /// Globally or into any known project; the user chooses.
+    Anywhere,
+    /// Into one of the known projects; the user chooses.
+    Projects,
+    /// Only here (`None` = global): an update.
+    Only(Option<PathBuf>),
+}
+
+/// Downloads a skill from skills.sh, then asks to confirm installing it,
+/// globally or into a project.
 pub async fn prepare_install(
     state: &AppState,
     source: String,
@@ -94,13 +132,134 @@ pub async fn prepare_install(
 ) -> Result<Confirm, String> {
     let client = state.directory()?;
     let env = state.env()?;
-    match client.download(&source, &slug).await {
-        Ok(Some(files)) => confirm_install(state, &env, source, files, None),
-        Ok(None) => Err(format!(
-            "skills.sh has no downloadable copy of {slug}. Use View to install it another way."
-        )),
-        Err(e) => Err(format!("Download failed: {e}")),
+    let files = download(&client, &source, std::slice::from_ref(&slug)).await?;
+    let targets = blocking({
+        let env = env.clone();
+        move || targets(&env, Where::Anywhere)
+    })
+    .await??;
+    confirm_install(state, &env, source, files, None, targets)
+}
+
+/// Asks to install a global skill into one of the known projects too, from
+/// its published copy on skills.sh.
+pub async fn prepare_add_to_project(state: &AppState, key: String) -> Result<Confirm, String> {
+    let client = state.directory()?;
+    let env = state.env()?;
+    let (source, slugs) = {
+        let st = state.lock();
+        let lib = &st.library;
+        let (skill, facts) = lib
+            .skills
+            .iter()
+            .zip(&lib.facts)
+            .find(|(s, _)| s.meta.name == key)
+            .ok_or("That skill is no longer installed.")?;
+        let source = facts
+            .source
+            .clone()
+            .filter(|s| s.matches('/').count() == 1)
+            .ok_or("Only skills installed from skills.sh can be added to a project.")?;
+        (source, slugs(&skill.dir_name, &skill.meta.name))
+    };
+    let files = download(&client, &source, &slugs).await?;
+    let targets = blocking({
+        let env = env.clone();
+        move || targets(&env, Where::Projects)
+    })
+    .await??;
+    confirm_install(state, &env, source, files, None, targets)
+}
+
+/// The skills.sh slugs to try for a skill: its folder name, then its name as
+/// a slug.
+fn slugs(dir_name: &str, name: &str) -> Vec<String> {
+    let mut out = vec![dir_name.to_owned()];
+    let alt = to_skill_slug(name);
+    if !out.contains(&alt) {
+        out.push(alt);
     }
+    out
+}
+
+/// The first published copy found under one of `slugs`.
+async fn download(
+    client: &DirectoryClient,
+    source: &str,
+    slugs: &[String],
+) -> Result<FileMap, String> {
+    for slug in slugs {
+        match client.download(source, slug).await {
+            Ok(Some(files)) => return Ok(files),
+            Ok(None) => {}
+            Err(e) => return Err(format!("Download failed: {e}")),
+        }
+    }
+    let slug = slugs.first().map(String::as_str).unwrap_or_default();
+    Err(format!(
+        "skills.sh has no downloadable copy of {slug}. Use View to install it another way."
+    ))
+}
+
+/// Blocking: the places an install can go.
+fn targets(env: &Env, place: Where) -> Result<Vec<Option<PathBuf>>, String> {
+    let projects = || known_projects(env).into_iter().map(Some);
+    let out: Vec<Option<PathBuf>> = match place {
+        Where::Anywhere => std::iter::once(None).chain(projects()).collect(),
+        Where::Projects => projects().collect(),
+        Where::Only(one) => vec![one],
+    };
+    if out.is_empty() {
+        return Err(
+            "SkillsMate knows no projects yet. It lists the projects you opened in Claude Code and Codex."
+                .into(),
+        );
+    }
+    Ok(out)
+}
+
+/// Blocking: the choice shown for each target.
+fn places(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Place> {
+    targets
+        .iter()
+        .map(|t| match t {
+            None => {
+                let agents = install_agents(env);
+                let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
+                let who = if names.is_empty() {
+                    "no coding agents detected".to_owned()
+                } else {
+                    join_names(&names)
+                };
+                Place {
+                    label: "Global, for every project".into(),
+                    note: format!("~/.agents/skills · {who}"),
+                }
+            }
+            Some(dir) => {
+                let agents = manage::project_agents(env, dir);
+                let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
+                let who = if names.is_empty() {
+                    ".agents/skills only".to_owned()
+                } else {
+                    join_names(&names)
+                };
+                Place {
+                    label: folder_name(dir),
+                    note: format!("{} · {who}", pretty_path(dir, env.home())),
+                }
+            }
+        })
+        .collect()
+}
+
+/// How an update compares with the installed copy.
+struct UpdateFacts {
+    /// Risks of the copy being replaced, so only what the new version adds
+    /// is reported.
+    risks: Vec<Risk>,
+    state: UpdateState,
+    summary: String,
 }
 
 /// What the local security scan found, as a paragraph for a confirmation.
@@ -115,28 +274,45 @@ fn risk_note(intro: &str, risks: &[Risk]) -> String {
     format!("\n\n{intro}\n{}", lines.join("\n"))
 }
 
-/// `installed` holds the risks of the copy being replaced when this is an
-/// update, so only what the new version adds is reported.
+/// `update` is set when this replaces an installed copy.
 fn confirm_install(
     state: &AppState,
     env: &Env,
     source: String,
     files: FileMap,
-    installed: Option<Vec<Risk>>,
+    update: Option<UpdateFacts>,
+    targets: Vec<Option<PathBuf>>,
 ) -> Result<Confirm, String> {
-    let update = installed.is_some();
     let md = files
         .get("SKILL.md")
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
     let meta =
         skill_md::parse(&md).map_err(|e| format!("This skill's SKILL.md is invalid: {e}"))?;
-    let agents = install_agents(env);
-    let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-    let who = if names.is_empty() {
-        "No coding agents were detected; it will be saved to ~/.agents/skills.".to_owned()
-    } else {
-        format!("It will be available to {}.", join_names(&names))
+    let who = match targets.as_slice() {
+        [None] => {
+            let agents = install_agents(env);
+            let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
+            if names.is_empty() {
+                "No coding agents were detected; it will be saved to ~/.agents/skills.".to_owned()
+            } else {
+                format!("It will be available to {}.", join_names(&names))
+            }
+        }
+        [Some(dir)] => {
+            let agents = manage::project_agents(env, dir);
+            let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
+            let for_whom = if names.is_empty() {
+                String::new()
+            } else {
+                format!(", for {}", join_names(&names))
+            };
+            format!(
+                "It goes into {}/.agents/skills and is recorded in its skills-lock.json{for_whom}.",
+                pretty_path(dir, env.home())
+            )
+        }
+        _ => "Choose where it goes: globally, for every project, or into one project, where it is recorded in skills-lock.json so everyone working on it gets it.".to_owned(),
     };
     let scripts = script_files(&files);
     let scripts_note = if scripts.is_empty() {
@@ -148,23 +324,16 @@ fn confirm_install(
         )
     };
     let found = security::scan(&files, Some(&meta));
-    let risks_note = match &installed {
-        Some(old) => risk_note(
+    let risks_note = match &update {
+        Some(u) => risk_note(
             "This version adds something your copy doesn't have. Read it first:",
-            &security::added(old, &found),
+            &security::added(&u.risks, &found),
         ),
         None => risk_note("SkillsMate found things worth reading first:", &found),
     };
     let name = meta.display_name();
-    if update {
-        let checked = state
-            .lock()
-            .updates
-            .results
-            .get(&meta.name)
-            .map(|u| (u.state, u.diff.summary()));
-        let (update_state, summary) =
-            checked.unwrap_or((UpdateState::UpdateAvailable, String::new()));
+    if let Some(u) = update {
+        let (update_state, summary) = (u.state, u.summary);
         let warning = match update_state {
             UpdateState::EditedLocally | UpdateState::Diverged | UpdateState::Differs => {
                 "\n\nYour copy has changes that aren't on skills.sh. They'll be replaced, but kept in a backup you can restore."
@@ -189,6 +358,7 @@ fn confirm_install(
                 files,
                 name: meta.name,
                 update: true,
+                targets,
             },
         ))
     } else {
@@ -196,7 +366,12 @@ fn confirm_install(
             "From {source}, {}. {who}{scripts_note}{risks_note}",
             plural(files.len(), "file", "files")
         );
-        Ok(ask(
+        let choices = if targets.len() > 1 {
+            places(env, &targets)
+        } else {
+            Vec::new()
+        };
+        let mut confirm = ask(
             state,
             format!("Install {name}?"),
             message,
@@ -207,8 +382,11 @@ fn confirm_install(
                 files,
                 name: meta.name,
                 update: false,
+                targets,
             },
-        ))
+        );
+        confirm.places = choices;
+        Ok(confirm)
     }
 }
 
@@ -239,7 +417,149 @@ pub async fn prepare_update(state: &AppState, key: String) -> Result<Option<Conf
         None => Vec::new(),
     })
     .await?;
-    confirm_install(state, &env, source, files, Some(installed)).map(Some)
+    let (update_state, summary) = state
+        .lock()
+        .updates
+        .results
+        .get(&key)
+        .map(|u| (u.state, u.diff.summary()))
+        .unwrap_or((UpdateState::UpdateAvailable, String::new()));
+    let facts = UpdateFacts {
+        risks: installed,
+        state: update_state,
+        summary,
+    };
+    confirm_install(state, &env, source, files, Some(facts), vec![None]).map(Some)
+}
+
+/// A project skill and its entry in the project's `skills-lock.json`.
+fn project_skill(
+    env: &Env,
+    project: &Path,
+    name: &str,
+) -> Result<(InstalledSkill, Option<skills_core::lock::LocalLockEntry>), String> {
+    if !known_projects(env).iter().any(|p| p == project) {
+        return Err("SkillsMate doesn't know that project.".into());
+    }
+    let skill = scan_scope(env, &Scope::Project(project.to_path_buf()))
+        .skills
+        .into_iter()
+        .find(|s| s.meta.name == name)
+        .ok_or("That skill is no longer in the project.")?;
+    let entry = match read_local(project) {
+        Ok(LockState::Loaded(lock)) => lock.skills.get(name).cloned(),
+        Ok(_) => None,
+        Err(e) => return Err(format!("The project's skills-lock.json can't be read: {e}")),
+    };
+    Ok((skill, entry))
+}
+
+/// Downloads the published version of a project skill and asks to update the
+/// project's copy to it.
+pub async fn prepare_project_update(
+    state: &AppState,
+    project: String,
+    name: String,
+) -> Result<Confirm, String> {
+    let client = state.directory()?;
+    let env = state.env()?;
+    let dir = PathBuf::from(&project);
+    let (skill, entry) = blocking({
+        let (env, dir, name) = (env.clone(), dir.clone(), name.clone());
+        move || project_skill(&env, &dir, &name)
+    })
+    .await??;
+    let entry = entry
+        .filter(|e| e.source_type == "github" && e.source.matches('/').count() == 1)
+        .ok_or("Only skills recorded from GitHub in skills-lock.json can be updated here.")?;
+    let remote = download(
+        &client,
+        &entry.source,
+        &slugs(&skill.dir_name, &skill.meta.name),
+    )
+    .await?;
+    let (local, risks) = blocking({
+        let (dir, meta) = (skill.primary_path().to_path_buf(), skill.meta.clone());
+        move || {
+            let local = read_skill_files(&dir).unwrap_or_default();
+            let risks = security::scan(&local, Some(&meta));
+            (local, risks)
+        }
+    })
+    .await?;
+    if local == remote {
+        return Err(format!(
+            "{} is already the same as on skills.sh.",
+            skill.meta.display_name()
+        ));
+    }
+    // The lock records what was installed: a copy that still matches it is
+    // untouched, so the difference comes from skills.sh.
+    let update_state =
+        if !entry.computed_hash.is_empty() && entry.computed_hash == lock_hash(&local) {
+            UpdateState::UpdateAvailable
+        } else {
+            UpdateState::Differs
+        };
+    let facts = UpdateFacts {
+        risks,
+        state: update_state,
+        summary: diff(&local, &remote, 0).summary(),
+    };
+    confirm_install(
+        state,
+        &env,
+        entry.source,
+        remote,
+        Some(facts),
+        targets(&env, Where::Only(Some(dir)))?,
+    )
+}
+
+/// Asks to remove a skill from a project.
+pub async fn prepare_project_remove(
+    state: &AppState,
+    project: String,
+    name: String,
+) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let dir = PathBuf::from(&project);
+    let (skill, entry) = blocking({
+        let (env, dir, name) = (env.clone(), dir.clone(), name.clone());
+        move || project_skill(&env, &dir, &name)
+    })
+    .await??;
+    let mut agents: Vec<&str> = skill
+        .installs
+        .iter()
+        .filter(|i| i.agent != "universal")
+        .map(|i| display_name(i.agent))
+        .collect();
+    agents.sort_unstable();
+    agents.dedup();
+    let shown = skill.meta.display_name();
+    let folder = folder_name(&dir);
+    let lock = if entry.is_some() {
+        format!(" It is taken out of {folder}'s skills-lock.json too.")
+    } else {
+        String::new()
+    };
+    let from = if agents.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Agents in {folder} won't have it anymore: {}.",
+            join_names(&agents)
+        )
+    };
+    Ok(ask(
+        state,
+        format!("Remove {shown} from {folder}?"),
+        format!("{shown} is moved to a backup, not deleted, so you can undo this.{lock}{from}"),
+        "Remove",
+        true,
+        Pending::RemoveProject { project: dir, name },
+    ))
 }
 
 // ----------------------------------------------------------------- remove
@@ -458,9 +778,10 @@ pub async fn cancel_pending(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the confirmed action. Returns the line to show, e.g. "Installed pdf
-/// for 3 agents"; the change can be undone with `undo`.
-pub async fn confirm_pending(state: &AppState) -> Result<String, String> {
+/// Runs the confirmed action; `place` is the index of the chosen
+/// `Confirm::places` entry. Returns the line to show, e.g. "Installed pdf for
+/// 3 agents"; the change can be undone with `undo`.
+pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, String> {
     let env = state.env()?;
     let (pending, skill) = {
         let mut st = state.lock();
@@ -481,21 +802,38 @@ pub async fn confirm_pending(state: &AppState) -> Result<String, String> {
     let done = match &pending {
         Pending::Install { update: true, .. } => "Updated",
         Pending::Install { .. } => "Installed",
-        Pending::Remove(_) | Pending::FixAllLinks(_) => "Removed",
+        Pending::Remove(_) | Pending::RemoveProject { .. } | Pending::FixAllLinks(_) => "Removed",
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
     };
 
+    // Where the change went: `None` = global skills.
+    let project = match &pending {
+        Pending::Install { targets, .. } => {
+            targets.get(place).or(targets.first()).cloned().flatten()
+        }
+        Pending::RemoveProject { project, .. } => Some(project.clone()),
+        _ => None,
+    };
+    let into = project.as_deref().map(folder_name);
+
     let outcome = blocking(move || {
-        let agents = install_agents(&env);
         match pending {
-            Pending::Install { source, files, .. } => {
-                manage::install(&env, &source, &files, &agents)
-            }
+            Pending::Install { source, files, .. } => match &project {
+                Some(dir) => {
+                    let agents = manage::project_agents(&env, dir);
+                    manage::install_in(&env, Some(dir), &source, &files, &agents)
+                }
+                None => manage::install(&env, &source, &files, &install_agents(&env)),
+            },
             Pending::Remove(_) => match skill {
                 Some(s) => manage::remove(&env, &s),
                 None => return Err("That skill is no longer installed.".to_owned()),
             },
+            Pending::RemoveProject { project, name } => {
+                let (skill, _) = project_skill(&env, &project, &name)?;
+                manage::remove(&env, &skill)
+            }
             Pending::Fix(f) => match (f.fix, f.path, f.skill) {
                 (Some(Fix::RemoveBrokenLink), Some(p), _) => manage::remove_broken_link(&env, &p),
                 (Some(Fix::RelinkCopy), Some(p), Some(name)) => {
@@ -518,6 +856,10 @@ pub async fn confirm_pending(state: &AppState) -> Result<String, String> {
     .map_err(|e| format!("Couldn't finish: {e}"))?;
 
     let mut text = format!("{done} {}", outcome.skill);
+    if let Some(folder) = &into {
+        let word = if done == "Removed" { "from" } else { "in" };
+        text.push_str(&format!(" {word} {folder}"));
+    }
     let linked = outcome.linked.len();
     if (done == "Installed" || done == "Updated") && linked > 0 {
         text.push_str(&format!(" for {}", plural(linked, "agent", "agents")));
@@ -528,7 +870,7 @@ pub async fn confirm_pending(state: &AppState) -> Result<String, String> {
     let mut st = state.lock();
     st.actions.last_backup = Some(outcome.backup_id);
     // The installed copy now matches what was published.
-    if done != "Fixed" {
+    if done != "Fixed" && into.is_none() {
         st.updates.results.remove(&outcome.skill);
     }
     Ok(text)

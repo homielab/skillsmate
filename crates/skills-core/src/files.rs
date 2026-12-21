@@ -119,6 +119,129 @@ pub fn content_hash(files: &FileMap) -> String {
         .collect::<String>()
 }
 
+/// The CLI's `computedHash` for `skills-lock.json` version 2: SHA-256 over the
+/// installable files sorted by UTF-8 path, each framed as
+/// `path NUL length NUL contents`, with CRLF turned into LF in text files
+/// (files without a NUL byte).
+pub fn lock_hash(files: &FileMap) -> String {
+    let mut h = Sha256::new();
+    for (path, bytes) in files.iter().filter(|(p, _)| is_installable(p)) {
+        let contents = lf_line_endings(bytes);
+        h.update(path.as_bytes());
+        h.update(b"\0");
+        h.update(contents.len().to_string().as_bytes());
+        h.update(b"\0");
+        h.update(&contents);
+    }
+    hex(&h.finalize())
+}
+
+fn lf_line_endings(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
+        return std::borrow::Cow::Borrowed(bytes);
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// The hash `skills-lock.json` version 1 used, so a version 1 entry can be
+/// checked against the files on disk before it is upgraded: every regular
+/// file except under `.git` and `node_modules`, sorted like JavaScript's
+/// `localeCompare`, as unframed path + contents. `None` when the folder can't
+/// be read or is over the size limits.
+pub fn legacy_lock_hash(dir: &Path) -> Option<String> {
+    fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, Vec<u8>)>) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                return false;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if kind.is_dir() {
+                if name == ".git" || name == "node_modules" {
+                    continue;
+                }
+                if depth >= MAX_DEPTH || !collect(root, &path, depth + 1, out) {
+                    return false;
+                }
+            } else if kind.is_file() {
+                let Ok(bytes) = std::fs::read(&path) else {
+                    return false;
+                };
+                let Ok(rel) = path.strip_prefix(root) else {
+                    return false;
+                };
+                let key = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push((key, bytes));
+                let total: usize = out.iter().map(|(_, b)| b.len()).sum();
+                if out.len() > MAX_FILES || total as u64 > MAX_TOTAL_BYTES {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+    let mut files = Vec::new();
+    if !collect(dir, dir, 0, &mut files) {
+        return None;
+    }
+    files.sort_by(|a, b| locale_order(&a.0, &b.0));
+    let mut h = Sha256::new();
+    for (path, bytes) in &files {
+        h.update(path.as_bytes());
+        h.update(bytes);
+    }
+    Some(hex(&h.finalize()))
+}
+
+/// An approximation of `localeCompare` in Node's default ICU collation:
+/// punctuation first, then digits, then letters ignoring case, lower case
+/// before upper case on a tie.
+fn locale_order(a: &str, b: &str) -> std::cmp::Ordering {
+    const PUNCT: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+    fn key(c: char) -> (u32, u32) {
+        if let Some(i) = PUNCT.find(c) {
+            (0, i as u32)
+        } else if c.is_ascii_digit() {
+            (1, c as u32)
+        } else {
+            (2, c.to_lowercase().next().unwrap_or(c) as u32)
+        }
+    }
+    let primary = a.chars().map(key).cmp(b.chars().map(key));
+    primary.then_with(|| {
+        // Lower case sorts first on a tie: compare inverted case.
+        let flip = |c: char| {
+            if c.is_uppercase() {
+                1
+            } else {
+                0
+            }
+        };
+        a.chars().map(flip).cmp(b.chars().map(flip))
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Files that look like code an agent can run.
 pub fn script_files(files: &FileMap) -> Vec<String> {
     const EXT: [&str; 10] = [
@@ -327,5 +450,48 @@ mod tests {
             .any(|l| l.kind == DiffLineKind::Added && l.text == "B"));
         assert_eq!(d.summary(), "3 files changed, +3 −2");
         assert!(diff(&old, &old, 100).is_empty());
+    }
+
+    #[test]
+    fn lock_hash_matches_the_cli() {
+        // Expected values come from the CLI's hashSkillFiles().
+        let mut f = FileMap::new();
+        f.insert("b.txt".into(), b"a\r\nb\r\n".to_vec());
+        f.insert("A.bin".into(), vec![1, 0, 13, 10]);
+        f.insert("\u{e9}.md".into(), b"x".to_vec());
+        assert_eq!(
+            lock_hash(&f),
+            "d116a782072ca1c08c226a8f1ab4d9625c18f4874937262c80376fc2d8efb8cf"
+        );
+        // Excluded files don't count.
+        f.insert("metadata.json".into(), b"{}".to_vec());
+        f.insert("__pycache__/x.pyc".into(), b"0".to_vec());
+        assert_eq!(
+            lock_hash(&f),
+            "d116a782072ca1c08c226a8f1ab4d9625c18f4874937262c80376fc2d8efb8cf"
+        );
+    }
+
+    #[test]
+    fn legacy_lock_hash_matches_the_cli() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let d = dir.path();
+        for (rel, text) in [
+            ("SKILL.md", "s"),
+            ("references/forms.md", "f"),
+            ("metadata.json", "m"),
+            ("scripts/run_all.sh", "r"),
+            ("scripts/run-all.sh", "q"),
+            (".git/HEAD", "ignored"),
+        ] {
+            let path = d.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        }
+        // From the CLI's computeLegacySkillFolderHash() over these files.
+        assert_eq!(
+            legacy_lock_hash(d).as_deref(),
+            Some("9bdf1af3402b2bea30b00fe34f52e93d54c18cfb177a778113465b5083fd0ab5")
+        );
     }
 }

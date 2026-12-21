@@ -101,6 +101,8 @@ pub struct Store {
     pub skill: Option<String>,
 
     pub dialog: Option<Rc<Confirm>>,
+    /// The chosen entry of the dialog's `places`.
+    pub place: usize,
     pub toast: Option<Toast>,
     toast_timer: Option<Task<()>>,
     /// SKILL.md is open in the editor; Escape must not leave the page.
@@ -126,6 +128,7 @@ impl Store {
             page: Page::Overview,
             skill: None,
             dialog: None,
+            place: 0,
             toast: None,
             toast_timer: None,
             editing: false,
@@ -365,14 +368,61 @@ impl Store {
         );
     }
 
+    /// Asks to install a global skill into a project too.
+    pub fn add_to_project(&mut self, key: String, cx: &mut Context<Self>) {
+        self.busy(format!("Getting {key} from skills.sh…"), cx);
+        self.spawn(
+            cx,
+            |s| async move { actions::prepare_add_to_project(&s, key).await },
+            |this, result, cx| {
+                this.show(None, cx);
+                match result {
+                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    /// Asks to update a project skill from skills.sh.
+    pub fn update_project_skill(&mut self, project: String, name: String, cx: &mut Context<Self>) {
+        self.busy(format!("Getting {name} from skills.sh…"), cx);
+        self.spawn(
+            cx,
+            |s| async move { actions::prepare_project_update(&s, project, name).await },
+            |this, result, cx| {
+                this.show(None, cx);
+                match result {
+                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    /// Asks to remove a skill from a project.
+    pub fn remove_project_skill(&mut self, project: String, name: String, cx: &mut Context<Self>) {
+        self.act(cx, |s| async move {
+            actions::prepare_project_remove(&s, project, name)
+                .await
+                .map(Some)
+        });
+    }
+
+    pub fn choose_place(&mut self, place: usize, cx: &mut Context<Self>) {
+        self.place = place;
+        cx.notify();
+    }
+
     pub fn accept_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(confirm) = self.dialog.take() else {
             return;
         };
+        let place = std::mem::take(&mut self.place);
         self.busy(confirm.busy.clone(), cx);
         self.spawn(
             cx,
-            |s| async move { actions::confirm_pending(&s).await },
+            move |s| async move { actions::confirm_pending(&s, place).await },
             |this, result, cx| {
                 match result {
                     Ok(text) => this.show(
@@ -392,6 +442,7 @@ impl Store {
 
     pub fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
+        self.place = 0;
         cx.notify();
         self.spawn(
             cx,

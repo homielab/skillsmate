@@ -70,6 +70,55 @@ pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> 
                             .text_color(p.body)
                             .child(confirm.message.clone()),
                     )
+                    .when(!confirm.places.is_empty(), |el| {
+                        let chosen = store.read(cx).place;
+                        el.child(
+                            div()
+                                .id("dialog-places")
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .max_h(px(220.))
+                                .overflow_y_scroll()
+                                .children(confirm.places.iter().enumerate().map(|(n, place)| {
+                                    let on = n == chosen;
+                                    div()
+                                        .id(("place", n))
+                                        .flex()
+                                        .flex_col()
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(if on { p.text } else { p.border })
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p.hover))
+                                        .on_click({
+                                            let store = store.clone();
+                                            move |_, _, cx| {
+                                                store.update(cx, |s, cx| s.choose_place(n, cx))
+                                            }
+                                        })
+                                        .child(
+                                            div()
+                                                .font_weight(if on {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                })
+                                                .ellipsis()
+                                                .child(place.label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(p.muted)
+                                                .ellipsis()
+                                                .child(place.note.clone()),
+                                        )
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .flex()

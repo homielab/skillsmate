@@ -30,6 +30,20 @@ pub struct GroupSkill {
     pub tokens: String,
     /// Set when the user can change how Claude Code lists this skill.
     pub control: Option<Control>,
+    /// Set for a skill inside a project, which can be removed or updated.
+    pub project: Option<ProjectSkill>,
+}
+
+/// A skill inside a project, as the Projects page acts on it.
+#[derive(Debug, Clone)]
+pub struct ProjectSkill {
+    /// The project folder.
+    pub dir: String,
+    /// Frontmatter name.
+    pub key: String,
+    /// Recorded from GitHub in skills-lock.json, so skills.sh may have a
+    /// newer copy.
+    pub updatable: bool,
 }
 
 /// The current `skillOverrides` state of a skill: "on", "name-only" or "off".
@@ -180,6 +194,7 @@ fn skill_row(meta: &SkillMeta, note: String) -> (usize, GroupSkill) {
         note,
         tokens: format!("~{} tokens", round_k(tokens)),
         control: None,
+        project: None,
     };
     (tokens, row)
 }
@@ -244,6 +259,10 @@ pub fn agent_names(skill: &InstalledSkill) -> String {
 fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, SkillGroup) {
     let report = &project.report;
     let mut total = 0;
+    let lock = match skills_core::lock::read_local(&project.dir) {
+        Ok(skills_core::lock::LockState::Loaded(lock)) => Some(lock),
+        _ => None,
+    };
     let skills: Vec<GroupSkill> = report
         .skills
         .iter()
@@ -253,8 +272,17 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
             } else {
                 String::new()
             };
-            let (tokens, row) = skill_row(&s.meta, join_note(&[&agent_names(s), &usage]));
+            let (tokens, mut row) = skill_row(&s.meta, join_note(&[&agent_names(s), &usage]));
             total += tokens;
+            let updatable = lock
+                .as_ref()
+                .and_then(|l| l.skills.get(&s.meta.name))
+                .is_some_and(|e| e.source_type == "github" && e.source.matches('/').count() == 1);
+            row.project = Some(ProjectSkill {
+                dir: project.dir.display().to_string(),
+                key: s.meta.name.clone(),
+                updatable,
+            });
             row
         })
         .collect();
@@ -299,7 +327,7 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
     (report.skills.len(), group)
 }
 
-fn folder_name(path: &std::path::Path) -> String {
+pub(crate) fn folder_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -702,6 +730,7 @@ fn listing_group(
                     _ => chars(entry.chars),
                 },
                 control,
+                project: None,
             }
         })
         .collect();

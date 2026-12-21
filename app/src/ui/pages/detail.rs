@@ -324,6 +324,16 @@ impl Render for DetailPage {
                 .into_any_element(),
             );
         }
+        if d.can_add_to_project {
+            let key = d.key.clone();
+            actions_row.push(
+                button("add-to-project", "Add to project…")
+                    .on_click(on_store(&store, move |s, cx| {
+                        s.add_to_project(key.clone(), cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
         if self.editor.is_none() {
             actions_row.push(
                 button("edit", "Edit SKILL.md")

@@ -68,6 +68,8 @@ pub struct Detail {
     pub update_label: String,
     pub update_summary: String,
     pub can_update: bool,
+    /// Installed from skills.sh, so its published copy can go into a project.
+    pub can_add_to_project: bool,
     pub url: String,
     pub license: String,
     pub compatibility: String,
@@ -231,6 +233,10 @@ fn build(input: Input) -> Detail {
         update_label,
         update_summary,
         can_update,
+        can_add_to_project: facts
+            .source
+            .as_ref()
+            .is_some_and(|s| s.matches('/').count() == 1),
         url,
         license: skill.meta.license.clone().unwrap_or_default(),
         compatibility: skill.meta.compatibility.clone().unwrap_or_default(),
