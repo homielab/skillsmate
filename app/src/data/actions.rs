@@ -45,6 +45,12 @@ pub enum Pending {
     UpdateMany(Vec<(String, String, FileMap)>),
     /// Several global skills, by key.
     RemoveMany(Vec<String>),
+    /// Put a skill back as it was before a backup's change: id, skill.
+    Restore(String, String),
+    /// Delete a backup for good: id, skill.
+    DeleteBackup(String, String),
+    /// Delete backups older than this many days.
+    PruneBackups(u64),
     Fix(Finding),
     FixAllLinks(Vec<std::path::PathBuf>),
     /// How Claude Code lists some skills, in one project or (`None`) all.
@@ -74,6 +80,8 @@ pub struct Confirm {
     /// Places to choose from (global, projects); the first is selected.
     /// Empty when there is nothing to choose.
     pub places: Vec<Place>,
+    /// Whether the change can be undone afterwards.
+    pub undo: bool,
 }
 
 /// A place a skill can be installed to.
@@ -104,10 +112,17 @@ fn ask(
             format!("Updating {}…", plural(items.len(), "skill", "skills"))
         }
         Pending::RemoveMany(keys) => format!("Removing {}…", plural(keys.len(), "skill", "skills")),
+        Pending::Restore(_, skill) => format!("Restoring {skill}…"),
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleting…".to_owned(),
         Pending::Fix(_) => "Fixing…".to_owned(),
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
     };
+    // Deleted backups are gone for good.
+    let undo = !matches!(
+        pending,
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_)
+    );
     state.lock().actions.pending = Some(pending);
     Confirm {
         title,
@@ -116,6 +131,7 @@ fn ask(
         destructive,
         busy,
         places: Vec::new(),
+        undo,
     }
 }
 
@@ -830,6 +846,147 @@ async fn confirm_many(
     Ok(text)
 }
 
+// ---------------------------------------------------------------- backups
+
+fn find_backup(env: &Env, id: &str) -> Result<manage::BackupInfo, String> {
+    manage::list_backups(env)
+        .into_iter()
+        .find(|b| b.id == id)
+        .ok_or_else(|| "That backup is gone.".to_owned())
+}
+
+/// Asks to put a skill back as it was before a backup's change.
+pub async fn prepare_restore(state: &AppState, id: String) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let b = blocking({
+        let (env, id) = (env.clone(), id.clone());
+        move || find_backup(&env, &id)
+    })
+    .await??;
+    if !b.restorable {
+        return Err("This kind of change can only be undone right after it.".into());
+    }
+    let skill = sanitize_display(&b.skill);
+    let what = crate::data::backups::action_label(&b.action).to_lowercase();
+    let when = crate::data::backups::when(&b, skills_core::stats::today());
+    Ok(ask(
+        state,
+        format!("Restore {skill}?"),
+        format!(
+            "{skill} goes back to how it was before it was {what} ({when}). What is there now is backed up first, so you can undo this."
+        ),
+        "Restore",
+        false,
+        Pending::Restore(id, skill),
+    ))
+}
+
+/// Asks to delete one backup.
+pub async fn prepare_delete_backup(state: &AppState, id: String) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let b = blocking({
+        let (env, id) = (env.clone(), id.clone());
+        move || find_backup(&env, &id)
+    })
+    .await??;
+    let skill = sanitize_display(&b.skill);
+    Ok(ask(
+        state,
+        "Delete this backup?".to_owned(),
+        format!(
+            "The backup of {skill} from {} is deleted for good. This can't be undone.",
+            crate::data::backups::when(&b, skills_core::stats::today())
+        ),
+        "Delete",
+        true,
+        Pending::DeleteBackup(id, skill),
+    ))
+}
+
+/// Asks to delete the backups older than `days` days.
+pub async fn prepare_prune_backups(state: &AppState, days: u64) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let (count, bytes) = blocking(move || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cutoff = skills_core::stats::iso_from_unix(now.saturating_sub(days * 86_400));
+        let old: Vec<_> = manage::list_backups(&env)
+            .into_iter()
+            .filter(|b| b.created_at < cutoff)
+            .collect();
+        (old.len(), old.iter().map(|b| b.size_bytes).sum::<u64>())
+    })
+    .await?;
+    if count == 0 {
+        return Err(format!("No backups are older than {days} days."));
+    }
+    Ok(ask(
+        state,
+        format!("Delete {}?", plural(count, "backup", "backups")),
+        format!(
+            "{} older than {days} days {} deleted for good, freeing {}. This can't be undone.",
+            plural(count, "backup", "backups"),
+            if count == 1 { "is" } else { "are" },
+            skills_core::stats::format_bytes(bytes)
+        ),
+        "Delete",
+        true,
+        Pending::PruneBackups(days),
+    ))
+}
+
+/// Runs a confirmed restore, delete or prune.
+async fn confirm_backup(
+    state: &AppState,
+    env: std::sync::Arc<Env>,
+    pending: Pending,
+) -> Result<String, String> {
+    let last = state.lock().actions.last_backup.clone();
+    let (text, backup, skill, last_gone) = blocking(move || -> Result<_, String> {
+        let fail = |e: skills_core::Error| format!("Couldn't finish: {e}");
+        let (text, backup, skill) = match pending {
+            Pending::Restore(id, skill) => {
+                let out = manage::restore(&env, &id).map_err(fail)?;
+                let mut text = format!("Restored {skill}");
+                if let Some(note) = out.note {
+                    text.push_str(&format!(". {note}"));
+                }
+                (text, Some(out.backup_id), Some(out.skill))
+            }
+            Pending::DeleteBackup(id, skill) => {
+                manage::delete_backup(&env, &id).map_err(fail)?;
+                (format!("Deleted the backup of {skill}"), None, None)
+            }
+            Pending::PruneBackups(days) => {
+                let n = manage::delete_backups_older_than(&env, days).map_err(fail)?;
+                (
+                    format!("Deleted {}", plural(n, "backup", "backups")),
+                    None,
+                    None,
+                )
+            }
+            _ => return Err("Not a backup action.".to_owned()),
+        };
+        let last_gone = backup.is_none()
+            && last.is_some_and(|id| !manage::list_backups(&env).iter().any(|b| b.id == id));
+        Ok((text, backup, skill, last_gone))
+    })
+    .await??;
+    let mut st = state.lock();
+    if let Some(id) = backup {
+        st.actions.last_backup = Some(id);
+    } else if last_gone {
+        // Undo can't use a backup that was just deleted.
+        st.actions.last_backup = None;
+    }
+    if let Some(skill) = skill {
+        st.updates.results.remove(&skill);
+    }
+    Ok(text)
+}
+
 // ------------------------------------------------------------------ fixes
 
 /// Asks to run a finding's one-click fix. `index` is the finding's position
@@ -1034,6 +1191,12 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
     if matches!(pending, Pending::UpdateMany(_) | Pending::RemoveMany(_)) {
         return confirm_many(state, env, pending).await;
     }
+    if matches!(
+        pending,
+        Pending::Restore(..) | Pending::DeleteBackup(..) | Pending::PruneBackups(_)
+    ) {
+        return confirm_backup(state, env, pending).await;
+    }
     let done = match &pending {
         Pending::Install { update: true, .. } => "Updated",
         Pending::Install { .. } => "Installed",
@@ -1042,6 +1205,8 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         | Pending::FixAllLinks(_)
         | Pending::RemoveMany(_) => "Removed",
         Pending::UpdateMany(_) => "Updated",
+        Pending::Restore(..) => "Restored",
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleted",
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
     };
@@ -1088,9 +1253,11 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
                 changes,
                 label,
             } => manage::set_visibility(&env, project.as_deref(), &changes, &label),
-            Pending::UpdateMany(_) | Pending::RemoveMany(_) => {
-                return Err("Batches run in confirm_many.".to_owned())
-            }
+            Pending::UpdateMany(_)
+            | Pending::RemoveMany(_)
+            | Pending::Restore(..)
+            | Pending::DeleteBackup(..)
+            | Pending::PruneBackups(_) => return Err("Handled before.".to_owned()),
         }
         .map_err(|e| e.to_string())
     })

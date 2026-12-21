@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app;
 pub mod audits;
+pub mod backups;
 pub mod detail;
 pub mod explore;
 pub mod groups;

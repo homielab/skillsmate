@@ -36,6 +36,7 @@ pub enum Page {
     Official,
     Topics,
     Agents,
+    Backups,
 }
 
 pub const NAV: &[(&str, &[(Page, &str)])] = &[
@@ -59,7 +60,10 @@ pub const NAV: &[(&str, &[(Page, &str)])] = &[
             (Page::Topics, "Topics"),
         ],
     ),
-    ("Setup", &[(Page::Agents, "Agents")]),
+    (
+        "Setup",
+        &[(Page::Agents, "Agents"), (Page::Backups, "Backups")],
+    ),
 ];
 
 /// Every page in sidebar order (⌘1–⌘9 follow it).
@@ -481,15 +485,16 @@ impl Store {
         };
         let place = std::mem::take(&mut self.place);
         self.busy(confirm.busy.clone(), cx);
+        let undo = confirm.undo;
         self.spawn(
             cx,
             move |s| async move { actions::confirm_pending(&s, place).await },
-            |this, result, cx| {
+            move |this, result, cx| {
                 match result {
                     Ok(text) => this.show(
                         Some(Toast {
                             text: text.into(),
-                            undo: true,
+                            undo,
                             ..Default::default()
                         }),
                         cx,

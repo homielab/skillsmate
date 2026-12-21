@@ -6,6 +6,7 @@
 - Install a skill into one of your projects instead of globally, and update or remove project skills from the Projects page, with a backup and Undo for every change.
 - Update all skills with a new version on skills.sh in one step, or select several skills on Installed (shift-click for a range) to update or remove them together. One Undo restores the whole batch, and a skill that fails doesn't stop the others.
 - Skills added, removed or edited outside the app, with the skills CLI, an agent or an editor, show up within a couple of seconds without pressing ⌘R.
+- A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ## [0.4.0] - 2026-12-21
 
