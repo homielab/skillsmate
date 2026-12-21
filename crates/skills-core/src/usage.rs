@@ -108,6 +108,15 @@ impl Usage {
         self.codex_since.is_some()
     }
 
+    /// Whether `other` shows the same counts and history, ignoring how far
+    /// each transcript was read: nothing the user sees changed.
+    pub fn same_counts(&self, other: &Usage) -> bool {
+        self.since == other.since
+            && self.skills == other.skills
+            && self.codex_since == other.codex_since
+            && self.codex == other.codex
+    }
+
     /// Reads what was added to Claude Code's and Codex's transcripts since
     /// the last scan.
     pub fn update(&mut self, env: &Env) {
@@ -558,6 +567,37 @@ mod tests {
         let mut again = Usage::load(&env);
         again.update(&env);
         assert_eq!(again.codex["pdf"].count, 2);
+    }
+
+    #[test]
+    fn same_counts_ignores_reading_without_new_uses() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let env = Env::new(home.path().to_path_buf(), []);
+        let dir = home.path().join(".claude").join("projects").join("-w");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join("a.jsonl");
+        std::fs::write(&file, tool_line("deploy", "2026-11-02T10:00:00.000Z")).expect("write");
+        let mut first = Usage::load(&env);
+        first.update(&env);
+        assert!(!first.same_counts(&Usage::load(&env)));
+
+        // The transcript grows without a skill use: nothing to show.
+        let chat = serde_json::json!({"type": "user", "message": {"content": "hi"}}).to_string();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .expect("open");
+        writeln!(f, "{chat}").expect("append");
+        let mut second = first.clone();
+        second.update(&env);
+        assert_ne!(second, first, "the read offset moved");
+        assert!(second.same_counts(&first));
+
+        f.write_all(tool_line("deploy", "2026-11-03T10:00:00.000Z").as_bytes())
+            .expect("append");
+        let mut third = second.clone();
+        third.update(&env);
+        assert!(!third.same_counts(&second));
     }
 
     #[test]

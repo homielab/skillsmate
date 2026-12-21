@@ -9,11 +9,12 @@
 //!
 //! Blocking (reads skill folders); run it off the UI thread.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::agents::AgentId;
 use crate::files::{read_skill_files, script_files, FileMap};
+use crate::par;
 use crate::scan::{InstalledSkill, LinkKind, ScanReport};
 use crate::security;
 use crate::skill_md::SkillMeta;
@@ -122,7 +123,7 @@ pub fn pretty_path(path: &Path, home: &Path) -> String {
 pub fn check(
     report: &ScanReport,
     home: &Path,
-    display_name: impl Fn(AgentId) -> &'static str,
+    display_name: impl Fn(AgentId) -> &'static str + Sync,
 ) -> HealthReport {
     let mut findings = Vec::new();
     let mut profiles = Vec::new();
@@ -168,12 +169,14 @@ pub fn check(
         findings.push(f);
     }
 
-    for skill in &report.skills {
+    // Each skill's folder is read and checked on its own, so in parallel.
+    let per_skill = par::map(&report.skills, |skill| {
         let files = read_skill_files(skill.primary_path()).unwrap_or_default();
         let profile = profile(skill, &files);
-        check_skill(skill, &files, &profile, &display_name, &mut findings);
+        let mut found = Vec::new();
+        check_skill(skill, &files, &profile, &display_name, &mut found);
         for risk in security::scan(&files, Some(&skill.meta)) {
-            findings.push(Finding::new(
+            found.push(Finding::new(
                 match risk.rule.level() {
                     security::Level::High => Severity::Warning,
                     security::Level::Review => Severity::Tip,
@@ -187,6 +190,10 @@ pub fn check(
                 ),
             ));
         }
+        (profile, found)
+    });
+    for (profile, found) in per_skill {
+        findings.extend(found);
         profiles.push(profile);
     }
 
@@ -432,29 +439,69 @@ fn keywords(text: &str) -> HashSet<String> {
 /// Skills whose descriptions share most of their keywords: an agent may pick
 /// the wrong one, or load both.
 fn check_overlaps(skills: &[InstalledSkill], out: &mut Vec<Finding>) {
-    let words: Vec<HashSet<String>> = skills
+    // Keywords as sorted ids, so each of the n² pairs is a merge of two
+    // short integer lists instead of two string set operations.
+    let mut ids: HashMap<String, u32> = HashMap::new();
+    let words: Vec<Vec<u32>> = skills
         .iter()
-        .map(|s| keywords(&s.meta.description))
+        .map(|s| {
+            let mut w: Vec<u32> = keywords(&s.meta.description)
+                .into_iter()
+                .map(|k| {
+                    let next = ids.len() as u32;
+                    *ids.entry(k).or_insert(next)
+                })
+                .collect();
+            w.sort_unstable();
+            w
+        })
         .collect();
-    for i in 0..skills.len() {
-        for j in i + 1..skills.len() {
-            let (a, b) = (&words[i], &words[j]);
-            if a.len() < 5 || b.len() < 5 {
-                continue;
-            }
-            let inter = a.intersection(b).count() as f32;
-            let union = a.union(b).count() as f32;
-            if union > 0.0 && inter / union >= OVERLAP_THRESHOLD {
-                let (x, y) = (skills[i].meta.display_name(), skills[j].meta.display_name());
-                out.push(Finding::new(
-                    Severity::Tip,
-                    Some(&skills[i].meta.name),
-                    format!("{x} and {y} overlap"),
-                    "Their descriptions are very similar, so agents may pick the wrong one. Keep the one you prefer, or make each description more specific.".to_owned(),
-                ));
+    let rows: Vec<usize> = (0..skills.len()).collect();
+    let pairs = par::map(&rows, |&i| {
+        let a = &words[i];
+        if a.len() < 5 {
+            return Vec::new();
+        }
+        (i + 1..skills.len())
+            .filter(|&j| {
+                let b = &words[j];
+                if b.len() < 5 {
+                    return false;
+                }
+                let inter = sorted_intersection(a, b);
+                let union = (a.len() + b.len() - inter) as f32;
+                union > 0.0 && inter as f32 / union >= OVERLAP_THRESHOLD
+            })
+            .collect::<Vec<usize>>()
+    });
+    for (i, js) in pairs.into_iter().enumerate() {
+        for j in js {
+            let (x, y) = (skills[i].meta.display_name(), skills[j].meta.display_name());
+            out.push(Finding::new(
+                Severity::Tip,
+                Some(&skills[i].meta.name),
+                format!("{x} and {y} overlap"),
+                "Their descriptions are very similar, so agents may pick the wrong one. Keep the one you prefer, or make each description more specific.".to_owned(),
+            ));
+        }
+    }
+}
+
+/// How many values two sorted, duplicate-free lists share.
+fn sorted_intersection(a: &[u32], b: &[u32]) -> usize {
+    let (mut i, mut j, mut n) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                i += 1;
+                j += 1;
             }
         }
     }
+    n
 }
 
 /// `6234` → `6.2k`, `850` → `850`.
@@ -577,6 +624,67 @@ mod tests {
             titles(&r).iter().filter(|t| t.contains("overlap")).count(),
             1
         );
+    }
+
+    /// The pairwise string-set version `check_overlaps` replaced, kept to
+    /// prove the fast one finds exactly the same pairs in the same order.
+    fn overlaps_by_sets(skills: &[InstalledSkill]) -> Vec<(usize, usize)> {
+        let words: Vec<HashSet<String>> = skills
+            .iter()
+            .map(|s| keywords(&s.meta.description))
+            .collect();
+        let mut out = Vec::new();
+        for i in 0..skills.len() {
+            for j in i + 1..skills.len() {
+                let (a, b) = (&words[i], &words[j]);
+                if a.len() < 5 || b.len() < 5 {
+                    continue;
+                }
+                let inter = a.intersection(b).count() as f32;
+                let union = a.union(b).count() as f32;
+                if union > 0.0 && inter / union >= OVERLAP_THRESHOLD {
+                    out.push((i, j));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fast_overlap_check_matches_the_set_version() {
+        let words = [
+            "react", "postgres", "docker", "invoices", "pdf", "slides", "charts", "testing",
+            "billing", "email", "images", "video", "security", "logging", "metrics", "swift",
+            "python", "excel", "design", "release",
+        ];
+        let skills: Vec<InstalledSkill> = (0..300)
+            .map(|i| {
+                let pick = |k: usize| words[(i * 7 + k * 13 + i / 5 * k) % words.len()];
+                let desc = format!(
+                    "Use for {} and {} work, covering {}, {}, {} and {} tasks.",
+                    pick(1),
+                    pick(2),
+                    pick(3),
+                    pick(4),
+                    pick(5),
+                    pick(i % 4 + 6)
+                );
+                skill(&format!("skill-{i}"), &desc, "", &["codex"])
+            })
+            .collect();
+        let expected: Vec<String> = overlaps_by_sets(&skills)
+            .into_iter()
+            .map(|(i, j)| format!("skill-{i} and skill-{j} overlap"))
+            .collect();
+        let mut found = Vec::new();
+        check_overlaps(&skills, &mut found);
+        let found: Vec<String> = found.into_iter().map(|f| f.title).collect();
+        assert!(
+            expected.len() > 10,
+            "the sample should overlap now and then"
+        );
+        assert!(expected.len() < 300 * 299 / 4, "but not everywhere");
+        assert_eq!(found, expected);
     }
 
     #[test]

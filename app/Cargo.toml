@@ -12,6 +12,10 @@ skills-core.workspace = true
 tokio.workspace = true
 gpui-kit.workspace = true
 
+[dev-dependencies]
+skills-core = { workspace = true, features = ["fixture"] }
+tempfile.workspace = true
+
 # Home folder access in the sandboxed Mac App Store build (`home_access.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }

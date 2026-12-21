@@ -99,6 +99,8 @@ cargo packager --release -f deb,appimage   # Linux packages (cargo install cargo
 cargo packager --release -f nsis           # Windows installer
 # Live checks against skills.sh (network; run when the site changes):
 cargo test -p skills-core --test directory_live -- --ignored
+# Start and rescan times on a generated 500-skill library:
+cargo test --release -p skillsmate time_large_library -- --ignored --nocapture
 ```
 
 ## Compatibility with the `skills` CLI

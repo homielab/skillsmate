@@ -229,6 +229,7 @@ fn list_dir(dir: &Path, problems: &mut Vec<ScanProblem>) -> Listing {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return out;
     };
+    let mut candidates = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !is_within(dir, &path) {
@@ -250,10 +251,15 @@ fn list_dir(dir: &Path, problems: &mut Vec<ScanProblem>) -> Listing {
         if !path.join(SKILL_FILE).is_file() {
             continue;
         }
-        match read_skill_dir(&path) {
+        candidates.push((path, entry.file_name(), is_symlink));
+    }
+    // Parsing SKILL.md is most of the work; folders are independent.
+    let parsed = crate::par::map(&candidates, |(path, _, _)| read_skill_dir(path));
+    for ((path, dir_name, is_symlink), result) in candidates.into_iter().zip(parsed) {
+        match result {
             Ok(meta) => out.found.push(Found {
                 meta,
-                dir_name: entry.file_name().to_string_lossy().into_owned(),
+                dir_name: dir_name.to_string_lossy().into_owned(),
                 path,
                 is_symlink,
             }),

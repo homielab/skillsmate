@@ -72,16 +72,20 @@ pub fn known_projects(env: &Env) -> Vec<PathBuf> {
 
 /// Scans every known project and returns the ones with something to show.
 pub fn scan_projects(env: &Env) -> Vec<ProjectSkills> {
-    known_projects(env)
-        .into_iter()
-        .filter_map(|dir| {
-            let report = scan_scope(env, &Scope::Project(dir.clone()));
-            let empty = report.skills.is_empty()
-                && report.problems.is_empty()
-                && report.broken_links.is_empty();
-            (!empty).then_some(ProjectSkills { dir, report })
+    let known = known_projects(env);
+    crate::par::map(&known, |dir| {
+        let report = scan_scope(env, &Scope::Project(dir.clone()));
+        let empty = report.skills.is_empty()
+            && report.problems.is_empty()
+            && report.broken_links.is_empty();
+        (!empty).then(|| ProjectSkills {
+            dir: dir.clone(),
+            report,
         })
-        .collect()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn claude_projects(text: &str) -> Vec<PathBuf> {

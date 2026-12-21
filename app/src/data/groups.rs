@@ -9,6 +9,7 @@ use skills_core::listing::{
     likely_dropped, simulate, Candidate, Listing, ListingSettings, Override, Shown,
     DEFAULT_WINDOW_TOKENS,
 };
+use skills_core::par;
 use skills_core::plugins::{scan_plugins, Plugin};
 use skills_core::projects::{known_projects, scan_projects, ProjectSkills};
 use skills_core::scan::InstalledSkill;
@@ -245,10 +246,7 @@ fn startup(tokens: usize) -> String {
 // --------------------------------------------------------------- projects
 
 fn projects(env: &Env, known: usize, scanned: &[ProjectSkills], used: &Used) -> GroupList {
-    let mut scanned: Vec<(usize, SkillGroup)> = scanned
-        .iter()
-        .map(|p| project_group(env, p, used))
-        .collect();
+    let mut scanned: Vec<(usize, SkillGroup)> = par::map(scanned, |p| project_group(env, p, used));
     scanned.sort_by(|(an, a), (bn, b)| {
         bn.cmp(an)
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
@@ -568,7 +566,8 @@ fn listing(
         groups.push(group);
     }
 
-    for project in projects {
+    // Each project's listing is built on its own, so in parallel.
+    let per_project = par::map(projects, |project| {
         let own = claude_skills(&project.report.skills, "This project");
         let own_plugins: Vec<&Plugin> = plugins
             .iter()
@@ -577,7 +576,7 @@ fn listing(
             })
             .collect();
         if own.is_empty() && own_plugins.is_empty() {
-            continue;
+            return None;
         }
         // A personal skill wins over a project skill with the same name.
         let mut all: Vec<Listed> = base
@@ -596,14 +595,16 @@ fn listing(
         }
         all.extend(own_plugins.into_iter().flat_map(plugin_skills));
 
-        let (is_over, group) = listing_group(
+        Some(listing_group(
             folder_name(&project.dir),
             pretty_path(&project.dir, env.home()),
             project.dir.display().to_string(),
             &all,
             &ListingSettings::read(env, Some(&project.dir)),
             used,
-        );
+        ))
+    });
+    for (is_over, group) in per_project.into_iter().flatten() {
         over += usize::from(is_over);
         groups.push(group);
     }

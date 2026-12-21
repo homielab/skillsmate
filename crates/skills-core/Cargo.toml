@@ -19,6 +19,10 @@ sha2.workspace = true
 similar.workspace = true
 pulldown-cmark.workspace = true
 
+[features]
+# A large fake home for timing scans (tests only).
+fixture = []
+
 [dev-dependencies]
 tokio.workspace = true
 

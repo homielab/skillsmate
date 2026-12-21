@@ -296,22 +296,25 @@ static USAGE_SCAN: AtomicBool = AtomicBool::new(false);
 
 /// Reads what Claude Code's and Codex's transcripts gained since the last time, then
 /// returns the library with the new use counts. `None` when a scan is
-/// already running.
+/// already running or no count changed, so the library shown is current.
 pub async fn scan_usage(state: &AppState) -> Result<Option<LibraryView>, String> {
     let env = state.env()?;
     if USAGE_SCAN.swap(true, Ordering::SeqCst) {
         return Ok(None);
     }
-    let library = blocking(move || {
-        let mut usage = Usage::load(&env);
-        usage.update(&env);
-        // Counts that can't be saved are still shown; the next scan redoes them.
-        let _ = usage.save(&env);
-        scan(&env)
-    })
-    .await;
+    let library = blocking(move || usage_blocking(&env)).await;
     USAGE_SCAN.store(false, Ordering::SeqCst);
-    Ok(Some(store(state, library?)))
+    Ok(library?.map(|library| store(state, library)))
+}
+
+/// Counts new uses and rescans, unless no count changed.
+fn usage_blocking(env: &Env) -> Option<LibraryState> {
+    let before = Usage::load(env);
+    let mut usage = before.clone();
+    usage.update(env);
+    // Counts that can't be saved are still shown; the next scan redoes them.
+    let _ = usage.save(env);
+    (!usage.same_counts(&before)).then(|| scan(env))
 }
 
 fn store(state: &AppState, library: LibraryState) -> LibraryView {
@@ -675,6 +678,52 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    /// What `refresh` does off the UI thread.
+    fn refresh_blocking(env: &Env) -> LibraryState {
+        let set = watch_set(env);
+        let _ = fingerprint(&set);
+        scan(env)
+    }
+
+    /// Times start and rescan on a power user's library. Run with
+    /// `cargo test --release -p skillsmate time_large_library -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing, run by hand"]
+    fn time_large_library() {
+        let home = tempfile::tempdir().expect("tempdir");
+        skills_core::fixture::build(home.path(), skills_core::fixture::Size::LARGE)
+            .expect("fixture");
+        let env = Env::new(home.path().into(), []);
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+
+        // Start: the first scan the window shows, then use counts read from
+        // every transcript and a second scan with them.
+        let t = Instant::now();
+        let first = refresh_blocking(&env);
+        let start = ms(t);
+        let t = Instant::now();
+        let counted = usage_blocking(&env);
+        let usage_cold = ms(t);
+        assert!(counted.is_some(), "the first read finds uses");
+
+        // Rescan after an outside change: the same work with no new uses.
+        let mut rescans = Vec::new();
+        for _ in 0..5 {
+            let t = Instant::now();
+            let again = refresh_blocking(&env);
+            let _ = usage_blocking(&env);
+            rescans.push(ms(t));
+            assert_eq!(again.rows.len(), first.rows.len());
+        }
+        rescans.sort_by(f64::total_cmp);
+        println!(
+            "skills {} · start {start:.0} ms · use counts {usage_cold:.0} ms · rescan {:.0} ms (median of 5)",
+            first.rows.len(),
+            rescans[2]
+        );
+    }
 
     #[test]
     fn welcome_says_where_agents_are_looked_for() {

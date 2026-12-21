@@ -19,11 +19,15 @@ pub mod directory;
 pub mod env;
 pub mod error;
 pub mod files;
+#[cfg(feature = "fixture")]
+#[doc(hidden)]
+pub mod fixture;
 pub mod health;
 pub mod listing;
 pub mod lock;
 pub mod manage;
 pub mod markdown;
+pub mod par;
 pub mod plugins;
 pub mod projects;
 pub mod recommend;
