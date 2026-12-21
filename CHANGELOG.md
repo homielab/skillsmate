@@ -8,6 +8,7 @@
 - Skills added, removed or edited outside the app, with the skills CLI, an agent or an editor, show up within a couple of seconds without pressing ⌘R.
 - Set up a new computer or share your setup with a team: export your skills from Installed, import the file elsewhere, and see what will be installed first.
 - Usage counts now include Codex: see how often Claude Code and Codex used each skill, on Installed and in a skill's details.
+- A first-run welcome on Overview: with no skills installed, see which agents were found and install a popular official skill in one click. With no agent found, see which agents are supported and where SkillsMate looks for them.
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ## [0.4.0] - 2026-12-21

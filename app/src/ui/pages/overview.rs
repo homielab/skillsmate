@@ -1,7 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::observe;
+use super::{load, observe};
+use crate::data::explore::{self, CardList};
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::pal;
 use crate::ui::widgets::*;
@@ -9,16 +10,101 @@ use crate::ui::widgets::*;
 pub struct OverviewPage {
     store: Entity<Store>,
     scroll: ScrollHandle,
-    _sub: Subscription,
+    /// Popular official skills for the welcome, loaded only while no skill
+    /// is installed.
+    starters: Option<Result<CardList, String>>,
+    starters_task: Option<Task<()>>,
+    revision: usize,
+    _subs: Vec<Subscription>,
 }
 
 impl OverviewPage {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        Self {
-            _sub: observe(&store, cx),
+        let subs = vec![
+            observe(&store, cx),
+            cx.observe(&store, |this: &mut Self, store, cx| {
+                // "Installed" marks follow the library.
+                let revision = store.read(cx).revision;
+                if revision != this.revision {
+                    this.revision = revision;
+                    this.starters = None;
+                    this.starters_task = None;
+                }
+                this.load_starters(cx);
+            }),
+        ];
+        let revision = store.read(cx).revision;
+        let mut this = Self {
             store,
             scroll: ScrollHandle::new(),
+            starters: None,
+            starters_task: None,
+            revision,
+            _subs: subs,
+        };
+        this.load_starters(cx);
+        this
+    }
+
+    fn load_starters(&mut self, cx: &mut Context<Self>) {
+        let empty = self
+            .store
+            .read(cx)
+            .library
+            .as_ref()
+            .is_some_and(|l| l.overview.welcome.is_some());
+        if !empty || self.starters.is_some() || self.starters_task.is_some() {
+            return;
         }
+        self.starters_task = Some(load(
+            &self.store,
+            cx,
+            |st| async move { explore::starters(&st).await },
+            |this, result, _| {
+                this.starters_task = None;
+                this.starters = Some(result);
+            },
+        ));
+    }
+
+    fn welcome(&self, cx: &App) -> Option<AnyElement> {
+        let s = self.store.read(cx);
+        let w = s.library.as_ref()?.overview.welcome.clone()?;
+        let store = &self.store;
+        let picks = match &self.starters {
+            None => skeleton(3, cx).into_any_element(),
+            Some(Err(e)) => muted(e.clone(), cx).into_any_element(),
+            Some(Ok(list)) if list.rows.is_empty() => {
+                muted("No popular skills to suggest right now.", cx).into_any_element()
+            }
+            Some(Ok(list)) => list_card(
+                list.rows
+                    .iter()
+                    .map(|c| skill_card_row(c, store, cx))
+                    .collect(),
+                cx,
+            )
+            .into_any_element(),
+        };
+        let mut actions = vec![button("open-discover", "Open Discover")
+            .on_click(on_store(store, |s, cx| s.go(Page::Discover, cx)))
+            .into_any_element()];
+        if w.no_agent.is_some() {
+            actions.push(
+                button("open-agents", "See all agents")
+                    .on_click(on_store(store, |s, cx| s.go(Page::Agents, cx)))
+                    .into_any_element(),
+            );
+        }
+        Some(
+            section("Welcome to SkillsMate", "", actions, cx)
+                .child(body(w.text, cx))
+                .child(strong(w.agents))
+                .when_some(w.no_agent, |el, note| el.child(muted(note, cx)))
+                .child(small("Popular official skills", cx))
+                .child(picks)
+                .into_any_element(),
+        )
     }
 }
 
@@ -192,6 +278,10 @@ impl Render for OverviewPage {
             bar_list(&o.per_source, "No skills tracked by skills.sh yet.", cx),
         );
 
+        if let Some(welcome) = self.welcome(cx) {
+            // Nothing is installed, so the charts would be empty.
+            return page.child(welcome).child(tiles).child(attention);
+        }
         page.child(tiles)
             .child(columns(vec![
                 attention.into_any_element(),

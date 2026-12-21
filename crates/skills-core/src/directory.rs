@@ -17,6 +17,7 @@
 //! only when the user opens the matching page and keeps them for the session.
 //! All text is untrusted and passes through `sanitize_display`.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -312,6 +313,40 @@ pub fn to_skill_slug(name: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Official {
     pub owners: Vec<OfficialOwner>,
+}
+
+impl Official {
+    /// The most installed skills across companies, at most `per_owner` from
+    /// each, as `(repo, skill)`: a varied first pick for a new user.
+    pub fn starters(&self, n: usize, per_owner: usize) -> Vec<(&str, &OfficialSkill)> {
+        let mut all: Vec<(&str, &str, &OfficialSkill)> = self
+            .owners
+            .iter()
+            .flat_map(|o| {
+                o.repos.iter().flat_map(move |r| {
+                    r.skills
+                        .iter()
+                        .map(move |s| (o.owner.as_str(), r.repo.as_str(), s))
+                })
+            })
+            .filter(|(_, repo, _)| repo.matches('/').count() == 1)
+            .collect();
+        all.sort_by(|a, b| {
+            b.2.installs
+                .cmp(&a.2.installs)
+                .then_with(|| a.2.name.cmp(&b.2.name))
+        });
+        let mut taken: HashMap<&str, usize> = HashMap::new();
+        all.into_iter()
+            .filter(|(owner, _, _)| {
+                let n = taken.entry(owner).or_default();
+                *n += 1;
+                *n <= per_owner
+            })
+            .take(n)
+            .map(|(_, repo, s)| (repo, s))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -686,6 +721,18 @@ mod tests {
         assert_eq!(official.owners[0].owner, "anthropics");
         assert_eq!(official.owners[0].skill_count(), 2);
         assert_eq!(official.owners[0].top_skills(1), vec!["frontend-design"]);
+        let starters: Vec<_> = official
+            .starters(5, 1)
+            .into_iter()
+            .map(|(repo, s)| format!("{repo}/{}", s.name))
+            .collect();
+        assert_eq!(
+            starters,
+            [
+                "anthropics/skills/frontend-design",
+                "aave/skills/deleverage"
+            ]
+        );
     }
 
     #[test]

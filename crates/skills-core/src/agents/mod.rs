@@ -140,6 +140,19 @@ impl Agent {
             .iter()
             .any(|m| marker_exists(env, project, *m))
     }
+
+    /// The first place outside a project that [`Agent::is_detected`] looks
+    /// at, to tell the user where an agent is expected.
+    pub fn detect_path(self, env: &Env) -> Option<PathBuf> {
+        self.0.detect.iter().find_map(|m| match *m {
+            Marker::Home(rel) => Some(join_rel(env.home(), rel)),
+            Marker::Config(rel) => Some(join_rel(env.config_home(), rel)),
+            Marker::EnvHome { var, fallback } => Some(env_home(env, var, fallback)),
+            Marker::EnvJoin { var, rel } => env.path_var(var).map(|p| join_rel(&p, rel)),
+            Marker::Absolute(path) => Some(PathBuf::from(path)),
+            Marker::Project(_) | Marker::EveProject => None,
+        })
+    }
 }
 
 /// `<base>/.agents/skills` for the given scope.
@@ -232,6 +245,18 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
+    }
+
+    #[test]
+    fn detect_path_names_the_folder_detection_checks() {
+        let home = Path::new("/home/u");
+        let claude = Agent::by_id("claude-code").expect("claude exists");
+        assert_eq!(claude.detect_path(&env(home)), Some(home.join(".claude")));
+        // Every agent except project-only ones says where it's looked for.
+        let missing = Agent::all()
+            .filter(|a| a.id() != "universal" && a.detect_path(&env(home)).is_none())
+            .count();
+        assert!(missing < 5, "{missing} agents have no global marker");
     }
 
     #[test]

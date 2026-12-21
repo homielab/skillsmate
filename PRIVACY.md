@@ -20,7 +20,7 @@ In the Mac App Store version, macOS asks you to choose your home folder once. Sk
 
 SkillsMate contacts these services only when you use the feature that needs them:
 
-- **skills.sh** (search, Discover, Official, Topics, installing and updating skills): your search terms, and the names and sources of skills you install or update.
+- **skills.sh** (search, Discover, Official, Topics, the starter skills Overview suggests while you have no skill installed, installing and updating skills): your search terms, and the names and sources of skills you install or update.
 - **skills.sh audits and update checks** (only when you click Check): the names and sources of your installed skills.
 - **GitHub** (downloadable versions only, when you check for app updates): a request for the latest SkillsMate release.
 

@@ -14,6 +14,7 @@ use skills_core::search::{format_installs, MIN_QUERY_LEN};
 use crate::data::state::{plural, AppState, State};
 
 const MAX_RECOMMENDATIONS: usize = 12;
+const MAX_STARTERS: usize = 6;
 
 #[derive(Default)]
 pub struct ExploreState {
@@ -119,13 +120,8 @@ pub struct OfficialView {
     pub status: String,
 }
 
-/// Companies that publish first-party skills, filtered by company, repo or
-/// skill name.
-pub async fn official(
-    state: &AppState,
-    force: bool,
-    filter: String,
-) -> Result<OfficialView, String> {
+/// Fetches the official list unless the session already has it.
+async fn fetch_official(state: &AppState, force: bool) -> Result<(), String> {
     if force || state.lock().explore.official.is_none() {
         let client = state.directory()?;
         let official = client
@@ -134,6 +130,49 @@ pub async fn official(
             .map_err(|e| format!("Couldn't load the official list: {e}"))?;
         state.lock().explore.official = Some(official);
     }
+    Ok(())
+}
+
+/// Popular official skills, one per company, for the welcome on an empty
+/// Overview.
+pub async fn starters(state: &AppState) -> Result<CardList, String> {
+    fetch_official(state, false).await?;
+    let st = state.lock();
+    let Some(official) = &st.explore.official else {
+        return Err("Couldn't load the official list.".into());
+    };
+    let installed = &st.library.installed;
+    let rows: Vec<SkillCard> = official
+        .starters(MAX_STARTERS, 1)
+        .into_iter()
+        .map(|(repo, skill)| {
+            let slug = to_skill_slug(&skill.name);
+            SkillCard {
+                name: skill.name.clone(),
+                description: String::new(),
+                source: repo.to_owned(),
+                url: format!("{SITE_BASE}/{repo}/{slug}"),
+                slug,
+                installs: format_installs(skill.installs),
+                installed: is_installed(installed, repo, &skill.name),
+                installable: installable(repo),
+            }
+        })
+        .collect();
+    Ok(CardList {
+        status: plural(rows.len(), "skill", "skills"),
+        rows,
+    })
+}
+
+/// Companies that publish first-party skills, filtered by company, repo or
+/// skill name.
+pub async fn official(
+    state: &AppState,
+    force: bool,
+    filter: String,
+) -> Result<OfficialView, String> {
+    fetch_official(state, force).await?;
     let st = state.lock();
     let Some(official) = &st.explore.official else {
         return Err("Couldn't load the official list.".into());

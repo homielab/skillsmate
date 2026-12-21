@@ -122,6 +122,75 @@ pub struct Overview {
     pub per_source_note: String,
     pub recent: Vec<RecentRow>,
     pub attention: Vec<Attention>,
+    /// Set when no skill is installed: the Overview leads with it.
+    pub welcome: Option<Welcome>,
+}
+
+/// The Overview's welcome for a new or empty setup.
+#[derive(Debug, Clone, Default)]
+pub struct Welcome {
+    pub text: String,
+    /// The detected agents, or that none was found.
+    pub agents: String,
+    /// When no agent is detected: which are supported and where they're
+    /// looked for.
+    pub no_agent: Option<String>,
+}
+
+/// Agents named first when none is detected, by how many people use them.
+const WELL_KNOWN: [&str; 6] = [
+    "claude-code",
+    "codex",
+    "cursor",
+    "gemini-cli",
+    "github-copilot",
+    "opencode",
+];
+
+fn welcome(env: &Env, detected: &[Agent]) -> Welcome {
+    let names: Vec<String> = detected
+        .iter()
+        .filter(|a| a.id() != "universal")
+        .map(|a| a.display_name().to_owned())
+        .collect();
+    let agents = if names.is_empty() {
+        "No supported coding agent found on this computer.".to_owned()
+    } else {
+        format!(
+            "Found {} on this computer. Skills you install here work in {}.",
+            crate::data::actions::list_names(&names),
+            if names.len() == 1 {
+                "it"
+            } else {
+                "all of them"
+            }
+        )
+    };
+    let no_agent = names.is_empty().then(|| {
+        let home = env.home();
+        let examples: Vec<String> = WELL_KNOWN
+            .iter()
+            .filter_map(|id| {
+                let agent = Agent::by_id(id)?;
+                let path = agent.detect_path(env)?;
+                let shown = match path.strip_prefix(home) {
+                    Ok(rel) => format!("~/{}", rel.display()),
+                    Err(_) => path.display().to_string(),
+                };
+                Some(format!("{} ({shown})", agent.display_name()))
+            })
+            .collect();
+        let supported = Agent::all().filter(|a| a.id() != "universal").count();
+        format!(
+            "SkillsMate supports {supported} coding agents and finds each one by its folder, for example {}. Install an agent, then press Refresh. Agents lists every supported agent and its skills folder.",
+            crate::data::actions::list_names(&examples)
+        )
+    });
+    Welcome {
+        text: "Skills teach your coding agents new workflows and know-how. Install a popular one below, or browse skills.sh in Discover.".into(),
+        agents,
+        no_agent,
+    }
 }
 
 /// Everything the window shows about the local library.
@@ -414,6 +483,9 @@ fn scan(env: &Env) -> LibraryState {
         listing,
     } = groups::scan(env, &report.skills, &usage, today);
     let mut overview = overview(&summary, today, lock_note);
+    if summary.total == 0 {
+        overview.welcome = Some(welcome(env, &detected));
+    }
     health_attention(&mut overview.attention, &health);
     if listing.badge() > 0 {
         overview
@@ -550,6 +622,7 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>) -> Overview {
         per_source_note,
         recent,
         attention: attention(s, lock_note),
+        welcome: None,
     }
 }
 
@@ -597,4 +670,22 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
         rows.push(row("No skills installed yet.".into(), 3));
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn welcome_says_where_agents_are_looked_for() {
+        let env = Env::new("/home/u".into(), []);
+        let none = welcome(&env, &[]);
+        let note = none.no_agent.expect("no agent note");
+        assert!(note.contains("Claude Code (~/.claude)"), "{note}");
+
+        let claude = Agent::by_id("claude-code").expect("claude exists");
+        let found = welcome(&env, &[claude]);
+        assert!(found.no_agent.is_none());
+        assert!(found.agents.contains("Claude Code"), "{}", found.agents);
+    }
 }
