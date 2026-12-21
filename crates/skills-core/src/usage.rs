@@ -1,10 +1,18 @@
-//! Which skills Claude Code actually used.
+//! Which skills Claude Code and Codex actually used.
 //!
 //! Claude Code keeps a transcript of every session in
 //! `<claude dir>/projects/**/*.jsonl`. A skill shows up there when the model
 //! calls the `Skill` tool, or when the user runs it as a slash command.
-//! SkillsMate counts both and keeps the totals in its own data folder,
-//! because Claude Code deletes old transcripts.
+//!
+//! Codex keeps one in `<codex home>/sessions/YYYY/MM/DD/rollout-*.jsonl`. A
+//! skill shows up there when the user picks it (`$name`: Codex adds a user
+//! message starting `<skill>\n<name>name</name>`), when the model calls the
+//! `skills.read` tool, or when it reads `…/skills/<name>/SKILL.md` with a
+//! shell command (how Codex itself spots an implicit use). The catalog of
+//! available skills sent with every session is not a use and isn't counted.
+//!
+//! SkillsMate keeps the totals in its own data folder, because both agents
+//! delete or archive old transcripts.
 //!
 //! Transcripts only grow, so each one is read from where the last scan
 //! stopped. The first scan reads everything and can take a while. Nothing
@@ -17,7 +25,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::claude_config_dir;
+use crate::agents::{claude_config_dir, codex_home};
 use crate::env::Env;
 use crate::error::Result;
 use crate::lock::write_atomic;
@@ -30,6 +38,10 @@ const MAX_FILES: usize = 200_000;
 const TOOL_MARKER: &str = "\"name\":\"Skill\"";
 const COMMAND_OPEN: &str = "<command-name>/";
 const COMMAND_CLOSE: &str = "</command-name>";
+const CODEX_SKILL_OPEN: &str = "<skill>";
+const CODEX_NAME_OPEN: &str = "<name>";
+const CODEX_NAME_CLOSE: &str = "</name>";
+const SKILL_FILE: &str = "SKILL.md";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillUse {
@@ -38,8 +50,8 @@ pub struct SkillUse {
     pub last: Option<String>,
 }
 
-/// Use counts per skill name, as Claude Code names them (`skill`, or
-/// `plugin:skill` for plugin skills).
+/// Use counts per skill name: Claude Code's as it names them (`skill`, or
+/// `plugin:skill` for plugin skills), Codex's by skill name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     version: u32,
@@ -47,8 +59,20 @@ pub struct Usage {
     /// when the history starts. `None` until the first scan.
     pub since: Option<String>,
     pub skills: BTreeMap<String, SkillUse>,
+    /// Like `since`, for Codex's sessions; `None` while there are none.
+    #[serde(default)]
+    pub codex_since: Option<String>,
+    #[serde(default)]
+    pub codex: BTreeMap<String, SkillUse>,
     /// Bytes already read of each transcript.
     files: BTreeMap<String, u64>,
+}
+
+/// Whose transcript a line comes from.
+#[derive(Clone, Copy)]
+enum Source {
+    Claude,
+    Codex,
 }
 
 impl Usage {
@@ -74,15 +98,39 @@ impl Usage {
         self.since.is_some()
     }
 
+    /// How often Claude Code used `skill`.
     pub fn count(&self, skill: &str) -> u64 {
         self.skills.get(skill).map_or(0, |u| u.count)
     }
 
-    /// Reads what was added to Claude Code's transcripts since the last scan.
+    /// Whether Codex sessions have been read.
+    pub fn has_codex_history(&self) -> bool {
+        self.codex_since.is_some()
+    }
+
+    /// Reads what was added to Claude Code's and Codex's transcripts since
+    /// the last scan.
     pub fn update(&mut self, env: &Env) {
-        let root = claude_config_dir(env).join("projects");
+        let oldest = self.update_from(&claude_config_dir(env).join("projects"), Source::Claude);
+        self.since = match (self.since.take(), oldest) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b).or_else(|| Some(crate::stats::now_iso())),
+        };
+        let sessions = codex_home(env).join("sessions");
+        if sessions.is_dir() {
+            let oldest = self.update_from(&sessions, Source::Codex);
+            self.codex_since = match (self.codex_since.take(), oldest) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b).or_else(|| Some(crate::stats::now_iso())),
+            };
+        }
+    }
+
+    /// Reads the transcripts under `root`; returns when the oldest was last
+    /// written.
+    fn update_from(&mut self, root: &Path, source: Source) -> Option<String> {
         let mut oldest: Option<u64> = None;
-        for path in transcripts(&root) {
+        for path in transcripts(root) {
             let Ok(meta) = path.metadata() else {
                 continue;
             };
@@ -104,19 +152,15 @@ impl Usage {
             let read_to = if meta.len() < done {
                 meta.len()
             } else {
-                self.read_from(&path, done).unwrap_or(done)
+                self.read_from(&path, done, source).unwrap_or(done)
             };
             self.files.insert(key, read_to);
         }
-        let oldest = oldest.map(iso_from_unix);
-        self.since = match (self.since.take(), oldest) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b).or_else(|| Some(crate::stats::now_iso())),
-        };
+        oldest.map(iso_from_unix)
     }
 
     /// Counts the complete lines after `offset` and returns the new offset.
-    fn read_from(&mut self, path: &Path, offset: u64) -> Option<u64> {
+    fn read_from(&mut self, path: &Path, offset: u64, source: Source) -> Option<u64> {
         let mut file = std::fs::File::open(path).ok()?;
         file.seek(SeekFrom::Start(offset)).ok()?;
         let mut reader = BufReader::with_capacity(1 << 16, file);
@@ -131,7 +175,10 @@ impl Usage {
             }
             position += read as u64;
             if let Ok(text) = std::str::from_utf8(&line) {
-                self.count_line(text);
+                match source {
+                    Source::Claude => self.count_line(text),
+                    Source::Codex => self.count_codex_line(text),
+                }
             }
         }
     }
@@ -180,12 +227,80 @@ impl Usage {
         }
     }
 
+    fn count_codex_line(&mut self, line: &str) {
+        if !line.contains("\"response_item\"")
+            || !(line.contains(CODEX_SKILL_OPEN)
+                || line.contains(SKILL_FILE)
+                || line.contains("\"read\""))
+        {
+            return;
+        }
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(line) else {
+            return;
+        };
+        if json.get("type").and_then(|t| t.as_str()) != Some("response_item") {
+            return;
+        }
+        let when = json.get("timestamp").and_then(|t| t.as_str());
+        let Some(item) = json.get("payload") else {
+            return;
+        };
+        let text = |key: &str| item.get(key).and_then(|v| v.as_str());
+        let mut names: Vec<String> = Vec::new();
+        match text("type") {
+            // A skill the user picked: Codex adds its SKILL.md as a user
+            // message of its own.
+            Some("message") if text("role") == Some("user") => {
+                let blocks = item.get("content").and_then(|c| c.as_array());
+                for block in blocks.into_iter().flatten() {
+                    let body = block.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                    if let Some(name) = picked_skill(body) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            Some("function_call") => {
+                let args = text("arguments").unwrap_or("");
+                if text("namespace") == Some("skills") && text("name") == Some("read") {
+                    let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+                    let resource = args.get("resource").and_then(|r| r.as_str());
+                    let main = resource.is_none_or(|r| r.ends_with(SKILL_FILE));
+                    if let (true, Some(package)) =
+                        (main, args.get("package").and_then(|p| p.as_str()))
+                    {
+                        names.push(package.to_owned());
+                    }
+                } else {
+                    names.extend(skill_md_reads(args));
+                }
+            }
+            Some("local_shell_call") => {
+                let command = item
+                    .get("action")
+                    .and_then(|a| a.get("command"))
+                    .map(|c| c.to_string())
+                    .unwrap_or_default();
+                names.extend(skill_md_reads(&command));
+            }
+            _ => {}
+        }
+        names.sort();
+        names.dedup();
+        for name in names {
+            Self::record_in(&mut self.codex, &name, when);
+        }
+    }
+
     fn record(&mut self, name: &str, when: Option<&str>) {
+        Self::record_in(&mut self.skills, name, when);
+    }
+
+    fn record_in(skills: &mut BTreeMap<String, SkillUse>, name: &str, when: Option<&str>) {
         let name = name.trim().trim_start_matches('/');
         if name.is_empty() || name.len() > 200 {
             return;
         }
-        let entry = self.skills.entry(name.to_owned()).or_default();
+        let entry = skills.entry(name.to_owned()).or_default();
         entry.count += 1;
         if let Some(when) = when {
             if entry.last.as_deref().is_none_or(|last| last < when) {
@@ -200,6 +315,41 @@ fn command_name(text: &str) -> Option<&str> {
     let start = text.find(COMMAND_OPEN)? + COMMAND_OPEN.len();
     let end = text[start..].find(COMMAND_CLOSE)? + start;
     Some(&text[start..end])
+}
+
+/// The name in a Codex message that starts `<skill>\n<name>name</name>`.
+fn picked_skill(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix(CODEX_SKILL_OPEN)?;
+    let rest = rest.trim_start().strip_prefix(CODEX_NAME_OPEN)?;
+    let end = rest.find(CODEX_NAME_CLOSE)?;
+    Some(rest[..end].trim())
+}
+
+/// Skill names from `…/skills/<name>/SKILL.md` paths in a shell command.
+fn skill_md_reads(command: &str) -> Vec<String> {
+    let is_sep = |c: char| c == '/' || c == '\\';
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = command[from..].find(SKILL_FILE) {
+        let at = from + i;
+        from = at + SKILL_FILE.len();
+        // `…/skills/<name>/` before it, separators escaped or not.
+        let before = command[..at].trim_end_matches(is_sep);
+        if before.len() == command[..at].len() {
+            continue;
+        }
+        let name_start = before.rfind(is_sep).map_or(0, |p| p + 1);
+        let name = &before[name_start..];
+        let parent = before[..name_start].trim_end_matches(is_sep);
+        let ok_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
+        if ok_name && parent.ends_with("skills") {
+            out.push(name.to_owned());
+        }
+    }
+    out
 }
 
 fn transcripts(root: &Path) -> Vec<PathBuf> {
@@ -328,6 +478,96 @@ mod tests {
         file.write_all(b"\n").expect("write");
         usage.update(&env);
         assert_eq!(usage.count("deploy"), 4);
+    }
+
+    fn codex_line(payload: serde_json::Value, when: &str) -> String {
+        serde_json::json!({"timestamp": when, "type": "response_item", "payload": payload})
+            .to_string()
+            + "\n"
+    }
+
+    #[test]
+    fn counts_codex_picks_skill_reads_and_shell_reads() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let codex = home.path().join("codex-home");
+        let env = Env::new(
+            home.path().to_path_buf(),
+            [("CODEX_HOME".into(), codex.to_string_lossy().into_owned())],
+        );
+        let day = codex.join("sessions/2026/12/01");
+        std::fs::create_dir_all(&day).expect("mkdir");
+        let lines = [
+            // The catalog of available skills is not a use.
+            codex_line(
+                serde_json::json!({"type": "message", "role": "developer", "content": [
+                    {"type": "input_text", "text": "<skills_instructions>\n- pdf: PDFs (file: /h/.agents/skills/pdf/SKILL.md)\n</skills_instructions>"}
+                ]}),
+                "2026-12-01T09:00:00.000Z",
+            ),
+            // The same item as an event: not counted twice.
+            serde_json::json!({"timestamp": "2026-12-01T09:00:01.000Z", "type": "event_msg",
+                "payload": {"type": "item_completed", "item": "<skill>\n<name>pdf</name>"}})
+            .to_string()
+                + "\n",
+            codex_line(
+                serde_json::json!({"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "<skill>\n<name>pdf</name>\n<path>/h/.agents/skills/pdf/SKILL.md</path>\n# PDF\n</skill>"}
+                ]}),
+                "2026-12-01T10:00:00.000Z",
+            ),
+            codex_line(
+                serde_json::json!({"type": "function_call", "name": "exec_command",
+                    "arguments": serde_json::json!({"cmd": "sed -n '1,200p' .agents/skills/swift-ui/SKILL.md && cat ~/.agents/skills/swift-ui/SKILL.md"}).to_string()}),
+                "2026-12-01T11:00:00.000Z",
+            ),
+            codex_line(
+                serde_json::json!({"type": "function_call", "namespace": "skills", "name": "read",
+                    "arguments": "{\"package\":\"pdf\"}"}),
+                "2026-12-02T08:00:00.000Z",
+            ),
+            // A supporting file and a SKILL.md outside a skills folder aren't uses.
+            codex_line(
+                serde_json::json!({"type": "function_call", "namespace": "skills", "name": "read",
+                    "arguments": "{\"package\":\"pdf\",\"resource\":\"references/forms.md\"}"}),
+                "2026-12-02T08:01:00.000Z",
+            ),
+            codex_line(
+                serde_json::json!({"type": "function_call", "name": "exec_command",
+                    "arguments": "{\"cmd\":\"cat docs/SKILL.md\"}"}),
+                "2026-12-02T08:02:00.000Z",
+            ),
+        ];
+        std::fs::write(day.join("rollout-a.jsonl"), lines.concat()).expect("write");
+
+        let mut usage = Usage::load(&env);
+        assert!(!usage.has_codex_history());
+        usage.update(&env);
+        assert!(usage.has_codex_history());
+        assert_eq!(usage.codex["pdf"].count, 2);
+        assert_eq!(
+            usage.codex["pdf"].last.as_deref(),
+            Some("2026-12-02T08:00:00.000Z")
+        );
+        assert_eq!(usage.codex["swift-ui"].count, 1);
+        assert_eq!(usage.codex.len(), 2);
+        // Kept apart from Claude Code's counts, and only counts are stored.
+        assert_eq!(usage.count("pdf"), 0);
+        usage.save(&env).expect("save");
+        let saved = std::fs::read_to_string(env.data_dir().join(STORE_FILE)).expect("read");
+        assert!(!saved.contains("# PDF") && !saved.contains("sed -n"));
+        let mut again = Usage::load(&env);
+        again.update(&env);
+        assert_eq!(again.codex["pdf"].count, 2);
+    }
+
+    #[test]
+    fn skill_md_paths_name_the_skill() {
+        assert_eq!(
+            skill_md_reads(r"type C:\\Users\\me\\.agents\\skills\\lint\\SKILL.md"),
+            vec!["lint"]
+        );
+        assert!(skill_md_reads("cat SKILL.md").is_empty());
+        assert!(skill_md_reads("cat a/b/SKILL.md").is_empty());
     }
 
     #[test]

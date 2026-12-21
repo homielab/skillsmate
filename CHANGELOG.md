@@ -7,6 +7,7 @@
 - Update all skills with a new version on skills.sh in one step, or select several skills on Installed (shift-click for a range) to update or remove them together. One Undo restores the whole batch, and a skill that fails doesn't stop the others.
 - Skills added, removed or edited outside the app, with the skills CLI, an agent or an editor, show up within a couple of seconds without pressing ⌘R.
 - Set up a new computer or share your setup with a team: export your skills from Installed, import the file elsewhere, and see what will be installed first.
+- Usage counts now include Codex: see how often Claude Code and Codex used each skill, on Installed and in a skill's details.
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ## [0.4.0] - 2026-12-21

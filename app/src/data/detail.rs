@@ -20,6 +20,7 @@ struct Input {
     pub profile: SkillProfile,
     pub findings: Vec<FindingRow>,
     pub update: Option<UpdateView>,
+    pub usage: String,
 }
 
 /// The update check result as the detail view shows it.
@@ -75,6 +76,8 @@ pub struct Detail {
     pub compatibility: String,
     pub allowed_tools: String,
     pub agents: Vec<AgentUse>,
+    /// How often Claude Code and Codex used it; "" when unknown.
+    pub usage: String,
     pub findings: Vec<FindingRow>,
     pub diff: Vec<DiffRow>,
     pub body: Vec<MdBlock>,
@@ -129,6 +132,12 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
             profile: lib.health.profiles.get(i).cloned().unwrap_or_default(),
             findings,
             update,
+            usage: lib
+                .rows
+                .iter()
+                .find(|r| r.key == key)
+                .map(|r| r.usage.clone())
+                .unwrap_or_default(),
         }
     };
     blocking(move || build(input)).await.map(Some)
@@ -142,6 +151,7 @@ fn build(input: Input) -> Detail {
         profile,
         findings,
         update,
+        usage,
     } = input;
     let files = read_skill_files(skill.primary_path()).unwrap_or_default();
 
@@ -248,6 +258,7 @@ fn build(input: Input) -> Detail {
                 how: how.to_owned(),
             })
             .collect(),
+        usage,
         findings,
         diff,
         body,

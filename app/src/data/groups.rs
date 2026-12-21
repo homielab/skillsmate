@@ -15,7 +15,7 @@ use skills_core::scan::InstalledSkill;
 use skills_core::security::{self, Level};
 use skills_core::skill_md::SkillMeta;
 use skills_core::stats::{format_count, relative_date};
-use skills_core::usage::Usage;
+use skills_core::usage::{SkillUse, Usage};
 use skills_core::Env;
 
 use crate::data::library::display_name;
@@ -126,37 +126,76 @@ pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: i64) -> 
     }
 }
 
-/// Claude Code's use counts and the day to count back from.
+/// Claude Code's and Codex's use counts and the day to count back from.
 struct Used<'a> {
     pub usage: &'a Usage,
     pub today: i64,
 }
 
 impl Used<'_> {
+    /// A plugin skill, which only Claude Code loads.
     fn note(&self, name: &str) -> String {
-        usage_note(self.usage, name, self.today)
+        usage_note(self.usage, name, self.today, true, false)
+    }
+
+    /// A skill installed for some agents.
+    fn note_for(&self, skill: &InstalledSkill) -> String {
+        let (claude, codex) = usage_agents(skill);
+        usage_note(self.usage, &skill.meta.name, self.today, claude, codex)
     }
 }
 
-/// "used 14 times, last 3 days ago", "never used by Claude Code", or "" when
-/// the transcripts haven't been read yet.
-pub fn usage_note(usage: &Usage, name: &str, today: i64) -> String {
-    if !usage.has_history() {
+pub const CODEX: &str = "codex";
+
+/// Whether Claude Code and Codex have `skill`, so their use counts apply.
+pub fn usage_agents(skill: &InstalledSkill) -> (bool, bool) {
+    let has = |id: &str| skill.installs.iter().any(|i| i.agent == id);
+    (has(CLAUDE_CODE), has(CODEX))
+}
+
+/// "used 14 times, last 3 days ago", "used 9 times (Claude Code 6, Codex
+/// 3), last today", "never used by Claude Code", or "" when no transcripts
+/// of the agents that have the skill (`claude`, `codex`) were read yet.
+pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool) -> String {
+    let mut agents: Vec<(&str, Option<&SkillUse>)> = Vec::new();
+    if claude && usage.has_history() {
+        agents.push(("Claude Code", usage.skills.get(name)));
+    }
+    if codex && usage.has_codex_history() {
+        agents.push(("Codex", usage.codex.get(name)));
+    }
+    if agents.is_empty() {
         return String::new();
     }
-    match usage.skills.get(name) {
-        Some(u) if u.count > 0 => {
-            let times = plural(
-                usize::try_from(u.count).unwrap_or(usize::MAX),
-                "time",
-                "times",
-            );
-            match u.last.as_deref().and_then(|d| relative_date(d, today)) {
-                Some(when) => format!("used {times}, last {when}"),
-                None => format!("used {times}"),
-            }
+    let used: Vec<(&str, &SkillUse)> = agents
+        .iter()
+        .filter_map(|(who, u)| u.filter(|u| u.count > 0).map(|u| (*who, u)))
+        .collect();
+    if used.is_empty() {
+        let who: Vec<&str> = agents.iter().map(|(who, _)| *who).collect();
+        return format!("never used by {}", who.join(" or "));
+    }
+    let total: u64 = used.iter().map(|(_, u)| u.count).sum();
+    let times = plural(
+        usize::try_from(total).unwrap_or(usize::MAX),
+        "time",
+        "times",
+    );
+    let split = match (agents.len(), used.as_slice()) {
+        (1, _) => String::new(),
+        (_, [(who, _)]) => format!(" by {who}"),
+        (_, many) => {
+            let parts: Vec<String> = many
+                .iter()
+                .map(|(who, u)| format!("{who} {}", u.count))
+                .collect();
+            format!(" ({})", parts.join(", "))
         }
-        _ => "never used by Claude Code".to_owned(),
+    };
+    let last = used.iter().filter_map(|(_, u)| u.last.as_deref()).max();
+    match last.and_then(|d| relative_date(d, today)) {
+        Some(when) => format!("used {times}{split}, last {when}"),
+        None => format!("used {times}{split}"),
     }
 }
 
@@ -267,11 +306,7 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
         .skills
         .iter()
         .map(|s| {
-            let usage = if s.installs.iter().any(|i| i.agent == CLAUDE_CODE) {
-                used.note(&s.meta.name)
-            } else {
-                String::new()
-            };
+            let usage = used.note_for(s);
             let (tokens, mut row) = skill_row(&s.meta, join_note(&[&agent_names(s), &usage]));
             total += tokens;
             let updatable = lock

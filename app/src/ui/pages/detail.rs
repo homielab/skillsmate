@@ -523,23 +523,24 @@ impl Render for DetailPage {
             .into_any_element()
         };
 
-        let used_by = section("Used by", "", vec![], cx).child(if d.agents.is_empty() {
-            muted("No detected agent can see this skill.", cx).into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(d.agents.iter().map(|a| {
-                    div()
-                        .flex()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().child(a.name.clone()))
-                        .child(small(a.how.clone(), cx))
-                }))
-                .into_any_element()
-        });
+        let used_by =
+            section("Used by", d.usage.clone(), vec![], cx).child(if d.agents.is_empty() {
+                muted("No detected agent can see this skill.", cx).into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(d.agents.iter().map(|a| {
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().child(a.name.clone()))
+                            .child(small(a.how.clone(), cx))
+                    }))
+                    .into_any_element()
+            });
         let fact = |label: &str, value: &str, mono_font: bool| {
             div()
                 .flex()

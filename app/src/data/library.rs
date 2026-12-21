@@ -62,7 +62,7 @@ pub struct SkillRow {
     pub managed: bool,
     /// At least one detected agent can see it.
     pub visible: bool,
-    /// How often Claude Code used it; "" when unknown or not its skill.
+    /// How often Claude Code and Codex used it; "" when unknown or not theirs.
     pub usage: String,
 }
 
@@ -225,7 +225,7 @@ pub async fn disk_changed(state: &AppState) -> Result<bool, String> {
 /// One usage scan at a time: the first one reads every transcript.
 static USAGE_SCAN: AtomicBool = AtomicBool::new(false);
 
-/// Reads what Claude Code's transcripts gained since the last time, then
+/// Reads what Claude Code's and Codex's transcripts gained since the last time, then
 /// returns the library with the new use counts. `None` when a scan is
 /// already running.
 pub async fn scan_usage(state: &AppState) -> Result<Option<LibraryView>, String> {
@@ -331,14 +331,9 @@ fn scan(env: &Env) -> LibraryState {
                 update: String::new(),
                 managed: f.source.is_some(),
                 visible,
-                usage: if skill
-                    .installs
-                    .iter()
-                    .any(|i| i.agent == groups::CLAUDE_CODE)
-                {
-                    groups::usage_note(&usage, &skill.meta.name, today)
-                } else {
-                    String::new()
+                usage: {
+                    let (claude, codex) = groups::usage_agents(skill);
+                    groups::usage_note(&usage, &skill.meta.name, today, claude, codex)
                 },
             }
         })
