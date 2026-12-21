@@ -32,7 +32,8 @@ pub fn watch_set(env: &Env) -> WatchSet {
     let mut add_scope = |scope: &Scope| {
         dirs.insert(canonical_skills_dir(env, scope));
         for agent in Agent::all() {
-            if let Some(dir) = agent.skills_dir(env, scope) {
+            let others = agent.other_dirs(env, scope);
+            for dir in agent.skills_dir(env, scope).into_iter().chain(others) {
                 if dir.exists() || dir.parent().is_some_and(Path::exists) {
                     dirs.insert(dir);
                 }

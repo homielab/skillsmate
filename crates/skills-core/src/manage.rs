@@ -427,7 +427,7 @@ fn install_steps(
         .unwrap_or_default();
     let mut linked = Vec::new();
     for agent in agents {
-        if agent.is_universal() {
+        if agent.reads_canonical(&scope) {
             linked.push(agent.id());
             continue;
         }
@@ -1274,9 +1274,7 @@ fn managed_roots(env: &Env, project: Option<&Path>) -> Vec<PathBuf> {
     let mut roots = vec![canonical_skills_dir(env, &scope)];
     for agent in Agent::all() {
         roots.extend(agent.skills_dir(env, &scope));
-        if project.is_none() {
-            roots.extend(agent.native_global_dir(env));
-        }
+        roots.extend(agent.other_dirs(env, &scope));
     }
     roots
 }
@@ -1849,8 +1847,28 @@ mod tests {
         assert!(list_backups(&e).is_empty());
     }
 
+    #[test]
+    fn global_install_links_agents_that_skip_the_canonical_folder() {
+        // Antigravity reads .agents/skills in projects, but globally only
+        // ~/.gemini/config/skills; Jazz is the other way round.
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let out = install(
+            &e,
+            "acme/skills",
+            &files("v1"),
+            &agents(&["antigravity", "jazz", "codex"]),
+        )
+        .expect("install");
+        assert_eq!(out.linked, vec!["antigravity", "jazz", "codex"]);
+        let link = home.path().join(".gemini/config/skills/pdf");
+        assert!(link.symlink_metadata().expect("link").is_symlink());
+        assert!(link.join("SKILL.md").is_file());
+        assert!(!home.path().join(".jazz").exists());
+    }
+
     /// A home whose Claude Code knows one project, which has a `.claude`
-    /// folder but no `.windsurf` one.
+    /// folder but no `.trae` one.
     fn known_project() -> (tempfile::TempDir, tempfile::TempDir, Env) {
         let home = tempfile::tempdir().expect("tempdir");
         let project = tempfile::tempdir().expect("tempdir");
@@ -1873,12 +1891,12 @@ mod tests {
             Some(dir),
             "acme/skills",
             &files("v1"),
-            &agents(&["claude-code", "codex", "windsurf"]),
+            &agents(&["claude-code", "codex", "trae"]),
         )
         .expect("install");
-        // Windsurf's folder isn't in the project, so like the CLI no link.
+        // Trae's folder isn't in the project, so like the CLI no link.
         assert_eq!(out.linked, vec!["claude-code", "codex"]);
-        assert!(!dir.join(".windsurf").exists());
+        assert!(!dir.join(".trae").exists());
 
         let canonical = dir.join(".agents/skills/pdf");
         assert!(canonical.join("references/forms.md").is_file());

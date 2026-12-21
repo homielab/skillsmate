@@ -80,6 +80,11 @@ impl Env {
             .filter(|v| !v.is_empty())
     }
 
+    /// An environment variable exactly as set, even when empty.
+    pub(crate) fn raw_var(&self, key: &str) -> Option<&str> {
+        self.vars.get(key).map(String::as_str)
+    }
+
     /// An environment variable that holds an absolute path. Relative values are
     /// ignored: the CLI would resolve them against its working directory, which
     /// has no meaning for a GUI.

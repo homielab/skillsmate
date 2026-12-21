@@ -291,11 +291,12 @@ mod tests {
         let export = export(&global(&ea), lock(&ea).as_ref());
         assert_eq!(export.local_only, vec!["mine"]);
         assert_eq!(export.set.skills.len(), 3);
+        // Agents detected by an app in /Applications may be listed too.
         assert!(export
             .set
             .skills
             .iter()
-            .all(|s| s.agents == vec!["claude-code".to_owned()]));
+            .all(|s| s.agents.iter().any(|a| a == "claude-code")));
         let text = to_json(&export.set);
 
         // Another computer: nothing installed yet.

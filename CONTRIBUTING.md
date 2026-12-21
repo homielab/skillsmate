@@ -41,15 +41,27 @@ cargo test --workspace
 
 CI runs the same checks on Linux, macOS and Windows. For UI changes, add a screenshot to the pull request.
 
-## Updating the agent list
+## Keeping in step with the skills CLI
 
-`crates/skills-core/src/agents/table.rs` is generated from the upstream CLI. Don't edit it by hand:
+SkillsMate must install skills exactly where the [`skills` CLI](https://github.com/vercel-labs/skills) does. Check upstream before each release:
 
-```sh
-git clone --depth 1 https://github.com/vercel-labs/skills /tmp/skills
-python3 tools/gen_agents.py /tmp/skills/src/agents.ts "$(git -C /tmp/skills rev-parse --short HEAD)" \
-  > crates/skills-core/src/agents/table.rs
-```
+1. Clone it and list what changed since the commit named at the top of `crates/skills-core/src/agents/table.rs`:
+
+   ```sh
+   git clone https://github.com/vercel-labs/skills /tmp/skills
+   git -C /tmp/skills log --oneline <commit>..HEAD -- src/agents src/lock src/utils/constants.ts
+   ```
+
+2. Regenerate the agent table. Don't edit it by hand; when the script stops on a detection rule or path it doesn't know, add it to `SPECIAL_DETECT`, `SPECIAL_GLOBAL` or `ROOTS` in the script (and a `Root` in `agents/mod.rs` for a new environment variable):
+
+   ```sh
+   python3 tools/gen_agents.py /tmp/skills/src/agents/definitions.ts "$(git -C /tmp/skills rev-parse --short HEAD)" \
+     > crates/skills-core/src/agents/table.rs
+   ```
+
+3. Compare `src/lock/global.ts` and `src/lock/local.ts` with `crates/skills-core/src/lock.rs`: lock paths, `CURRENT_VERSION` and entry fields. Unknown fields are kept, so new optional fields need no change; a new version does.
+4. Compare `getAgentBaseDir` and `readsCanonicalGlobally` in `src/agents/` with `Agent::skills_dir` and `Agent::reads_canonical`.
+5. Update the agent count in `registry_matches_upstream_size_and_ids_are_unique`, run the checks above, and note the upstream commit in the changelog.
 
 ## Releasing (maintainers)
 

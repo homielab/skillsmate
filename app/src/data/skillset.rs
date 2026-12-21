@@ -25,10 +25,7 @@ pub async fn export_set(state: &AppState, path: PathBuf) -> Result<String, Strin
     let env = state.env()?;
     blocking(move || {
         let skills = scan_scope(&env, &Scope::Global).skills;
-        let lock = match read_global(&env) {
-            Ok(LockState::Loaded(l)) => Some(l),
-            _ => None,
-        };
+        let lock = read_global(&env).ok().and_then(LockState::readable);
         let export = skillset::export(&skills, lock.as_ref());
         if export.set.skills.is_empty() {
             return Err(

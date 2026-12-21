@@ -127,9 +127,11 @@ pub enum LockState<T> {
     Outdated {
         version: u32,
     },
-    /// Written by a newer CLI than we understand. Never overwrite.
+    /// Written by a newer CLI than we understand. Its entries are read when
+    /// they still parse, but the file is never overwritten.
     Newer {
         version: u32,
+        lock: Option<T>,
     },
 }
 
@@ -140,6 +142,17 @@ impl<T: Default> LockState<T> {
             LockState::Missing => Some(T::default()),
             LockState::Loaded(lock) => Some(lock),
             LockState::Outdated { .. } | LockState::Newer { .. } => None,
+        }
+    }
+
+    /// The lock to read from, including one from a newer CLI.
+    pub fn readable(self) -> Option<T> {
+        match self {
+            LockState::Loaded(lock)
+            | LockState::Newer {
+                lock: Some(lock), ..
+            } => Some(lock),
+            _ => None,
         }
     }
 }
@@ -282,7 +295,12 @@ fn read_versioned<T: DeserializeOwned>(path: &Path, min: u32, max: u32) -> Resul
         return Ok(LockState::Outdated { version });
     }
     if version > max {
-        return Ok(LockState::Newer { version });
+        let lock = raw
+            .get("skills")
+            .is_some_and(Value::is_object)
+            .then(|| serde_json::from_value(raw).ok())
+            .flatten();
+        return Ok(LockState::Newer { version, lock });
     }
     if !raw.get("skills").is_some_and(Value::is_object) {
         return Err(invalid("missing \"skills\" map".into()));
@@ -388,11 +406,45 @@ mod tests {
         assert!(matches!(state, LockState::Outdated { version: 2 }));
         assert!(state.into_writable().is_none());
 
-        std::fs::write(&path, r#"{"version":9,"skills":{}}"#).expect("write");
+        std::fs::write(&path, r#"{"version":9,"skills":"changed"}"#).expect("write");
         assert!(matches!(
             read_global(&env).expect("read"),
-            LockState::Newer { version: 9 }
+            LockState::Newer {
+                version: 9,
+                lock: None
+            }
         ));
+    }
+
+    #[test]
+    fn newer_lock_is_read_but_never_overwritten() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let env = env_with_home(home.path());
+        let path = global_lock_path(&env);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        let newer = GLOBAL_SAMPLE.replacen("\"version\": 3", "\"version\": 4", 1);
+        std::fs::write(&path, &newer).expect("write");
+
+        let state = read_global(&env).expect("read");
+        assert!(matches!(state, LockState::Newer { version: 4, .. }));
+        let lock = state.readable().expect("entries still parse");
+        assert_eq!(lock.skills.len(), 2);
+        assert_eq!(lock.skills["zeta"].extra["futureField"], 1);
+        assert!(read_global(&env).expect("read").into_writable().is_none());
+
+        // The same for a project lock.
+        let project = tempfile::tempdir().expect("tempdir");
+        let local = r#"{"version":3,"skills":{"a":{"source":"o/r","sourceType":"github","computedHash":"h"}}}"#;
+        std::fs::write(local_lock_path(project.path()), local).expect("write");
+        let state = read_local(project.path()).expect("read");
+        assert_eq!(state.readable().map(|l| l.skills.len()), Some(1));
+        assert!(read_local_writable(project.path()).expect("read").is_none());
+
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), newer);
+        assert_eq!(
+            std::fs::read_to_string(local_lock_path(project.path())).expect("read"),
+            local
+        );
     }
 
     #[test]

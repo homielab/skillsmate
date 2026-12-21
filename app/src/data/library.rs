@@ -347,11 +347,11 @@ fn scan(env: &Env) -> LibraryState {
                 kind: 1,
             }),
         ),
-        Ok(LockState::Newer { version }) => (
-            None,
+        Ok(LockState::Newer { version, lock }) => (
+            lock,
             Some(Attention {
                 text: format!(
-                    "Your skills lockfile is from a newer skills CLI (v{version}). Update SkillsMate to read its history."
+                    "Your skills lockfile is from a newer skills CLI (v{version}). SkillsMate reads it but won't change it; update SkillsMate to manage it again."
                 ),
                 kind: 1,
             }),

@@ -12,6 +12,10 @@
 - A first-run welcome on Overview: with no skills installed, see which agents were found and install a popular official skill in one click. With no agent found, see which agents are supported and where SkillsMate looks for them.
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
+### Changed
+- Agent paths now match the skills CLI 1.12.1 (upstream commit fbf1a44). Windsurf, Roo, Kiro, Junie, Goose, Qwen Code and 23 more agents now read the shared `.agents/skills` folder, so installing for them needs no extra copy or link; skills in their old folders, such as `.windsurf/skills` or `~/.codeium/windsurf/skills`, still show up. Antigravity, Cortex, Hermes, Ona and OpenClaw get a link in their own global folder. Hermes, Qwen Code, Reasonix and OpenClaw follow their home-folder variables (`HERMES_HOME`, `QWEN_HOME`, `REASONIX_HOME`, `OPENCLAW_HOME`, `OPENCLAW_STATE_DIR`). iFlow CLI is no longer listed, as upstream dropped it.
+- A skills lockfile from a newer skills CLI is now read, so update history still shows, but SkillsMate never changes it.
+
 ## [0.4.0] - 2026-12-21
 
 First release of this repository.

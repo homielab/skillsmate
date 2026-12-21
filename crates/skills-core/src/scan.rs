@@ -105,10 +105,7 @@ pub fn scan_scope(env: &Env, scope: &Scope) -> ScanReport {
 
     for agent in Agent::all() {
         let detected = agent.is_detected(env, project);
-        let native = match scope {
-            Scope::Global => agent.native_global_dir(env),
-            Scope::Project(_) => None,
-        };
+        let native = agent.other_dirs(env, scope);
         let dirs = agent.skills_dir(env, scope).into_iter().chain(native);
 
         for dir in dirs {

@@ -28,9 +28,23 @@ pub(crate) enum GlobalDir {
         fallback: &'static str,
         rel: &'static str,
     },
-    /// OpenClaw uses the first of `~/.openclaw`, `~/.clawdbot`, `~/.moltbot`
-    /// that exists, defaulting to `~/.openclaw`.
+    /// `<root>/skills`, for agents whose folder takes some resolving.
+    Root(Root),
+}
+
+/// An agent's own folder when finding it takes more than one variable.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Root {
+    /// `$OPENCLAW_STATE_DIR`, else the first of `.openclaw`, `.clawdbot`,
+    /// `.moltbot` that exists under `$OPENCLAW_HOME` or `~`.
     OpenClaw,
+    /// `$HERMES_HOME`, else `~/.hermes` (`%LOCALAPPDATA%\hermes` on Windows),
+    /// plus `$HERMES_DATA_DIR_SUFFIX`.
+    Hermes,
+    /// `$QWEN_HOME`, else `~/.qwen`.
+    Qwen,
+    /// `$REASONIX_HOME`, else `~/.reasonix` (`%APPDATA%\reasonix` on Windows).
+    Reasonix,
 }
 
 /// A filesystem marker whose presence means an agent is installed.
@@ -47,6 +61,10 @@ pub(crate) enum Marker {
         var: &'static str,
         rel: &'static str,
     },
+    /// The variable is set, whatever it holds.
+    EnvSet(&'static str),
+    /// The agent's [`Root`] folder exists.
+    Root(Root),
     /// Relative to the project directory; only checked for project scope.
     Project(&'static str),
     /// A fixed absolute path, such as an app bundle in `/Applications`.
@@ -61,6 +79,13 @@ pub(crate) struct AgentDef {
     pub display_name: &'static str,
     pub project_dir: &'static str,
     pub global_dir: Option<GlobalDir>,
+    /// Project folders older versions installed into, relative to the project.
+    pub legacy_project_dirs: &'static [&'static str],
+    /// Folders older versions installed global skills into.
+    pub legacy_global_dirs: &'static [GlobalDir],
+    /// `false` when the agent reads only its own global folder even though it
+    /// reads `.agents/skills` in projects.
+    pub global_reads_canonical: bool,
     pub detect: &'static [Marker],
     pub hidden_from_universal_list: bool,
     pub create_project_dir_by_default: bool,
@@ -108,13 +133,30 @@ impl Agent {
         self.0.create_project_dir_by_default
     }
 
+    /// Whether the agent reads the canonical `.agents/skills` folder in
+    /// `scope`, so installing for it needs no link. Matches the CLI's
+    /// `isUniversalAgent` for projects and `readsCanonicalGlobally` globally.
+    pub fn reads_canonical(self, scope: &Scope) -> bool {
+        match scope {
+            Scope::Project(_) => self.is_universal(),
+            Scope::Global => {
+                self.0.global_reads_canonical
+                    && match self.0.global_dir {
+                        None => false,
+                        Some(GlobalDir::Home(rel)) => {
+                            self.is_universal() || rel == CANONICAL_SKILLS_DIR
+                        }
+                        Some(_) => self.is_universal(),
+                    }
+            }
+        }
+    }
+
     /// The directory this agent loads skills from in `scope`, or `None` if
-    /// the agent has no global skills directory.
-    ///
-    /// Matches the CLI's `getAgentBaseDir`: universal agents always resolve to
-    /// the canonical directory.
+    /// the agent has no global skills directory. Matches the CLI's
+    /// `getAgentBaseDir`.
     pub fn skills_dir(self, env: &Env, scope: &Scope) -> Option<PathBuf> {
-        if self.is_universal() {
+        if self.reads_canonical(scope) {
             return Some(canonical_skills_dir(env, scope));
         }
         match scope {
@@ -123,13 +165,38 @@ impl Agent {
         }
     }
 
-    /// The agent's own global skills directory, when it differs from the one
-    /// [`Agent::skills_dir`] installs to. Universal agents such as Cursor
-    /// install into `~/.agents/skills` but also load `~/.cursor/skills`, where
-    /// older CLI versions or the user may have put skills, so scans include it.
-    pub fn native_global_dir(self, env: &Env) -> Option<PathBuf> {
-        let native = self.0.global_dir.map(|g| resolve_global(env, g))?;
-        (native != canonical_skills_dir(env, &Scope::Global)).then_some(native)
+    /// Other folders the agent may still hold skills in for `scope`: the
+    /// folders older CLI versions installed into (Cursor's `~/.cursor/skills`,
+    /// Windsurf's `.windsurf/skills`) and, globally, its own folder when it
+    /// installs into `~/.agents/skills`. Scans include them so those skills
+    /// aren't missed.
+    pub fn other_dirs(self, env: &Env, scope: &Scope) -> Vec<PathBuf> {
+        let candidates: Vec<PathBuf> = match scope {
+            Scope::Project(dir) => self
+                .0
+                .legacy_project_dirs
+                .iter()
+                .map(|rel| join_rel(dir, rel))
+                .collect(),
+            Scope::Global => self
+                .0
+                .global_dir
+                .iter()
+                .chain(self.0.legacy_global_dirs)
+                .map(|g| resolve_global(env, *g))
+                .collect(),
+        };
+        let skip = [
+            Some(canonical_skills_dir(env, scope)),
+            self.skills_dir(env, scope),
+        ];
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for path in candidates {
+            if !skip.contains(&Some(path.clone())) && !dirs.contains(&path) {
+                dirs.push(path);
+            }
+        }
+        dirs
     }
 
     /// Whether the agent appears to be installed on this machine. Project
@@ -150,7 +217,8 @@ impl Agent {
             Marker::EnvHome { var, fallback } => Some(env_home(env, var, fallback)),
             Marker::EnvJoin { var, rel } => env.path_var(var).map(|p| join_rel(&p, rel)),
             Marker::Absolute(path) => Some(PathBuf::from(path)),
-            Marker::Project(_) | Marker::EveProject => None,
+            Marker::Root(root) => Some(resolve_root(env, root)),
+            Marker::EnvSet(_) | Marker::Project(_) | Marker::EveProject => None,
         })
     }
 }
@@ -187,15 +255,141 @@ fn resolve_global(env: &Env, dir: GlobalDir) -> PathBuf {
         GlobalDir::Home(rel) => join_rel(env.home(), rel),
         GlobalDir::Config(rel) => join_rel(env.config_home(), rel),
         GlobalDir::EnvHome { var, fallback, rel } => join_rel(&env_home(env, var, fallback), rel),
-        GlobalDir::OpenClaw => {
-            let root = [".openclaw", ".clawdbot", ".moltbot"]
+        GlobalDir::Root(root) => resolve_root(env, root).join("skills"),
+    }
+}
+
+fn resolve_root(env: &Env, root: Root) -> PathBuf {
+    let home = env.home();
+    match root {
+        Root::OpenClaw => {
+            let base = env
+                .var("OPENCLAW_HOME")
+                .filter(|v| !matches!(*v, "undefined" | "null"))
+                .and_then(|v| expand_home(v, home))
+                .unwrap_or_else(|| home.to_path_buf());
+            if let Some(state) = env
+                .var("OPENCLAW_STATE_DIR")
+                .and_then(|v| expand_home(v, &base))
+            {
+                return state;
+            }
+            [".openclaw", ".clawdbot", ".moltbot"]
                 .iter()
-                .map(|d| env.home().join(d))
+                .map(|d| base.join(d))
                 .find(|p| p.exists())
-                .unwrap_or_else(|| env.home().join(".openclaw"));
-            root.join("skills")
+                .unwrap_or_else(|| base.join(".openclaw"))
+        }
+        Root::Hermes => {
+            if let Some(path) = env
+                .var("HERMES_HOME")
+                .and_then(|v| expand_home(&expand_vars(env, v), home))
+            {
+                return path;
+            }
+            let suffix = env.var("HERMES_DATA_DIR_SUFFIX").unwrap_or_default();
+            if cfg!(windows) {
+                env.path_var("LOCALAPPDATA")
+                    .unwrap_or_else(|| join_rel(home, "AppData/Local"))
+                    .join(format!("hermes{suffix}"))
+            } else {
+                home.join(format!(".hermes{suffix}"))
+            }
+        }
+        Root::Qwen => env
+            .var("QWEN_HOME")
+            .and_then(|v| expand_home(v, home))
+            .unwrap_or_else(|| home.join(".qwen")),
+        Root::Reasonix => env.path_var("REASONIX_HOME").unwrap_or_else(|| {
+            if cfg!(windows) {
+                env.path_var("APPDATA")
+                    .unwrap_or_else(|| join_rel(home, "AppData/Roaming"))
+                    .join("reasonix")
+            } else {
+                home.join(".reasonix")
+            }
+        }),
+    }
+}
+
+/// `~` or `~/...` expanded against `home`. Relative results are dropped: the
+/// CLI resolves them against its working directory, which a GUI doesn't have.
+fn expand_home(value: &str, home: &Path) -> Option<PathBuf> {
+    let path = if value == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = value
+        .strip_prefix("~/")
+        .or_else(|| value.strip_prefix("~\\"))
+    {
+        rest.split(['/', '\\'])
+            .filter(|c| !c.is_empty())
+            .fold(home.to_path_buf(), |acc, c| acc.join(c))
+    } else {
+        PathBuf::from(value)
+    };
+    path.is_absolute().then_some(path)
+}
+
+/// `%VAR%` replaced from the environment; unknown variables stay as written.
+fn expand_percent_vars(env: &Env, value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('%') {
+            Some(0) => {
+                out.push('%');
+                rest = after;
+            }
+            Some(end) => {
+                let name = &after[..end];
+                match env.raw_var(name) {
+                    Some(v) => out.push_str(v),
+                    None => out.push_str(&rest[i..i + end + 2]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
         }
     }
+    out.push_str(rest);
+    out
+}
+
+/// `$VAR` and `${VAR}` (and `%VAR%` on Windows) replaced from the
+/// environment, like Hermes does; unknown variables stay as written.
+fn expand_vars(env: &Env, value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(i) = rest.find('$') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let (name, len) = if let Some(braced) = after.strip_prefix('{') {
+            match braced.find('}') {
+                Some(end) => (&braced[..end], end + 2),
+                None => ("", 0),
+            }
+        } else {
+            let end = after
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            (&after[..end], end)
+        };
+        match env.raw_var(name).filter(|_| !name.is_empty()) {
+            Some(v) => out.push_str(v),
+            None => out.push_str(&rest[i..i + 1 + len]),
+        }
+        rest = &rest[i + 1 + len..];
+    }
+    out.push_str(rest);
+    if cfg!(windows) {
+        out = expand_percent_vars(env, &out);
+    }
+    out
 }
 
 fn marker_exists(env: &Env, project: Option<&Path>, marker: Marker) -> bool {
@@ -208,6 +402,8 @@ fn marker_exists(env: &Env, project: Option<&Path>, marker: Marker) -> bool {
             .is_some_and(|p| join_rel(&p, rel).exists()),
         Marker::Project(rel) => project.is_some_and(|p| join_rel(p, rel).exists()),
         Marker::Absolute(path) => Path::new(path).exists(),
+        Marker::EnvSet(var) => env.var(var).is_some(),
+        Marker::Root(root) => resolve_root(env, root).exists(),
         Marker::EveProject => project.is_some_and(is_eve_project),
     }
 }
@@ -240,7 +436,7 @@ mod tests {
     #[test]
     fn registry_matches_upstream_size_and_ids_are_unique() {
         let ids: Vec<_> = Agent::all().map(Agent::id).collect();
-        assert_eq!(ids.len(), 79);
+        assert_eq!(ids.len(), 78);
         let mut sorted = ids.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -295,15 +491,15 @@ mod tests {
     #[test]
     fn project_scope_joins_project_dir() {
         let project = Path::new("/work/app");
-        let windsurf = Agent::by_id("windsurf").expect("windsurf exists");
+        let trae = Agent::by_id("trae").expect("trae exists");
         assert_eq!(
-            windsurf.skills_dir(&env(Path::new("/h")), &Scope::Project(project.into())),
-            Some(project.join(".windsurf").join("skills"))
+            trae.skills_dir(&env(Path::new("/h")), &Scope::Project(project.into())),
+            Some(project.join(".trae").join("skills"))
         );
     }
 
     #[test]
-    fn cursor_is_universal_but_keeps_native_global_dir() {
+    fn cursor_is_universal_but_keeps_its_old_global_dir() {
         let home = Path::new("/home/u");
         let cursor = Agent::by_id("cursor").expect("cursor exists");
         assert!(cursor.is_universal());
@@ -312,9 +508,112 @@ mod tests {
             Some(home.join(".agents").join("skills"))
         );
         assert_eq!(
-            cursor.native_global_dir(&env(home)),
-            Some(home.join(".cursor").join("skills"))
+            cursor.other_dirs(&env(home), &Scope::Global),
+            vec![home.join(".cursor").join("skills")]
         );
+    }
+
+    #[test]
+    fn some_universal_agents_keep_their_own_global_dir() {
+        // Antigravity reads .agents/skills in projects but only
+        // ~/.gemini/config/skills globally, so global installs link there.
+        let home = Path::new("/home/u");
+        let agy = Agent::by_id("antigravity").expect("antigravity exists");
+        assert!(agy.is_universal());
+        assert!(!agy.reads_canonical(&Scope::Global));
+        assert_eq!(
+            agy.skills_dir(&env(home), &Scope::Global),
+            Some(join_rel(home, ".gemini/config/skills"))
+        );
+        let project = Path::new("/work/app");
+        assert_eq!(
+            agy.skills_dir(&env(home), &Scope::Project(project.into())),
+            Some(join_rel(project, ".agents/skills"))
+        );
+    }
+
+    #[test]
+    fn old_project_dirs_are_still_listed() {
+        let project = Path::new("/work/app");
+        let windsurf = Agent::by_id("windsurf").expect("windsurf exists");
+        assert_eq!(
+            windsurf.other_dirs(&env(Path::new("/h")), &Scope::Project(project.into())),
+            vec![join_rel(project, ".windsurf/skills")]
+        );
+    }
+
+    #[test]
+    fn some_agents_read_the_canonical_dir_only_globally() {
+        // Jazz keeps .jazz/skills in projects but reads ~/.agents/skills.
+        let home = Path::new("/home/u");
+        let jazz = Agent::by_id("jazz").expect("jazz exists");
+        assert!(!jazz.is_universal());
+        assert!(jazz.reads_canonical(&Scope::Global));
+        assert_eq!(
+            jazz.skills_dir(&env(home), &Scope::Global),
+            Some(join_rel(home, ".agents/skills"))
+        );
+        assert_eq!(
+            jazz.other_dirs(&env(home), &Scope::Global),
+            vec![join_rel(home, ".jazz/skills")]
+        );
+    }
+
+    #[test]
+    fn agent_homes_follow_their_variables() {
+        let home = std::env::temp_dir().join("agent-homes");
+        let abs = |p: &str| home.join(p).to_string_lossy().into_owned();
+        let e = Env::new(
+            home.clone(),
+            [
+                ("QWEN_HOME".into(), "~/q".into()),
+                ("HERMES_HOME".into(), "${HERMES_BASE}/h".into()),
+                ("HERMES_BASE".into(), abs("base")),
+                ("OPENCLAW_STATE_DIR".into(), abs("claw-state")),
+                ("REASONIX_HOME".into(), "relative".into()),
+            ],
+        );
+        let dir = |id: &str| {
+            Agent::by_id(id)
+                .expect("agent exists")
+                .skills_dir(&e, &Scope::Global)
+        };
+        assert_eq!(dir("hermes-agent"), Some(home.join("base/h/skills")));
+        assert_eq!(dir("openclaw"), Some(home.join("claw-state/skills")));
+        let qwen = Agent::by_id("qwen-code").expect("qwen exists");
+        assert_eq!(
+            qwen.other_dirs(&e, &Scope::Global),
+            vec![home.join("q").join("skills")]
+        );
+        // A relative path means nothing to a GUI; the default applies.
+        let reasonix = Agent::by_id("reasonix").expect("reasonix exists");
+        assert_eq!(
+            reasonix.detect_path(&e),
+            Some(if cfg!(windows) {
+                join_rel(&home, "AppData/Roaming/reasonix")
+            } else {
+                home.join(".reasonix")
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_variables_stay_as_written() {
+        let e = Env::new(PathBuf::from("/h"), [("A".into(), "x".into())]);
+        assert_eq!(expand_vars(&e, "$A/${A}/$B/${C}/$"), "x/x/$B/${C}/$");
+        assert_eq!(expand_percent_vars(&e, "%A%/%B%/%%A%"), "x/%B%/%x");
+    }
+
+    #[test]
+    fn astrbot_is_detected_from_its_variable() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let astrbot = Agent::by_id("astrbot").expect("astrbot exists");
+        assert!(!astrbot.is_detected(&env(home.path()), None));
+        let e = Env::new(
+            home.path().to_path_buf(),
+            [("ASTRBOT_ROOT".into(), "anything".into())],
+        );
+        assert!(astrbot.is_detected(&e, None));
     }
 
     #[test]

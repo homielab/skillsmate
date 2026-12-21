@@ -67,7 +67,7 @@ fn symlinked_agent_install_is_merged_with_canonical() {
 }
 
 #[test]
-fn universal_agents_native_global_dir_is_scanned() {
+fn universal_agents_old_global_dir_is_scanned() {
     // Cursor installs into ~/.agents/skills but also loads ~/.cursor/skills.
     let home = tempfile::tempdir().expect("tempdir");
     write_skill(
@@ -86,6 +86,25 @@ fn universal_agents_native_global_dir_is_scanned() {
         .installs
         .iter()
         .any(|i| i.agent == "cursor" && i.kind == LinkKind::Copy));
+}
+
+#[test]
+fn old_project_dir_is_scanned() {
+    // Windsurf now reads .agents/skills; skills in .windsurf/skills still show.
+    let project = tempfile::tempdir().expect("tempdir");
+    write_skill(
+        &project.path().join(".windsurf/skills/legacy"),
+        "legacy",
+        "old install",
+    );
+    let env = Env::new(tempfile::tempdir().expect("home").path().into(), []);
+    let report = scan_scope(&env, &Scope::Project(project.path().into()));
+    let skill = report
+        .skills
+        .iter()
+        .find(|s| s.meta.name == "legacy")
+        .expect("found");
+    assert!(skill.installs.iter().any(|i| i.agent == "windsurf"));
 }
 
 #[test]
