@@ -32,8 +32,8 @@ pub fn startup_tokens(meta: &SkillMeta) -> usize {
 
 const BODY_TOKEN_LIMIT: usize = 5_000;
 const BODY_LINE_LIMIT: usize = 500;
-const DESCRIPTION_MAX: usize = 1_024;
-const DESCRIPTION_SHORT: usize = 40;
+pub(crate) const DESCRIPTION_MAX: usize = 1_024;
+pub(crate) const DESCRIPTION_SHORT: usize = 40;
 const OVERLAP_THRESHOLD: f32 = 0.5;
 /// Report always-loaded metadata above this many tokens for one agent.
 const STARTUP_TOKENS_NOTE: usize = 3_000;
@@ -406,7 +406,7 @@ pub fn name_problem(name: &str) -> Option<&'static str> {
     None
 }
 
-fn says_when(desc: &str) -> bool {
+pub(crate) fn says_when(desc: &str) -> bool {
     let d = desc.to_lowercase();
     [
         "when",

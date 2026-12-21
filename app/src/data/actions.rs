@@ -13,6 +13,7 @@ use skills_core::health::{pretty_path, Finding, Fix};
 use skills_core::listing::overrides_file;
 use skills_core::lock::{read_local, LockState};
 use skills_core::manage::{self, UpdateState};
+use skills_core::new_skill;
 use skills_core::projects::known_projects;
 use skills_core::sanitize::{sanitize_display, sanitize_name};
 use skills_core::scan::{scan_scope, InstalledSkill};
@@ -56,6 +57,13 @@ pub enum Pending {
     PruneBackups(u64),
     Fix(Finding),
     FixAllLinks(Vec<std::path::PathBuf>),
+    /// A skill the user wrote: name, SKILL.md, and where it can go (like
+    /// `Install::targets`).
+    Create {
+        name: String,
+        md: String,
+        targets: Vec<Option<PathBuf>>,
+    },
     /// How Claude Code lists some skills, in one project or (`None`) all.
     Visibility {
         project: Option<std::path::PathBuf>,
@@ -85,6 +93,8 @@ pub struct Confirm {
     pub places: Vec<Place>,
     /// Whether the change can be undone afterwards.
     pub undo: bool,
+    /// It creates a new skill, so the New skill form closes once it's done.
+    pub creates: bool,
 }
 
 /// A place a skill can be installed to.
@@ -123,14 +133,17 @@ pub(crate) fn ask(
         Pending::Fix(_) => "Fixing…".to_owned(),
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
+        Pending::Create { name, .. } => format!("Creating {name}…"),
     };
     // Deleted backups are gone for good.
     let undo = !matches!(
         pending,
         Pending::DeleteBackup(..) | Pending::PruneBackups(_)
     );
+    let creates = matches!(pending, Pending::Create { .. });
     state.lock().actions.pending = Some(pending);
     Confirm {
+        creates,
         title,
         message,
         confirm: confirm.to_owned(),
@@ -418,6 +431,89 @@ fn confirm_install(
         confirm.places = choices;
         Ok(confirm)
     }
+}
+
+// ---------------------------------------------------------------- create
+
+/// What the New skill form shows under its fields while the user types.
+pub struct NewSkillCheck {
+    pub name_problem: Option<String>,
+    pub description_problem: Option<String>,
+    pub tips: Vec<String>,
+    /// Whether Create can be pressed.
+    pub ok: bool,
+}
+
+/// Checks a new skill's name and description against the spec, Health's
+/// rules and the skills already installed globally.
+pub fn check_new_skill(state: &AppState, name: &str, description: &str) -> NewSkillCheck {
+    let taken: Vec<String> = state
+        .lock()
+        .library
+        .skills
+        .iter()
+        .filter(|s| s.scope == Scope::Global)
+        .map(|s| s.meta.name.clone())
+        .collect();
+    let check = new_skill::check(name, description, |n| taken.iter().any(|t| t == n));
+    let ok = check.ok();
+    NewSkillCheck {
+        name_problem: check.name,
+        description_problem: check.description,
+        tips: check.tips,
+        ok,
+    }
+}
+
+/// Asks to create a skill from the New skill form, globally or in a project.
+pub async fn prepare_create(
+    state: &AppState,
+    name: String,
+    description: String,
+    body: String,
+) -> Result<Confirm, String> {
+    let name = name.trim().to_owned();
+    let check = check_new_skill(state, &name, &description);
+    if let Some(problem) = check.name_problem.or(check.description_problem) {
+        return Err(problem);
+    }
+    let env = state.env()?;
+    let md = new_skill::skill_md(&name, description.trim(), &body);
+    let (targets, choices, who) = blocking(move || {
+        let targets = targets(&env, Where::Anywhere)?;
+        let choices = places(&env, &targets);
+        let agents = install_agents(&env);
+        let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
+        let who = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" and linked for {}", join_names(&names))
+        };
+        Ok::<_, String>((targets, choices, who))
+    })
+    .await??;
+    let message = if targets.len() > 1 {
+        "It is saved as SKILL.md in the skills folder of the place you choose. Undo removes it."
+            .to_owned()
+    } else {
+        format!("It is saved as ~/.agents/skills/{name}/SKILL.md{who}. Undo removes it.")
+    };
+    let mut confirm = ask(
+        state,
+        format!("Create {name}?"),
+        message,
+        "Create",
+        false,
+        Pending::Create {
+            name,
+            md,
+            targets: targets.clone(),
+        },
+    );
+    if targets.len() > 1 {
+        confirm.places = choices;
+    }
+    Ok(confirm)
 }
 
 /// Asks to update a skill to the version fetched by the last update check.
@@ -1232,11 +1328,12 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleted",
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
+        Pending::Create { .. } => "Created",
     };
 
     // Where the change went: `None` = global skills.
     let project = match &pending {
-        Pending::Install { targets, .. } => {
+        Pending::Install { targets, .. } | Pending::Create { targets, .. } => {
             targets.get(place).or(targets.first()).cloned().flatten()
         }
         Pending::RemoveProject { project, .. } => Some(project.clone()),
@@ -1252,6 +1349,13 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
                     manage::install_in(&env, Some(dir), &source, &files, &agents)
                 }
                 None => manage::install(&env, &source, &files, &install_agents(&env)),
+            },
+            Pending::Create { md, .. } => match &project {
+                Some(dir) => {
+                    let agents = manage::project_agents(&env, dir);
+                    manage::create_in(&env, Some(dir), &md, &agents)
+                }
+                None => manage::create_in(&env, None, &md, &install_agents(&env)),
             },
             Pending::Remove(_) => match skill {
                 Some(s) => manage::remove(&env, &s),
@@ -1294,7 +1398,7 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         text.push_str(&format!(" {word} {folder}"));
     }
     let linked = outcome.linked.len();
-    if (done == "Installed" || done == "Updated") && linked > 0 {
+    if (done == "Installed" || done == "Updated" || done == "Created") && linked > 0 {
         text.push_str(&format!(" for {}", plural(linked, "agent", "agents")));
     }
     if let Some(note) = &outcome.note {

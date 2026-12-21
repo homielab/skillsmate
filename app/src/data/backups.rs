@@ -31,6 +31,7 @@ pub fn action_label(action: &str) -> &'static str {
         "update" => "Updated",
         "remove" => "Removed",
         "edit" => "Edited",
+        "create" => "Created",
         "fix" => "Fixed",
         "settings" => "Visibility changed",
         "batch" => "Several skills at once",

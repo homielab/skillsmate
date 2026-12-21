@@ -117,6 +117,10 @@ pub struct Store {
     polling: bool,
     /// SKILL.md is open in the editor; Escape must not leave the page.
     pub editing: bool,
+    /// Asks the Installed page to open its New skill form.
+    pub new_skill: bool,
+    /// Grows each time a new skill is created, so the form closes.
+    pub created: usize,
 
     pub app_update: AppUpdate,
     pub checking_app: bool,
@@ -144,6 +148,8 @@ impl Store {
             watcher: None,
             polling: false,
             editing: false,
+            new_skill: false,
+            created: 0,
             app_update: AppUpdate::default(),
             checking_app: false,
         }
@@ -414,6 +420,28 @@ impl Store {
     }
 
     /// Asks to update every skill with an update that loses nothing.
+    /// Opens the New skill form on the Installed page.
+    pub fn new_skill(&mut self, cx: &mut Context<Self>) {
+        self.go(Page::Installed, cx);
+        self.new_skill = true;
+        cx.notify();
+    }
+
+    /// Asks to create a skill from the New skill form.
+    pub fn create_skill(
+        &mut self,
+        name: String,
+        description: String,
+        body: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(cx, |s| async move {
+            actions::prepare_create(&s, name, description, body)
+                .await
+                .map(Some)
+        });
+    }
+
     pub fn update_all(&mut self, cx: &mut Context<Self>) {
         self.act(cx, |s| async move {
             actions::prepare_update_all(&s).await.map(Some)
@@ -546,19 +574,25 @@ impl Store {
         let place = std::mem::take(&mut self.place);
         self.busy(confirm.busy.clone(), cx);
         let undo = confirm.undo;
+        let creates = confirm.creates;
         self.spawn(
             cx,
             move |s| async move { actions::confirm_pending(&s, place).await },
             move |this, result, cx| {
                 match result {
-                    Ok(text) => this.show(
-                        Some(Toast {
-                            text: text.into(),
-                            undo,
-                            ..Default::default()
-                        }),
-                        cx,
-                    ),
+                    Ok(text) => {
+                        if creates {
+                            this.created += 1;
+                        }
+                        this.show(
+                            Some(Toast {
+                                text: text.into(),
+                                undo,
+                                ..Default::default()
+                            }),
+                            cx,
+                        )
+                    }
                     Err(e) => this.error(e, cx),
                 }
                 this.refresh(cx);

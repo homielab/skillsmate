@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::observe;
+use crate::data::actions::{self, NewSkillCheck};
 use crate::data::library::SkillRow;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP, PAD};
@@ -38,6 +39,17 @@ fn test(filter: Filter, s: &SkillRow) -> bool {
     }
 }
 
+/// The New skill form.
+struct NewSkill {
+    name: Entity<InputState>,
+    description: Entity<TextareaState>,
+    body: Entity<TextareaState>,
+    check: NewSkillCheck,
+    /// `Store::created` when the form opened.
+    created: usize,
+    _subs: Vec<Subscription>,
+}
+
 pub struct InstalledPage {
     store: Entity<Store>,
     query: Entity<InputState>,
@@ -49,6 +61,7 @@ pub struct InstalledPage {
     /// Keys of the selected rows, and the row a shift-click extends from.
     selected: HashSet<String>,
     anchor: Option<usize>,
+    form: Option<NewSkill>,
     _subs: Vec<Subscription>,
 }
 
@@ -58,9 +71,18 @@ impl InstalledPage {
         let subs = vec![
             observe(&store, cx),
             on_input_change(&query, cx, |this, cx| this.update_rows(cx)),
-            cx.observe(&store, |this: &mut Self, store, cx| {
+            cx.observe_in(&store, window, |this: &mut Self, store, window, cx| {
                 if store.read(cx).revision != this.revision {
                     this.update_rows(cx);
+                }
+                if store.read(cx).new_skill {
+                    store.update(cx, |s, _| s.new_skill = false);
+                    this.open_form(window, cx);
+                }
+                let created = store.read(cx).created;
+                if this.form.as_ref().is_some_and(|f| f.created != created) {
+                    this.form = None;
+                    cx.notify();
                 }
             }),
         ];
@@ -73,10 +95,146 @@ impl InstalledPage {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             selected: HashSet::new(),
             anchor: None,
+            form: None,
             _subs: subs,
         };
         this.update_rows(cx);
+        if this.store.read(cx).new_skill {
+            this.store.update(cx, |s, _| s.new_skill = false);
+            this.open_form(window, cx);
+        }
         this
+    }
+
+    fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.is_some() {
+            return;
+        }
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("my-skill"));
+        let description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder("What it does. Use when …")
+        });
+        let body = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(12)
+                .placeholder("Leave empty to start from a template: When to use, Steps, Examples.")
+        });
+        name.update(cx, |s, cx| s.focus(window, cx));
+        let changed = |this: &mut Self, ev: &InputEvent, cx: &mut Context<Self>| {
+            if matches!(ev, InputEvent::Change) {
+                this.recheck(cx);
+            }
+        };
+        let subs = vec![
+            cx.subscribe(&name, move |this, _, ev, cx| changed(this, ev, cx)),
+            cx.subscribe(&description, move |this, _, ev, cx| changed(this, ev, cx)),
+        ];
+        let check = actions::check_new_skill(&self.store.read(cx).state, "", "");
+        self.form = Some(NewSkill {
+            name,
+            description,
+            body,
+            check,
+            created: self.store.read(cx).created,
+            _subs: subs,
+        });
+        cx.notify();
+    }
+
+    fn recheck(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &self.form else { return };
+        let name = f.name.read(cx).value().to_string();
+        let description = f.description.read(cx).value().to_string();
+        let check = actions::check_new_skill(&self.store.read(cx).state, &name, &description);
+        if let Some(f) = &mut self.form {
+            f.check = check;
+        }
+        cx.notify();
+    }
+
+    fn create(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &self.form else { return };
+        if !f.check.ok {
+            return;
+        }
+        let name = f.name.read(cx).value().to_string();
+        let description = f.description.read(cx).value().to_string();
+        let body = f.body.read(cx).value().to_string();
+        self.store
+            .update(cx, |s, cx| s.create_skill(name, description, body, cx));
+    }
+
+    fn form_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(f) = &self.form else {
+            return div().into_any_element();
+        };
+        let p = pal(cx);
+        let busy = self.store.read(cx).dialog.is_some();
+        let problem = |text: &Option<String>| {
+            text.clone()
+                .map(|t| div().text_color(p.danger).child(t).into_any_element())
+        };
+        let field = |label: &str| strong(label.to_owned());
+        section(
+            "New skill",
+            "Saved as SKILL.md in ~/.agents/skills or a project you choose, then linked for your agents",
+            vec![],
+            cx,
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(field("Name"))
+                .child(small("Lowercase letters, numbers and hyphens", cx))
+                .child(Input::new(&f.name))
+                .children(problem(&f.check.name_problem)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(field("Description"))
+                .child(small("Agents read this to decide when to use the skill", cx))
+                .child(Textarea::new(&f.description).h(px(72.)))
+                .children(problem(&f.check.description_problem))
+                .children(f.check.tips.iter().map(|t| small(t.clone(), cx))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(field("Instructions"))
+                .child(
+                    div()
+                        .font_family(mono(cx))
+                        .child(Textarea::new(&f.body).h(px(240.))),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    button("cancel-new-skill", "Cancel").on_click(listen(cx, |this, _, cx| {
+                        this.form = None;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    button("create-skill", "Create…")
+                        .primary()
+                        .disabled(!f.check.ok || busy)
+                        .on_click(listen(cx, |this, _, cx| this.create(cx))),
+                ),
+        )
+        .into_any_element()
     }
 
     /// The filter in use: a chip disappears when its count drops to zero, and
@@ -318,6 +476,12 @@ impl InstalledPage {
             );
         }
         out.push(
+            button("new-skill", "New skill")
+                .disabled(self.form.is_some())
+                .on_click(on_store(&store, |s, cx| s.new_skill(cx)))
+                .into_any_element(),
+        );
+        out.push(
             button("import-set", "Import…")
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.import_set(cx)))
@@ -391,6 +555,16 @@ impl Render for InstalledPage {
         if chips_opts.len() > 1 {
             tools.push(
                 chips("installed-filter", active, chips_opts, on_change, cx).into_any_element(),
+            );
+        }
+        if self.form.is_some() {
+            return page.child(
+                div()
+                    .id("new-skill-form")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.form_view(cx)),
             );
         }
         let page = page.child(toolbar(tools));

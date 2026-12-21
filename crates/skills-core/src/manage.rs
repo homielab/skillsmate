@@ -376,7 +376,15 @@ pub fn install_in(
         "install"
     };
     let mut backup = Backup::new_in(env, project, action, &meta.name)?;
-    match install_steps(env, &mut backup, source, files, &meta.name, &target, agents) {
+    match install_steps(
+        env,
+        &mut backup,
+        Some(source),
+        files,
+        &meta.name,
+        &target,
+        agents,
+    ) {
         Ok((linked, note)) => Ok(backup.outcome(linked, note)),
         Err(e) => {
             backup.rollback();
@@ -385,10 +393,51 @@ pub fn install_in(
     }
 }
 
+/// Creates a skill the user wrote: `skill_md` becomes its SKILL.md in the
+/// canonical folder of `project` (or the global one), linked into each of
+/// `agents` that needs a link. It isn't recorded in a lockfile, like a skill
+/// made by hand. Refuses to replace an existing skill; Undo removes it.
+pub fn create_in(
+    env: &Env,
+    project: Option<&Path>,
+    skill_md: &str,
+    agents: &[Agent],
+) -> Result<Outcome> {
+    if let Some(dir) = project {
+        ensure_known_project(env, dir)?;
+    }
+    let meta = skill_md::parse(skill_md).map_err(|e| Error::Parse(format!("SKILL.md: {e}")))?;
+    if let Some(problem) = crate::health::name_problem(&meta.name) {
+        return Err(Error::Parse(format!("the name {problem}")));
+    }
+    let scope = scope_of(project);
+    let base = canonical_skills_dir(env, &scope);
+    std::fs::create_dir_all(&base).map_err(|e| Error::io(&base, e))?;
+    let target = base.join(sanitize_name(&meta.name));
+    if target.symlink_metadata().is_ok() {
+        return Err(Error::Parse(format!(
+            "a skill named \"{}\" already exists",
+            meta.name
+        )));
+    }
+    let mut files = FileMap::new();
+    files.insert(skill_md::SKILL_FILE.into(), skill_md.as_bytes().to_vec());
+    let mut backup = Backup::new_in(env, project, "create", &meta.name)?;
+    match install_steps(env, &mut backup, None, &files, &meta.name, &target, agents) {
+        Ok((linked, note)) => Ok(backup.outcome(linked, note)),
+        Err(e) => {
+            backup.rollback();
+            Err(e)
+        }
+    }
+}
+
+/// `source` is the skills.sh source to record in the lockfile; `None` for a
+/// skill the user created, which isn't recorded.
 fn install_steps(
     env: &Env,
     backup: &mut Backup<'_>,
-    source: &str,
+    source: Option<&str>,
     files: &FileMap,
     name: &str,
     target: &Path,
@@ -462,6 +511,9 @@ fn install_steps(
     }
 
     // 4. Record it like the CLI does, and remember what we installed.
+    let Some(source) = source else {
+        return Ok((linked, None));
+    };
     if let Some(dir) = &project {
         let note = update_local_lock(dir, backup, name, |previous| {
             Some(LocalLockEntry {
@@ -1013,7 +1065,7 @@ fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
 fn restorable(m: &Manifest) -> bool {
     matches!(
         m.action.as_str(),
-        "install" | "update" | "remove" | "restore"
+        "install" | "update" | "remove" | "restore" | "create"
     )
 }
 
@@ -1845,6 +1897,43 @@ mod tests {
             );
         }
         assert!(list_backups(&e).is_empty());
+    }
+
+    #[test]
+    fn created_skill_is_linked_unlocked_and_undone() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        std::fs::create_dir_all(home.path().join(".claude")).expect("mkdir");
+        let md = crate::new_skill::skill_md(
+            "release-notes",
+            "Writes release notes. Use when preparing a release.",
+            "",
+        );
+        let out = create_in(&e, None, &md, &agents(&["claude-code", "codex"])).expect("create");
+        assert_eq!(out.linked, vec!["claude-code", "codex"]);
+        let canonical = home.path().join(".agents/skills/release-notes");
+        assert_eq!(
+            std::fs::read_to_string(canonical.join("SKILL.md")).expect("read"),
+            md
+        );
+        let link = home.path().join(".claude/skills/release-notes");
+        assert!(link.symlink_metadata().expect("link").is_symlink());
+        assert!(lock_names(&e).is_empty());
+        let report = crate::scan::scan_scope(&e, &Scope::Global);
+        let skill = report
+            .skills
+            .iter()
+            .find(|s| s.meta.name == "release-notes")
+            .expect("scanned");
+        assert!(crate::health::name_problem(&skill.meta.name).is_none());
+
+        // An existing skill is never replaced.
+        assert!(create_in(&e, None, &md, &[]).is_err());
+        assert!(create_in(&e, None, "---\nname: Bad Name\ndescription: x\n---\n", &[]).is_err());
+
+        undo(&e, &out.backup_id).expect("undo");
+        assert!(!canonical.exists());
+        assert!(link.symlink_metadata().is_err());
     }
 
     #[test]

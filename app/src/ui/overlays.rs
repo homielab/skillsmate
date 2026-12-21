@@ -351,6 +351,12 @@ fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
         .collect();
     let st = store.clone();
     list.push(Command {
+        label: "New skill".into(),
+        hint: "Action".into(),
+        run: Rc::new(move |cx| st.update(cx, |s, cx| s.new_skill(cx))),
+    });
+    let st = store.clone();
+    list.push(Command {
         label: "Refresh".into(),
         hint: if mac {
             "Action · ⌘R".into()

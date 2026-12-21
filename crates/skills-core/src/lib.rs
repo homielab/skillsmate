@@ -27,6 +27,7 @@ pub mod listing;
 pub mod lock;
 pub mod manage;
 pub mod markdown;
+pub mod new_skill;
 pub mod par;
 pub mod plugins;
 pub mod projects;
