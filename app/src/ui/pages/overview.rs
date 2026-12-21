@@ -31,10 +31,30 @@ impl Render for OverviewPage {
             "Global skills on this computer",
             s.loading,
             None,
-            vec![button("refresh", "Refresh")
-                .disabled(s.loading)
-                .on_click(on_store(store, |s, cx| s.refresh(cx)))
-                .into_any_element()],
+            {
+                let mut actions_row = vec![];
+                let update_all = s
+                    .library
+                    .as_ref()
+                    .map(|l| l.update_all.clone())
+                    .unwrap_or_default();
+                if !update_all.is_empty() {
+                    actions_row.push(
+                        button("update-all", update_all)
+                            .primary()
+                            .disabled(s.loading)
+                            .on_click(on_store(store, |s, cx| s.update_all(cx)))
+                            .into_any_element(),
+                    );
+                }
+                actions_row.push(
+                    button("refresh", "Refresh")
+                        .disabled(s.loading)
+                        .on_click(on_store(store, |s, cx| s.refresh(cx)))
+                        .into_any_element(),
+                );
+                actions_row
+            },
             cx,
         );
         let page = page_scroll("overview")

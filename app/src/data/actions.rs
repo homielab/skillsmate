@@ -22,7 +22,7 @@ use skills_core::{skill_md, Env, Scope};
 use crate::data::groups::{folder_name, GLOBAL_SCOPE};
 use crate::data::health::broken_links;
 use crate::data::library::display_name;
-use crate::data::state::{blocking, plural, AppState};
+use crate::data::state::{blocking, plural, AppState, State};
 
 /// The action waiting for the user to confirm.
 pub enum Pending {
@@ -41,6 +41,10 @@ pub enum Pending {
         project: PathBuf,
         name: String,
     },
+    /// Several global skills: key, source and published files.
+    UpdateMany(Vec<(String, String, FileMap)>),
+    /// Several global skills, by key.
+    RemoveMany(Vec<String>),
     Fix(Finding),
     FixAllLinks(Vec<std::path::PathBuf>),
     /// How Claude Code lists some skills, in one project or (`None`) all.
@@ -96,6 +100,10 @@ fn ask(
         Pending::Install { name, .. } => format!("Installing {name}…"),
         Pending::Remove(key) => format!("Removing {key}…"),
         Pending::RemoveProject { name, .. } => format!("Removing {name}…"),
+        Pending::UpdateMany(items) => {
+            format!("Updating {}…", plural(items.len(), "skill", "skills"))
+        }
+        Pending::RemoveMany(keys) => format!("Removing {}…", plural(keys.len(), "skill", "skills")),
         Pending::Fix(_) => "Fixing…".to_owned(),
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
@@ -598,6 +606,230 @@ pub async fn prepare_remove(state: &AppState, key: String) -> Result<Confirm, St
     ))
 }
 
+// ------------------------------------------------------------------ batches
+
+/// Global skills whose published version changed while the copy here
+/// didn't, so updating them loses nothing: what "Update all" updates.
+pub fn update_all_keys(st: &State) -> Vec<String> {
+    let mut keys: Vec<String> = st
+        .updates
+        .results
+        .iter()
+        .filter(|(_, u)| u.state == UpdateState::UpdateAvailable)
+        .map(|(k, _)| k.clone())
+        .collect();
+    keys.sort_unstable_by_key(|k| k.to_lowercase());
+    keys
+}
+
+/// Names for a confirmation: "a, b and c", at most 8 before "and N more".
+fn list_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] if first.len() < 8 => format!("{} and {last}", first.join(", ")),
+        _ => format!("{} and {} more", names[..7].join(", "), names.len() - 7),
+    }
+}
+
+/// Asks to update every skill "Update all" covers.
+pub async fn prepare_update_all(state: &AppState) -> Result<Confirm, String> {
+    let keys = update_all_keys(&state.lock());
+    if keys.is_empty() {
+        return Err("Nothing to update. Check for updates first.".into());
+    }
+    prepare_update_many(state, keys).await
+}
+
+/// Asks to update the given global skills from skills.sh at once. Skills
+/// without a newer published version are left out.
+pub async fn prepare_update_many(state: &AppState, keys: Vec<String>) -> Result<Confirm, String> {
+    let (items, edited, current) = {
+        let st = state.lock();
+        let mut items = Vec::new();
+        let mut edited = Vec::new();
+        let mut current = Vec::new();
+        for key in &keys {
+            let Some(u) = st.updates.results.get(key) else {
+                continue;
+            };
+            if u.state == UpdateState::UpToDate {
+                continue;
+            }
+            let skill = st.library.skills.iter().find(|s| &s.meta.name == key);
+            let shown = skill.map_or_else(|| key.clone(), |s| s.meta.display_name());
+            if u.state != UpdateState::UpdateAvailable {
+                edited.push(shown.clone());
+            }
+            if let Some(s) = skill {
+                current.push((
+                    shown,
+                    s.meta.clone(),
+                    s.primary_path().to_path_buf(),
+                    u.remote.clone(),
+                ));
+            }
+            items.push((key.clone(), u.source.clone(), u.remote.clone()));
+        }
+        (items, edited, current)
+    };
+    if items.is_empty() {
+        return Err(if keys.len() == 1 {
+            "skills.sh has no newer version of that skill. Check for updates first.".into()
+        } else {
+            "skills.sh has no newer version of these skills. Check for updates first.".into()
+        });
+    }
+    // Skills whose new version adds something the local scan flags.
+    let risky = blocking(move || {
+        current
+            .into_iter()
+            .filter(|(_, meta, dir, remote)| {
+                let old = security::scan(&read_skill_files(dir).unwrap_or_default(), Some(meta));
+                let new_meta = remote
+                    .get("SKILL.md")
+                    .and_then(|b| skill_md::parse(&String::from_utf8_lossy(b)).ok());
+                !security::added(&old, &security::scan(remote, new_meta.as_ref())).is_empty()
+            })
+            .map(|(shown, ..)| shown)
+            .collect::<Vec<String>>()
+    })
+    .await?;
+    let names: Vec<String> = {
+        let st = state.lock();
+        items
+            .iter()
+            .map(|(key, ..)| {
+                st.library
+                    .skills
+                    .iter()
+                    .find(|s| &s.meta.name == key)
+                    .map_or_else(|| key.clone(), |s| s.meta.display_name())
+            })
+            .collect()
+    };
+    let skipped = keys.len() - items.len();
+    let mut message = format!(
+        "{} from skills.sh. Each is backed up first, and one Undo restores them all.",
+        list_names(&names)
+    );
+    if skipped > 0 {
+        message.push_str(&format!(
+            " {} without a newer version {} left as {}.",
+            plural(skipped, "skill", "skills"),
+            if skipped == 1 { "is" } else { "are" },
+            if skipped == 1 { "it is" } else { "they are" }
+        ));
+    }
+    if !edited.is_empty() {
+        message.push_str(&format!(
+            "\n\nYour changes to {} aren't on skills.sh. They'll be replaced, but kept in the backup.",
+            list_names(&edited)
+        ));
+    }
+    if !risky.is_empty() {
+        message.push_str(&format!(
+            "\n\nThe new version of {} adds something worth reading first. Open each skill to see what.",
+            list_names(&risky)
+        ));
+    }
+    let n = items.len();
+    Ok(ask(
+        state,
+        format!("Update {}?", plural(n, "skill", "skills")),
+        message,
+        "Update",
+        false,
+        Pending::UpdateMany(items),
+    ))
+}
+
+/// Asks to remove the given global skills at once.
+pub async fn prepare_remove_many(state: &AppState, keys: Vec<String>) -> Result<Confirm, String> {
+    let names: Vec<String> = {
+        let st = state.lock();
+        keys.iter()
+            .filter_map(|k| st.library.skills.iter().find(|s| &s.meta.name == k))
+            .map(|s| s.meta.display_name())
+            .collect()
+    };
+    if names.is_empty() {
+        return Err("Those skills are no longer installed.".into());
+    }
+    let n = names.len();
+    Ok(ask(
+        state,
+        format!("Remove {}?", plural(n, "skill", "skills")),
+        format!(
+            "{} {} moved to a backup, not deleted, and one Undo restores them all. Agents won't have them anymore.",
+            list_names(&names),
+            if n == 1 { "is" } else { "are" }
+        ),
+        "Remove",
+        true,
+        Pending::RemoveMany(keys),
+    ))
+}
+
+/// Runs a confirmed batch: every skill is tried, failures are listed.
+async fn confirm_many(
+    state: &AppState,
+    env: std::sync::Arc<Env>,
+    pending: Pending,
+) -> Result<String, String> {
+    let (done_word, removing) = match &pending {
+        Pending::UpdateMany(_) => ("Updated", false),
+        _ => ("Removed", true),
+    };
+    let skills = state.lock().library.skills.clone();
+    let outcome = blocking(move || match pending {
+        Pending::UpdateMany(items) => {
+            let agents = install_agents(&env);
+            manage::batch(
+                &env,
+                &items,
+                |(key, ..)| key.clone(),
+                |(_, source, files)| manage::install(&env, source, files, &agents),
+            )
+        }
+        Pending::RemoveMany(keys) => manage::batch(&env, &keys, Clone::clone, |key| {
+            match skills.iter().find(|s| &s.meta.name == key) {
+                Some(s) => manage::remove(&env, s),
+                None => Err(skills_core::Error::Parse("no longer installed".into())),
+            }
+        }),
+        _ => unreachable!("only batches come here"),
+    })
+    .await?
+    .map_err(|e| format!("Couldn't finish: {e}"))?;
+
+    let failed: Vec<String> = outcome
+        .failed
+        .iter()
+        .map(|(name, e)| format!("{name} ({e})"))
+        .collect();
+    let mut st = state.lock();
+    if !removing {
+        for o in &outcome.done {
+            st.updates.results.remove(&o.skill);
+        }
+    }
+    if let Some(id) = outcome.backup_id {
+        st.actions.last_backup = Some(id);
+    }
+    if outcome.done.is_empty() {
+        return Err(format!("Nothing changed. Failed: {}", failed.join("; ")));
+    }
+    let mut text = format!(
+        "{done_word} {}",
+        plural(outcome.done.len(), "skill", "skills")
+    );
+    if !failed.is_empty() {
+        text.push_str(&format!(". Failed: {}", failed.join("; ")));
+    }
+    Ok(text)
+}
+
 // ------------------------------------------------------------------ fixes
 
 /// Asks to run a finding's one-click fix. `index` is the finding's position
@@ -799,10 +1031,17 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         };
         (pending, skill)
     };
+    if matches!(pending, Pending::UpdateMany(_) | Pending::RemoveMany(_)) {
+        return confirm_many(state, env, pending).await;
+    }
     let done = match &pending {
         Pending::Install { update: true, .. } => "Updated",
         Pending::Install { .. } => "Installed",
-        Pending::Remove(_) | Pending::RemoveProject { .. } | Pending::FixAllLinks(_) => "Removed",
+        Pending::Remove(_)
+        | Pending::RemoveProject { .. }
+        | Pending::FixAllLinks(_)
+        | Pending::RemoveMany(_) => "Removed",
+        Pending::UpdateMany(_) => "Updated",
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
     };
@@ -849,6 +1088,9 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
                 changes,
                 label,
             } => manage::set_visibility(&env, project.as_deref(), &changes, &label),
+            Pending::UpdateMany(_) | Pending::RemoveMany(_) => {
+                return Err("Batches run in confirm_many.".to_owned())
+            }
         }
         .map_err(|e| e.to_string())
     })

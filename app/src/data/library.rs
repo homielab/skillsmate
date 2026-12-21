@@ -134,6 +134,9 @@ pub struct LibraryView {
     pub projects: GroupList,
     pub plugins: GroupList,
     pub listing: GroupList,
+    /// "Update all (3)" when skills.sh has updates for untouched skills; ""
+    /// otherwise.
+    pub update_all: String,
 }
 
 pub fn library_view(st: &State) -> LibraryView {
@@ -162,6 +165,10 @@ pub fn library_view(st: &State) -> LibraryView {
         projects: lib.projects.clone(),
         plugins: lib.plugins.clone(),
         listing: lib.listing.clone(),
+        update_all: match crate::data::actions::update_all_keys(st).len() {
+            0 => String::new(),
+            n => format!("Update all ({n})"),
+        },
     }
 }
 

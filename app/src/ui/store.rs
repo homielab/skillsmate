@@ -368,6 +368,27 @@ impl Store {
         );
     }
 
+    /// Asks to update every skill with an update that loses nothing.
+    pub fn update_all(&mut self, cx: &mut Context<Self>) {
+        self.act(cx, |s| async move {
+            actions::prepare_update_all(&s).await.map(Some)
+        });
+    }
+
+    /// Asks to update several global skills at once.
+    pub fn update_many(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.act(cx, |s| async move {
+            actions::prepare_update_many(&s, keys).await.map(Some)
+        });
+    }
+
+    /// Asks to remove several global skills at once.
+    pub fn remove_many(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.act(cx, |s| async move {
+            actions::prepare_remove_many(&s, keys).await.map(Some)
+        });
+    }
+
     /// Asks to install a global skill into a project too.
     pub fn add_to_project(&mut self, key: String, cx: &mut Context<Self>) {
         self.busy(format!("Getting {key} from skills.sh…"), cx);
