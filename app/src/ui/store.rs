@@ -20,6 +20,8 @@ use crate::runtime::run;
 
 /// How long a result toast stays up.
 const TOAST: Duration = Duration::from_secs(8);
+/// How often to look for skill changes on disk.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
@@ -105,6 +107,9 @@ pub struct Store {
     pub place: usize,
     pub toast: Option<Toast>,
     toast_timer: Option<Task<()>>,
+    /// Looks for skill changes on disk while the app runs.
+    watcher: Option<Task<()>>,
+    polling: bool,
     /// SKILL.md is open in the editor; Escape must not leave the page.
     pub editing: bool,
 
@@ -131,6 +136,8 @@ impl Store {
             place: 0,
             toast: None,
             toast_timer: None,
+            watcher: None,
+            polling: false,
             editing: false,
             app_update: AppUpdate::default(),
             checking_app: false,
@@ -246,6 +253,39 @@ impl Store {
                         }
                     },
                 );
+            },
+        );
+    }
+
+    /// Starts looking for skill changes made outside the app (the CLI, an
+    /// agent, an editor) and rescans when there are some.
+    pub fn watch(&mut self, cx: &mut Context<Self>) {
+        if self.watcher.is_some() {
+            return;
+        }
+        self.watcher = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(WATCH_EVERY).await;
+            if this.update(cx, |this, cx| this.poll_disk(cx)).is_err() {
+                break;
+            }
+        }));
+    }
+
+    fn poll_disk(&mut self, cx: &mut Context<Self>) {
+        // The app's own changes rescan when they finish; an editor stays put.
+        let acting = self.toast.as_ref().is_some_and(|t| t.busy);
+        if self.polling || self.loading || acting || self.editing {
+            return;
+        }
+        self.polling = true;
+        self.spawn(
+            cx,
+            |s| async move { library::disk_changed(&s).await },
+            |this, changed, cx| {
+                this.polling = false;
+                if changed == Ok(true) && !this.loading {
+                    this.refresh(cx);
+                }
             },
         );
     }

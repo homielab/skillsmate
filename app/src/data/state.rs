@@ -19,6 +19,7 @@ pub struct State {
     pub explore: explore::ExploreState,
     pub updates: health::UpdatesState,
     pub actions: actions::ActionState,
+    pub watch: library::WatchState,
 }
 
 pub struct AppState {

@@ -73,6 +73,7 @@ impl Shell {
         self.store.update(cx, |s, cx| {
             s.boot = crate::data::app::bootstrap(&s.state);
             s.refresh(cx);
+            s.watch(cx);
             if s.boot.can_check_app_update {
                 s.check_app(false, cx);
             }

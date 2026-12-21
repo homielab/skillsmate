@@ -1,8 +1,10 @@
 //! Local library: scanning installed skills and building the Overview,
 //! Installed and Agents pages.
 
+use skills_core::watch::{fingerprint, watch_set, WatchSet};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use skills_core::agents::{detected_agents, Agent};
 use skills_core::health::{self, HealthReport, Severity};
@@ -175,8 +177,49 @@ pub fn library_view(st: &State) -> LibraryView {
 /// Scans global, project and plugin skills and returns the refreshed library.
 pub async fn refresh(state: &AppState) -> Result<LibraryView, String> {
     let env = state.env()?;
-    let library = blocking(move || scan(&env)).await?;
+    let (library, set, baseline) = blocking(move || {
+        // Taken before the scan, so a change during it is noticed next time.
+        let set = watch_set(&env);
+        let baseline = fingerprint(&set);
+        (scan(&env), set, baseline)
+    })
+    .await?;
+    state.lock().watch = WatchState {
+        set: Some(Arc::new(set)),
+        baseline,
+        pending: None,
+    };
     Ok(store(state, library))
+}
+
+/// What the disk looked like at the last scan.
+#[derive(Default)]
+pub struct WatchState {
+    set: Option<Arc<WatchSet>>,
+    baseline: u64,
+    /// A changed fingerprint seen once; a change counts when it holds for
+    /// two looks in a row, so a CLI still writing isn't scanned half-way.
+    pending: Option<u64>,
+}
+
+/// Whether skills changed on disk since the last scan, by the CLI, an agent
+/// or by hand. Called about once a second.
+pub async fn disk_changed(state: &AppState) -> Result<bool, String> {
+    let Some(set) = state.lock().watch.set.clone() else {
+        return Ok(false);
+    };
+    let now = blocking(move || fingerprint(&set)).await?;
+    let mut st = state.lock();
+    let w = &mut st.watch;
+    if now == w.baseline {
+        w.pending = None;
+        return Ok(false);
+    }
+    if w.pending == Some(now) {
+        return Ok(true);
+    }
+    w.pending = Some(now);
+    Ok(false)
 }
 
 /// One usage scan at a time: the first one reads every transcript.

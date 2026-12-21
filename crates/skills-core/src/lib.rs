@@ -34,6 +34,7 @@ pub mod security;
 pub mod skill_md;
 pub mod stats;
 pub mod usage;
+pub mod watch;
 
 pub use agents::{Agent, AgentId};
 pub use env::{Env, Scope};
