@@ -53,6 +53,26 @@ pub struct DiffRow {
     pub risky: bool,
 }
 
+/// SKILL.md's instructions as blocks to show.
+pub fn md_blocks(body: &str) -> Vec<MdBlock> {
+    blocks(body)
+        .into_iter()
+        .map(|b| MdBlock {
+            kind: match b.kind {
+                BlockKind::Heading1 => 0,
+                BlockKind::Heading2 => 1,
+                BlockKind::Heading3 => 2,
+                BlockKind::Paragraph => 3,
+                BlockKind::Bullet => 4,
+                BlockKind::Code => 5,
+                BlockKind::Quote => 6,
+            },
+            text: b.text,
+            depth: b.depth,
+        })
+        .collect()
+}
+
 /// The longest line shown of a file or a diff.
 pub const MAX_LINE_CHARS: usize = 400;
 
@@ -252,22 +272,7 @@ fn build(input: Input) -> Detail {
         .map(|s| format!("{SITE_BASE}/{s}/{}", to_skill_slug(&skill.meta.name)))
         .unwrap_or_default();
 
-    let body = blocks(&skill.meta.body)
-        .into_iter()
-        .map(|b| MdBlock {
-            kind: match b.kind {
-                BlockKind::Heading1 => 0,
-                BlockKind::Heading2 => 1,
-                BlockKind::Heading3 => 2,
-                BlockKind::Paragraph => 3,
-                BlockKind::Bullet => 4,
-                BlockKind::Code => 5,
-                BlockKind::Quote => 6,
-            },
-            text: b.text,
-            depth: b.depth,
-        })
-        .collect();
+    let body = md_blocks(&skill.meta.body);
 
     let file_rows = files
         .iter()

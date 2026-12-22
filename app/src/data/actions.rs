@@ -25,6 +25,7 @@ use crate::data::detail::{diff_rows, DiffRow};
 use crate::data::groups::{folder_name, GLOBAL_SCOPE};
 use crate::data::health::{broken_links, MAX_DIFF_LINES};
 use crate::data::library::display_name;
+use crate::data::preview::kept_files;
 use crate::data::state::{blocking, plural, AppState, State};
 
 /// The action waiting for the user to confirm.
@@ -212,9 +213,12 @@ pub async fn prepare_install(
     source: String,
     slug: String,
 ) -> Result<Confirm, String> {
-    let client = state.directory()?;
     let env = state.env()?;
-    let files = download(&client, &source, std::slice::from_ref(&slug)).await?;
+    // What was just read in the preview is what gets installed.
+    let files = match kept_files(state, &source, &slug) {
+        Some(files) => files,
+        None => download(&state.directory()?, &source, std::slice::from_ref(&slug)).await?,
+    };
     let targets = blocking({
         let env = env.clone();
         move || targets(&env, Where::Anywhere)

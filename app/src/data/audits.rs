@@ -105,6 +105,25 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
     })
 }
 
+async fn ask(client: &DirectoryClient, source: &str, slug: &str) -> Outcome {
+    match client.audit(source, slug).await {
+        Ok(Some(audit)) => Outcome::Audited(audit),
+        Ok(None) => Outcome::NotAudited,
+        Err(e) => Outcome::Failed(e.to_string()),
+    }
+}
+
+/// The audit of one skill, installed or not.
+pub async fn one(client: &DirectoryClient, source: String, slug: String) -> AuditRow {
+    let outcome = ask(client, &source, &slug).await;
+    let target = AuditTarget {
+        name: slug.clone(),
+        source: Some(source),
+        slug,
+    };
+    row(&target, &outcome).1
+}
+
 async fn fetch_all(
     client: DirectoryClient,
     targets: Vec<AuditTarget>,
@@ -119,11 +138,7 @@ async fn fetch_all(
                 None => Outcome::Local,
                 Some(source) => {
                     let _permit = permits.acquire().await;
-                    match client.audit(source, &target.slug).await {
-                        Ok(Some(audit)) => Outcome::Audited(audit),
-                        Ok(None) => Outcome::NotAudited,
-                        Err(e) => Outcome::Failed(e.to_string()),
-                    }
+                    ask(&client, source, &target.slug).await
                 }
             };
             (i, target, outcome)

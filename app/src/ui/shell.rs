@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use super::overlays::{self, AccessScreen, CommandPalette};
 use super::pages;
-use super::store::{page_label, pages, Page, Store, NAV};
+use super::store::{page_label, pages, Page, PreviewOf, Store, NAV};
 use super::theme::{self, pal};
 use super::widgets::*;
 use super::{
@@ -25,6 +25,7 @@ pub struct Shell {
     views: HashMap<Page, AnyView>,
     /// The detail view and the skill it shows.
     detail: Option<(String, AnyView)>,
+    preview: Option<(PreviewOf, AnyView)>,
     palette: Option<Entity<CommandPalette>>,
     access: Option<Entity<AccessScreen>>,
     _subscriptions: Vec<Subscription>,
@@ -44,6 +45,7 @@ impl Shell {
             focus,
             views: HashMap::new(),
             detail: None,
+            preview: None,
             palette: None,
             access: None,
             _subscriptions: subscriptions,
@@ -82,6 +84,22 @@ impl Shell {
             // it at start, for checking a page without clicking to it.
             #[cfg(debug_assertions)]
             if let Ok(open) = std::env::var("SKILLSMATE_OPEN") {
+                // `preview:<owner>/<repo>/<slug>` reads one from skills.sh.
+                if let Some((source, slug)) = open
+                    .strip_prefix("preview:")
+                    .and_then(|p| p.rsplit_once('/'))
+                {
+                    s.open_preview(
+                        PreviewOf {
+                            source: source.to_owned(),
+                            slug: slug.to_owned(),
+                            url: String::new(),
+                            official: false,
+                        },
+                        cx,
+                    );
+                    return;
+                }
                 match open.strip_prefix("skill:") {
                     Some(key) => s.open_skill(key, cx),
                     None => {
@@ -145,6 +163,8 @@ impl Shell {
                 s.dismiss_dialog(cx);
             } else if s.skill.is_some() && !s.editing {
                 s.close_skill(cx);
+            } else if s.skill.is_none() && s.preview.is_some() {
+                s.close_preview(cx);
             }
         });
     }
@@ -152,7 +172,7 @@ impl Shell {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let s = self.store.read(cx);
-        let current = (s.skill.is_none()).then_some(s.page);
+        let current = (s.skill.is_none() && s.preview.is_none()).then_some(s.page);
         let selected = s.page;
         let boot = &s.boot;
         let mac = boot.mac;
@@ -322,15 +342,23 @@ impl Render for Shell {
             return root.child(access.clone());
         }
 
-        let (page, skill) = {
+        let (page, skill, preview) = {
             let s = self.store.read(cx);
-            (s.page, s.skill.clone())
+            (s.page, s.skill.clone(), s.preview.clone())
         };
+        if preview.is_none() {
+            self.preview = None;
+        }
         let content: AnyView = match skill {
             Some(key) => {
                 let reuse = matches!(&self.detail, Some((k, _)) if *k == key);
                 if !reuse {
-                    let v = pages::detail(key.clone(), page_label(page), &self.store, window, cx);
+                    let back = if preview.is_some() {
+                        "Preview"
+                    } else {
+                        page_label(page)
+                    };
+                    let v = pages::detail(key.clone(), back, &self.store, window, cx);
                     self.detail = Some((key, v));
                 }
                 self.detail
@@ -340,7 +368,15 @@ impl Render for Shell {
             }
             None => {
                 self.detail = None;
-                self.view(page, window, cx)
+                match (preview, &self.preview) {
+                    (Some(of), Some((shown, v))) if of == *shown => v.clone(),
+                    (Some(of), _) => {
+                        let v = pages::preview(of.clone(), page_label(page), &self.store, cx);
+                        self.preview = Some((of, v.clone()));
+                        v
+                    }
+                    (None, _) => self.view(page, window, cx),
+                }
             }
         };
 

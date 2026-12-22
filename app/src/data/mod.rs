@@ -10,6 +10,7 @@ pub mod explore;
 pub mod groups;
 pub mod health;
 pub mod library;
+pub mod preview;
 pub mod skillset;
 pub mod source;
 pub mod state;

@@ -227,7 +227,7 @@ impl DetailPage {
     }
 }
 
-fn markdown(blocks: &[MdBlock], cx: &App) -> AnyElement {
+pub(super) fn markdown(blocks: &[MdBlock], cx: &App) -> AnyElement {
     if blocks.is_empty() {
         return muted("No instructions.", cx).into_any_element();
     }

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Preview a skill before you install it: read its instructions and files, see its token cost, and what the security scan and skills.sh's auditors found.
 - The security scan now catches hidden code that unpacks itself, skills that order your agent to run something at install, and bundled `node_modules` folders.
 - See every changed line before you confirm an update, with the risky ones marked.
 - Check a repo's skills in CI with `skillsmate-check`: it runs the local security scan without a window or network and fails on serious findings.

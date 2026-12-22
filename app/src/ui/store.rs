@@ -80,6 +80,15 @@ pub fn page_label(page: Page) -> &'static str {
         .unwrap_or("Back")
 }
 
+/// A skill on skills.sh to read before installing it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PreviewOf {
+    pub source: String,
+    pub slug: String,
+    pub url: String,
+    pub official: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Toast {
     pub text: SharedString,
@@ -111,6 +120,8 @@ pub struct Store {
     pub page: Page,
     /// Frontmatter name of the skill open in the detail view.
     pub skill: Option<String>,
+    /// The skill open in the preview, under the detail view.
+    pub preview: Option<PreviewOf>,
 
     pub dialog: Option<Rc<Confirm>>,
     /// The open "skill files" menu (right click on an installed skill).
@@ -157,6 +168,7 @@ impl Store {
             installing: None,
             page: Page::Overview,
             skill: None,
+            preview: None,
             dialog: None,
             skill_menu: None,
             place: 0,
@@ -415,6 +427,7 @@ impl Store {
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.skill = None;
+        self.preview = None;
         self.editing = false;
         self.page = page;
         cx.notify();
@@ -429,6 +442,18 @@ impl Store {
     pub fn close_skill(&mut self, cx: &mut Context<Self>) {
         self.skill = None;
         self.editing = false;
+        cx.notify();
+    }
+
+    /// Shows a skill on skills.sh without installing it.
+    pub fn open_preview(&mut self, of: PreviewOf, cx: &mut Context<Self>) {
+        self.skill = None;
+        self.preview = Some(of);
+        cx.notify();
+    }
+
+    pub fn close_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview = None;
         cx.notify();
     }
 

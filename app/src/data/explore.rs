@@ -12,6 +12,7 @@ use skills_core::recommend::{recommend, Installed};
 use skills_core::sanitize::sanitize_name;
 use skills_core::search::{format_installs, SearchHit, MIN_QUERY_LEN};
 
+use crate::data::preview::Previewed;
 use crate::data::state::{plural, AppState, State};
 
 const MAX_RECOMMENDATIONS: usize = 12;
@@ -24,6 +25,7 @@ pub struct ExploreState {
     pub official: Option<Official>,
     /// Search asked for the official list once; it doesn't wait for it again.
     pub official_tried: bool,
+    pub previewed: Option<Previewed>,
     pub topics: Option<Vec<Topic>>,
     pub topic_cache: HashMap<String, TopicDetail>,
 }

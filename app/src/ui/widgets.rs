@@ -8,7 +8,7 @@ use gpui_kit::component::{Icon, IconName, Sizable, Size as CSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::store::Store;
+use super::store::{PreviewOf, Store};
 use super::theme::{pal, GAP, PAD, RADIUS, TITLEBAR};
 use crate::data::detail::DiffRow;
 use crate::data::explore::SkillCard;
@@ -754,7 +754,8 @@ pub fn diff_view(rows: &[DiffRow], cx: &App) -> Div {
 
 // ------------------------------------------------------------ skill card
 
-/// A skill on skills.sh, with View and Install.
+/// A skill on skills.sh, with Preview and Install. One that can't be
+/// downloaded has View, its page on skills.sh.
 pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyElement {
     let s = store.read(cx);
     let id = format!("{}/{}", card.source, card.slug);
@@ -765,6 +766,12 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
         meta.push_str(&card.installs);
     }
     let url = card.url.clone();
+    let of = PreviewOf {
+        source: card.source.clone(),
+        slug: card.slug.clone(),
+        url: card.url.clone(),
+        official: card.official,
+    };
     let (source, slug) = (card.source.clone(), card.slug.clone());
     div()
         .flex()
@@ -806,11 +813,15 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
                 .flex()
                 .flex_none()
                 .gap_2()
-                .child(
+                .child(if card.installable {
+                    button(SharedString::from(format!("preview-{id}")), "Preview")
+                        .ghost()
+                        .on_click(on_store(store, move |s, cx| s.open_preview(of.clone(), cx)))
+                } else {
                     button(SharedString::from(format!("view-{id}")), "View")
                         .ghost()
-                        .on_click(on_store(store, move |s, cx| s.open_url(&url, cx))),
-                )
+                        .on_click(on_store(store, move |s, cx| s.open_url(&url, cx)))
+                })
                 .when(!card.installed && card.installable, |el| {
                     el.child(
                         button(SharedString::from(format!("install-{id}")), "Install")

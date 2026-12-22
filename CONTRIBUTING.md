@@ -17,7 +17,7 @@ cargo run                 # run the app
 cargo test --workspace    # run the tests
 ```
 
-Debug builds open a page at start with `SKILLSMATE_OPEN=<page>` (e.g. `health`) or `SKILLSMATE_OPEN=skill:<name>`; `SKILLSMATE_THEME=light|dark` overrides the system appearance; `SKILLSMATE_WINDOW=1440x900` sets the window size (for store screenshots).
+Debug builds open a page at start with `SKILLSMATE_OPEN=<page>` (e.g. `health`), `SKILLSMATE_OPEN=skill:<name>` or `SKILLSMATE_OPEN=preview:<owner>/<repo>/<skill>`; `SKILLSMATE_THEME=light|dark` overrides the system appearance; `SKILLSMATE_WINDOW=1440x900` sets the window size (for store screenshots).
 
 To test against a throwaway setup instead of your real skills, point `HOME` and `SKILLSMATE_DATA_DIR` at a temporary folder, and unset variables that move an agent's folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
 

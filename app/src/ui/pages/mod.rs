@@ -10,12 +10,13 @@ mod health;
 mod installed;
 mod official;
 mod overview;
+mod preview;
 mod topics;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::store::{Page, Store};
+use super::store::{Page, PreviewOf, Store};
 
 pub fn make(page: Page, store: &Entity<Store>, window: &mut Window, cx: &mut App) -> AnyView {
     let store = store.clone();
@@ -58,6 +59,12 @@ pub fn detail(
 ) -> AnyView {
     let store = store.clone();
     cx.new(|cx| detail::DetailPage::new(key, back, store, window, cx))
+        .into()
+}
+
+pub fn preview(of: PreviewOf, back: &'static str, store: &Entity<Store>, cx: &mut App) -> AnyView {
+    let store = store.clone();
+    cx.new(|cx| preview::PreviewPage::new(of, back, store, cx))
         .into()
 }
 
