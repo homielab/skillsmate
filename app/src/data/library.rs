@@ -703,7 +703,7 @@ fn scan(env: &Env) -> LibraryState {
         plugins,
         listing,
     } = groups::scan(env, &report.skills, &usage, today);
-    let startup = rows.iter().map(|r| r.startup_tokens).sum();
+    let startup = crate::data::health::startup_tile(&health);
     let mut overview = overview(&summary, today, lock_note, startup);
     if summary.total == 0 {
         overview.welcome = Some(welcome(env, &detected));
@@ -793,7 +793,8 @@ fn usage_short(usage: &Usage, name: &str, today: Today, claude: bool, codex: boo
 
 /// One bar per number of skills: agents that see the same number share it,
 /// so twenty agents reading one folder aren't twenty equal bars.
-fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
+/// The bars, and how many agents they name.
+fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> (Vec<Bar>, usize) {
     let max = per_agent.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
     let mut groups: Vec<(usize, Vec<&'static str>)> = Vec::new();
     for (id, n) in per_agent {
@@ -803,9 +804,10 @@ fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
         }
     }
     groups.sort_by_key(|g| std::cmp::Reverse(g.0));
-    groups
+    groups.truncate(MAX_AGENT_BARS);
+    let named = groups.iter().map(|(_, names)| names.len()).sum();
+    let bars = groups
         .into_iter()
-        .take(MAX_AGENT_BARS)
         .map(|(n, mut names)| {
             names.sort_unstable_by_key(|a| a.to_lowercase());
             let label = match names.len() {
@@ -818,10 +820,17 @@ fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
                 fraction: n as f32 / max as f32,
             }
         })
-        .collect()
+        .collect();
+    (bars, named)
 }
 
-fn overview(s: &Summary, today: Today, lock_note: Option<Attention>, startup: usize) -> Overview {
+/// `startup` is Health's "Loaded at session start" figure and its note.
+fn overview(
+    s: &Summary,
+    today: Today,
+    lock_note: Option<Attention>,
+    startup: (String, String),
+) -> Overview {
     let skills_note = if s.total == 0 {
         t!("Nothing installed yet").to_owned()
     } else {
@@ -834,8 +843,11 @@ fn overview(s: &Summary, today: Today, lock_note: Option<Attention>, startup: us
     let (updated, updated_note) =
         updated.unwrap_or_else(|| ("—".into(), t!("No tracked updates").into()));
 
-    let per_agent = agent_bars(&s.per_agent);
-    let per_agent_note = plural(s.per_agent.len(), "agent", "agents");
+    let (per_agent, named) = agent_bars(&s.per_agent);
+    let per_agent_note = match plural(s.per_agent.len(), "agent", "agents") {
+        all if named < s.per_agent.len() => t!("top {} of {}", named, all),
+        all => all,
+    };
 
     // Local skills are a source too: without them the bars would describe
     // only part of the library.
@@ -879,12 +891,8 @@ fn overview(s: &Summary, today: Today, lock_note: Option<Attention>, startup: us
         skills_note,
         agents: s.agents_in_use.to_string(),
         agents_note: t!("of {} detected", s.detected_agents),
-        startup: t!("~{} tokens", round_k(startup)),
-        startup_note: t!(
-            "{} · {} on disk",
-            plural(s.total, "description", "descriptions"),
-            format_bytes(s.disk_bytes)
-        ),
+        startup: startup.0,
+        startup_note: startup.1,
         updated,
         updated_note,
         per_agent,
@@ -964,8 +972,15 @@ mod tests {
 
     #[test]
     fn agents_with_the_same_number_of_skills_share_a_bar() {
-        let bars = agent_bars(&[("codex", 9), ("claude-code", 8), ("cursor", 8)]);
-        assert_eq!(bars.len(), 2);
+        let (bars, named) = agent_bars(&[("codex", 9), ("claude-code", 8), ("cursor", 8)]);
+        assert_eq!((bars.len(), named), (2, 3));
+
+        // More bars than fit: the agents left out aren't counted as shown.
+        let ids: Vec<&str> = Agent::all().map(|a| a.id()).collect();
+        let many: Vec<(&str, usize)> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        assert!(many.len() > MAX_AGENT_BARS);
+        let (shown, named) = agent_bars(&many);
+        assert_eq!((shown.len(), named), (MAX_AGENT_BARS, MAX_AGENT_BARS));
         assert_eq!(bars[0].label, display_name("codex"));
         assert!((bars[0].fraction - 1.0).abs() < f32::EPSILON);
         for id in ["claude-code", "cursor"] {
@@ -1237,6 +1252,12 @@ mod tests {
             .find(|b| b.label.contains(display_name("claude-code")))
             .expect("a bar for Claude Code");
         assert_eq!(agent.value, plural(total, "skill", "skills"));
+        // The same figure as Health's tile, not a sum over every skill.
+        assert_eq!(
+            (o.startup.clone(), o.startup_note.clone()),
+            crate::data::health::startup_tile(&lib.health)
+        );
+        assert!(!lib.health.startup_by_agent.is_empty());
         assert_eq!(o.recent.len(), MANAGED.len());
         assert!(o.recent.iter().all(|r| r.source == SOURCE));
         // Health found the broken link, so the Overview doesn't say all is well.

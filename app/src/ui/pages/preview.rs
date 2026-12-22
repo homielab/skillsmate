@@ -31,6 +31,8 @@ pub struct PreviewPage {
     /// The file whose contents are shown.
     file: usize,
     scroll: ScrollHandle,
+    /// Of the list of files.
+    files_scroll: ScrollHandle,
     task: Option<Task<()>>,
     audit_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -54,6 +56,7 @@ impl PreviewPage {
             tab: Tab::Instructions,
             file: 0,
             scroll: ScrollHandle::new(),
+            files_scroll: ScrollHandle::new(),
             task: None,
             audit_task: None,
         };
@@ -157,13 +160,16 @@ impl PreviewPage {
                 )
                 .child(small(f.size.clone(), cx).flex_none())
         });
-        let list = div()
-            .id("preview-files")
-            .flex()
-            .flex_col()
-            .max_h(px(220.))
-            .overflow_y_scroll()
-            .children(names);
+        let list = scrolled_list(
+            div()
+                .id("preview-files")
+                .flex()
+                .flex_col()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .children(names),
+            &self.files_scroll,
+        );
         let Some(file) = d.files.get(index) else {
             return list.into_any_element();
         };

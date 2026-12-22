@@ -185,6 +185,9 @@ Chúng
 this skill
 skill này
 
+top {} of {}
+top {} trong {}
+
 Version {}
 Phiên bản {}
 
@@ -2002,9 +2005,6 @@ Phát hiện {} trên {} agent được hỗ trợ trên máy này
 
 {} · {} in {}
 {} · {} ở {}
-
-{} · {} on disk
-{} · {} trên ổ đĩa
 
 {} · {} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back.
 {} · {} · đến từ tài khoản claude.ai của bạn. Muốn gỡ, hãy gỡ trên claude.ai: thư mục xoá ở đây có thể được đồng bộ lại.

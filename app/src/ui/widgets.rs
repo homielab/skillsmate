@@ -1002,6 +1002,15 @@ pub fn scrolled_part<H: ScrollbarHandle + Clone>(area: Stateful<Div>, handle: &H
         .vertical_scrollbar(handle)
 }
 
+/// A list of limited height inside a card (`area` scrolls with `handle`),
+/// under a scrollbar.
+pub fn scrolled_list(area: Stateful<Div>, handle: &ScrollHandle) -> Div {
+    div()
+        .relative()
+        .child(area.track_scroll(handle))
+        .vertical_scrollbar(handle)
+}
+
 /// Scrolling page body with page padding.
 pub fn page_scroll(id: &str) -> Stateful<Div> {
     div()

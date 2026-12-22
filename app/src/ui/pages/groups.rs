@@ -2,7 +2,7 @@
 //! grouped by the project or Claude Code plugin they belong to, and what
 //! Claude Code lists of them in each place.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -90,9 +90,9 @@ pub struct GroupsPage {
     kind: Kind,
     store: Entity<Store>,
     query: Entity<InputState>,
-    /// Groups the user opened or closed, by id: their state is the opposite
-    /// of how they start.
-    toggled: HashSet<String>,
+    /// Groups the user opened (true) or closed, by id; the others are as
+    /// they start.
+    chosen: HashMap<String, bool>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -110,7 +110,7 @@ impl GroupsPage {
             kind,
             store,
             query,
-            toggled: HashSet::new(),
+            chosen: HashMap::new(),
             scroll: ScrollHandle::new(),
         }
     }
@@ -120,18 +120,18 @@ impl GroupsPage {
         index: usize,
         g: &SkillGroup,
         folded: bool,
+        filtering: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = pal(cx);
         let store = &self.store;
         // Long lists start closed, except where something needs attention.
         let starts_open = !folded || g.warn;
-        let open = starts_open != self.toggled.contains(&g.id);
+        // A filter shows what it matched, whatever was closed before.
+        let open = filtering || self.chosen.get(&g.id).copied().unwrap_or(starts_open);
         let id = g.id.clone();
         let toggle = listen(cx, move |this, _, cx| {
-            if !this.toggled.remove(&id) {
-                this.toggled.insert(id.clone());
-            }
+            this.chosen.insert(id.clone(), !open);
             cx.notify();
         });
 
@@ -151,7 +151,8 @@ impl GroupsPage {
             );
         }
         // The whole head opens and closes the group.
-        let can_fold = !g.skills.is_empty();
+        let has_skills = !g.skills.is_empty();
+        let can_fold = has_skills && !filtering;
         let text = div()
             .flex()
             .flex_col()
@@ -193,7 +194,7 @@ impl GroupsPage {
             .when(!actions_row.is_empty(), |el| {
                 el.child(div().flex().gap_2().mt_2().children(actions_row))
             });
-        let skills = open && can_fold;
+        let skills = open && has_skills;
         let head = div()
             .id(("group-head", index))
             .flex()
@@ -429,8 +430,9 @@ impl Render for GroupsPage {
                     if has(&g.title) || has(&g.place) {
                         return Some(g);
                     }
-                    g.skills
-                        .retain(|s| has(&s.name) || has(&s.description) || has(&s.note));
+                    g.skills.retain(|s| {
+                        has(&s.name) || has(&s.description) || has(&s.note) || has(&s.path)
+                    });
                     (!g.skills.is_empty()).then_some(g)
                 })
                 .collect()
@@ -449,13 +451,12 @@ impl Render for GroupsPage {
                 cx,
             ));
         }
-        // A filter shows what it matched, so its groups start open.
-        let folded =
-            texts.folded && needle.is_empty() && (self.kind != Kind::Projects || shown.len() > 3);
+        let filtering = !needle.is_empty();
+        let folded = texts.folded && (self.kind != Kind::Projects || shown.len() > 3);
         let groups: Vec<AnyElement> = shown
             .iter()
             .enumerate()
-            .map(|(i, g)| self.group(i, g, folded, cx))
+            .map(|(i, g)| self.group(i, g, folded, filtering, cx))
             .collect();
         page.child(scrolled_part(
             div()

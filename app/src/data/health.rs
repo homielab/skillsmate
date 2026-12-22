@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use skills_core::directory::{to_skill_slug, DirectoryClient};
 use skills_core::files::{content_hash, diff, read_skill_files, FileDiff, FileMap};
-use skills_core::health::{round_k, Finding, Fix, Severity};
+use skills_core::health::{round_k, Finding, Fix, HealthReport, Severity};
 use skills_core::manage::{compare, load_baselines, UpdateState};
 use skills_core::stats::format_bytes;
 use skills_core::Env;
@@ -332,13 +332,7 @@ pub fn health_view(st: &State) -> HealthView {
         parts.join(" · ")
     };
 
-    let (startup, startup_note) = match h.startup_by_agent.first() {
-        Some((agent, tokens, n)) => (
-            t!("~{} tokens", round_k(*tokens)),
-            format!("{}, {}", display_name(agent), plural(*n, "skill", "skills")),
-        ),
-        None => ("0".into(), t!("No agent sees any skills").into()),
-    };
+    let (startup, startup_note) = startup_tile(h);
 
     // Updates: anything not up to date, update-available first.
     let mut list: Vec<(&String, &UpdateInfo)> = updates
@@ -642,6 +636,19 @@ pub fn broken_links(findings: &[Finding]) -> Vec<PathBuf> {
         .filter(|f| f.fix == Some(Fix::RemoveBrokenLink))
         .filter_map(|f| f.path.clone())
         .collect()
+}
+
+/// "Loaded at session start", on Health and on the Overview: what the agent
+/// that loads the most reads of the global skills, and that agent with its
+/// number of skills.
+pub fn startup_tile(h: &HealthReport) -> (String, String) {
+    match h.startup_by_agent.first() {
+        Some((agent, tokens, n)) => (
+            t!("~{} tokens", round_k(*tokens)),
+            format!("{}, {}", display_name(agent), plural(*n, "skill", "skills")),
+        ),
+        None => ("0".into(), t!("No agent sees any skills").into()),
+    }
 }
 
 #[cfg(test)]

@@ -45,6 +45,8 @@ pub struct InstalledPage {
     shown: Rc<Vec<SkillRow>>,
     revision: usize,
     list: ListState,
+    /// Of the New skill and Install from forms.
+    form_scroll: ScrollHandle,
     /// Keys of the selected rows, and the row a shift-click extends from.
     selected: HashSet<String>,
     anchor: Option<usize>,
@@ -90,6 +92,7 @@ impl InstalledPage {
             shown: Rc::new(Vec::new()),
             revision: usize::MAX,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
+            form_scroll: ScrollHandle::new(),
             selected: HashSet::new(),
             anchor: None,
             form: None,
@@ -836,24 +839,28 @@ impl Render for InstalledPage {
             );
         }
         if self.form.is_some() {
-            return page.child(
+            return page.child(scrolled_part(
                 div()
                     .id("new-skill-form")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.form_scroll)
                     .child(self.form_view(cx)),
-            );
+                &self.form_scroll,
+            ));
         }
         if self.add.is_some() {
-            return page.child(
+            return page.child(scrolled_part(
                 div()
                     .id("install-from-form")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.form_scroll)
                     .child(self.add_view(cx)),
-            );
+                &self.form_scroll,
+            ));
         }
         if !self.shown.is_empty() {
             // Beside the filters: what they show is what Select all takes.

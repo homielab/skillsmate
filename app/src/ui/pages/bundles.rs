@@ -30,6 +30,8 @@ pub struct BundlesPage {
     form: Option<Form>,
     revision: usize,
     scroll: ScrollHandle,
+    /// Of the form's list of skills.
+    skills_scroll: ScrollHandle,
     task: Option<Task<()>>,
     save_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -55,6 +57,7 @@ impl BundlesPage {
             error: String::new(),
             form: None,
             scroll: ScrollHandle::new(),
+            skills_scroll: ScrollHandle::new(),
             task: None,
             save_task: None,
             _subs: subs,
@@ -147,7 +150,9 @@ impl BundlesPage {
             t!("{} picked", form.picked.len()),
             select_buttons(
                 "group-pick",
-                form.picked.len(),
+                // Only what the list shows: a picked skill that was removed
+                // since isn't one Select all could add.
+                skills.iter().filter(|s| form.picked.contains(*s)).count(),
                 skills.len(),
                 {
                     let all = skills.to_vec();
@@ -169,7 +174,7 @@ impl BundlesPage {
         )
         .mb(px(GAP))
         .child(Input::new(&form.name))
-        .child(
+        .child(scrolled_list(
             div()
                 .id("group-skills")
                 .flex()
@@ -191,7 +196,8 @@ impl BundlesPage {
                             cx.notify();
                         }))
                 })),
-        )
+            &self.skills_scroll,
+        ))
         .when(!form.error.is_empty(), |el| {
             el.child(div().text_color(p.danger).child(form.error.clone()))
         })
