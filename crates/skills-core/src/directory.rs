@@ -316,6 +316,14 @@ pub struct Official {
 }
 
 impl Official {
+    /// Whether `repo` (`owner/repo`) is on the list. GitHub names ignore case.
+    pub fn has_repo(&self, repo: &str) -> bool {
+        self.owners
+            .iter()
+            .flat_map(|o| &o.repos)
+            .any(|r| r.repo.eq_ignore_ascii_case(repo))
+    }
+
     /// The most installed skills across companies, at most `per_owner` from
     /// each, as `(repo, skill)`: a varied first pick for a new user.
     pub fn starters(&self, n: usize, per_owner: usize) -> Vec<(&str, &OfficialSkill)> {

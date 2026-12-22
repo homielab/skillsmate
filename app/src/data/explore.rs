@@ -5,20 +5,25 @@
 //! for the session; `force` fetches again.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use skills_core::directory::{to_skill_slug, Official, Topic, TopicDetail, SITE_BASE};
 use skills_core::recommend::{recommend, Installed};
 use skills_core::sanitize::sanitize_name;
-use skills_core::search::{format_installs, MIN_QUERY_LEN};
+use skills_core::search::{format_installs, SearchHit, MIN_QUERY_LEN};
 
 use crate::data::state::{plural, AppState, State};
 
 const MAX_RECOMMENDATIONS: usize = 12;
 const MAX_STARTERS: usize = 6;
+/// How long the first search waits for the official list.
+const OFFICIAL_WAIT: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 pub struct ExploreState {
     pub official: Option<Official>,
+    /// Search asked for the official list once; it doesn't wait for it again.
+    pub official_tried: bool,
     pub topics: Option<Vec<Topic>>,
     pub topic_cache: HashMap<String, TopicDetail>,
 }
@@ -49,6 +54,8 @@ pub struct SkillCard {
     pub url: String,
     pub installed: bool,
     pub installable: bool,
+    /// From a repo on skills.sh's official list.
+    pub official: bool,
 }
 
 pub struct CardList {
@@ -71,13 +78,38 @@ pub async fn search(state: &AppState, query: String) -> Result<CardList, String>
         .search
         .clone()
         .ok_or("Online features are unavailable.")?;
-    let hits = client
-        .search(&query, None)
-        .await
-        .map_err(|e| format!("Search failed: {e}"))?;
-    let st = state.lock();
+    let (hits, ()) = tokio::join!(client.search(&query, None), official_for_search(state));
+    let hits = hits.map_err(|e| format!("Search failed: {e}"))?;
+    Ok(results(&state.lock(), &query, hits))
+}
+
+/// Gets the official list for the first search, so official skills can go
+/// first. A search doesn't fail or wait long for it.
+async fn official_for_search(state: &AppState) {
+    {
+        let st = state.lock();
+        if st.explore.official.is_some() || st.explore.official_tried {
+            return;
+        }
+    }
+    let _ = tokio::time::timeout(OFFICIAL_WAIT, fetch_official(state, false)).await;
+    // Only now: a search typed meanwhile has to wait for the list too.
+    state.lock().explore.official_tried = true;
+}
+
+/// Whether a repo is on the official list, once that is loaded.
+fn is_official(st: &State, source: &str) -> bool {
+    st.explore
+        .official
+        .as_ref()
+        .is_some_and(|o| o.has_repo(source))
+}
+
+/// Search results: official skills first, then as skills.sh ranks them, by
+/// an install count anyone can inflate.
+fn results(st: &State, query: &str, hits: Vec<SearchHit>) -> CardList {
     let installed = &st.library.installed;
-    let rows: Vec<SkillCard> = hits
+    let mut rows: Vec<SkillCard> = hits
         .iter()
         .map(|h| SkillCard {
             name: h.name.clone(),
@@ -93,14 +125,24 @@ pub async fn search(state: &AppState, query: String) -> Result<CardList, String>
             url: h.page_url(SITE_BASE),
             installed: is_installed(installed, &h.source, &h.name),
             installable: installable(&h.source),
+            official: is_official(st, &h.source),
         })
         .collect();
+    rows.sort_by_key(|r| !r.official);
     let status = if rows.is_empty() {
         format!("No skills match \"{query}\".")
     } else {
-        plural(rows.len(), "result", "results")
+        format!(
+            "{}{} · install counts are reported to skills.sh and not verified",
+            plural(rows.len(), "result", "results"),
+            if rows.iter().any(|r| r.official) {
+                ", official first"
+            } else {
+                ""
+            }
+        )
     };
-    Ok(CardList { rows, status })
+    CardList { rows, status }
 }
 
 // --------------------------------------------------------------- official
@@ -156,6 +198,7 @@ pub async fn starters(state: &AppState) -> Result<CardList, String> {
                 installs: format_installs(skill.installs),
                 installed: is_installed(installed, repo, &skill.name),
                 installable: installable(repo),
+                official: true,
             }
         })
         .collect();
@@ -316,6 +359,7 @@ pub async fn topic(state: &AppState, slug: String) -> Result<TopicView, String> 
             url: s.url(),
             installed: is_installed(installed, &s.source, &s.name),
             installable: installable(&s.source),
+            official: is_official(&st, &s.source),
         })
         .collect();
     let mine = rows.iter().filter(|r| r.installed).count();
@@ -419,10 +463,63 @@ fn recommend_from_cache(st: &State) -> CardList {
                 url: r.url,
                 installed: false,
                 installable: installable(&r.source),
+                official: is_official(st, &r.source),
                 source: r.source,
                 slug: r.slug,
             })
             .collect(),
         status: status.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skills_core::directory::{OfficialOwner, OfficialRepo};
+
+    fn hit(source: &str, installs: u64) -> SearchHit {
+        SearchHit {
+            name: "pdf".into(),
+            slug: format!("{source}/pdf"),
+            source: source.into(),
+            installs,
+        }
+    }
+
+    fn sources(list: &CardList) -> Vec<(&str, bool)> {
+        list.rows
+            .iter()
+            .map(|r| (r.source.as_str(), r.official))
+            .collect()
+    }
+
+    #[test]
+    fn official_results_come_before_inflated_ones() {
+        let mut st = State::default();
+        let hits = || vec![hit("someone/pdf-kit", 8_000_000), hit("acme/skills", 12)];
+
+        // Without the official list, skills.sh's order stays.
+        let plain = results(&st, "pdf", hits());
+        assert_eq!(
+            sources(&plain),
+            [("someone/pdf-kit", false), ("acme/skills", false)]
+        );
+
+        st.explore.official = Some(Official {
+            owners: vec![OfficialOwner {
+                owner: "acme".into(),
+                total_installs: 12,
+                repos: vec![OfficialRepo {
+                    repo: "Acme/skills".into(),
+                    total_installs: 12,
+                    skills: vec![],
+                }],
+            }],
+        });
+        let ranked = results(&st, "pdf", hits());
+        assert_eq!(
+            sources(&ranked),
+            [("acme/skills", true), ("someone/pdf-kit", false)]
+        );
     }
 }

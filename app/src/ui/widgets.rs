@@ -751,6 +751,9 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
                         .items_center()
                         .gap_2()
                         .child(strong(card.name.clone()).ellipsis())
+                        .when(card.official, |el| {
+                            el.child(pill("Official", Tone::Plain, cx))
+                        })
                         .when(card.installed, |el| {
                             el.child(pill("Installed", Tone::Plain, cx))
                         }),
