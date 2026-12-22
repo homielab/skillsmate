@@ -12,6 +12,7 @@
 - A first-run welcome on Overview: with no skills installed, see which agents were found and install a popular official skill in one click. With no agent found, see which agents are supported and where SkillsMate looks for them.
 - Create a new skill from Installed or ⌘K: give it a name, a description and optional instructions, see problems and tips as you type, then save it globally or into a project, linked for your agents. Undo removes it.
 - Sort out overlapping skills from Health: compare the two side by side with their description, size, token cost, usage and source, then list one by name only or turn it off in Claude Code, or remove it. Every choice can be undone.
+- Choose which agents get a skill: tick them when you install or create one, and add or remove an agent later from the skill's details. Updates keep your choice, and every change can be undone.
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ### Changed

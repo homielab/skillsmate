@@ -23,6 +23,60 @@ fn scrim(cx: &App) -> Div {
         .bg(pal(cx).scrim)
 }
 
+/// The agents a new skill is installed for, each one a check box. Agents
+/// that read the folder the skill is saved in are ticked for good.
+fn agent_picker(confirm: &Confirm, store: &Entity<Store>, cx: &App) -> Option<Stateful<Div>> {
+    let p = pal(cx);
+    let s = store.read(cx);
+    let agents = confirm
+        .agents
+        .get(s.place)
+        .or(confirm.agents.first())
+        .filter(|a| !a.is_empty())?;
+    Some(
+        div()
+            .id("dialog-agents")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .max_h(px(160.))
+            .overflow_y_scroll()
+            .child(small("Agents that get it", cx))
+            .children(agents.iter().enumerate().map(|(n, agent)| {
+                let on = agent.locked || !s.skipped.contains(&agent.id);
+                let id = agent.id.clone();
+                let store = store.clone();
+                div()
+                    .id(("agent", n))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(14.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(if on { p.text } else { p.border })
+                            .text_size(px(10.))
+                            .when(agent.locked, |el| el.opacity(0.5))
+                            .when(on, |el| el.child("✓")),
+                    )
+                    .child(div().child(agent.name.clone()))
+                    .when(agent.locked, |el| {
+                        el.child(small("reads the shared skills folder", cx))
+                    })
+                    .when(!agent.locked, |el| {
+                        el.cursor_pointer().on_click(move |_, _, cx| {
+                            store.update(cx, |s, cx| s.toggle_agent(&id, cx))
+                        })
+                    })
+            })),
+    )
+}
+
 pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> AnyElement {
     let p = pal(cx);
     let dismiss = store.clone();
@@ -119,6 +173,7 @@ pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> 
                                 })),
                         )
                     })
+                    .children(agent_picker(&confirm, store, cx))
                     .child(
                         div()
                             .flex()

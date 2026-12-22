@@ -70,6 +70,12 @@ pub enum Pending {
         changes: Vec<(String, manage::Visibility)>,
         label: String,
     },
+    /// Give a global skill to one more agent (`add`) or take it from one.
+    Agent {
+        key: String,
+        agent: String,
+        add: bool,
+    },
 }
 
 #[derive(Default)]
@@ -91,6 +97,9 @@ pub struct Confirm {
     /// Places to choose from (global, projects); the first is selected.
     /// Empty when there is nothing to choose.
     pub places: Vec<Place>,
+    /// The agents that can get the skill, for each of `places` (one list
+    /// when there is a single place). Empty when there is nothing to choose.
+    pub agents: Vec<Vec<AgentChoice>>,
     /// Whether the change can be undone afterwards.
     pub undo: bool,
     /// It creates a new skill, so the New skill form closes once it's done.
@@ -101,8 +110,17 @@ pub struct Confirm {
 #[derive(Debug, Clone)]
 pub struct Place {
     pub label: String,
-    /// Where it is and which agents get the skill there.
+    /// Where it is.
     pub note: String,
+}
+
+/// An agent a skill can be installed for.
+#[derive(Debug, Clone)]
+pub struct AgentChoice {
+    pub id: String,
+    pub name: String,
+    /// It reads the folder the skill is saved in, so it always gets it.
+    pub locked: bool,
 }
 
 /// Remembers `pending` and returns the dialog that asks about it.
@@ -134,6 +152,8 @@ pub(crate) fn ask(
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
         Pending::Create { name, .. } => format!("Creating {name}…"),
+        Pending::Agent { add: true, .. } => "Adding…".to_owned(),
+        Pending::Agent { .. } => "Removing…".to_owned(),
     };
     // Deleted backups are gone for good.
     let undo = !matches!(
@@ -150,6 +170,7 @@ pub(crate) fn ask(
         destructive,
         busy,
         places: Vec::new(),
+        agents: Vec::new(),
         undo,
     }
 }
@@ -266,34 +287,73 @@ fn places(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Place> {
     targets
         .iter()
         .map(|t| match t {
-            None => {
-                let agents = install_agents(env);
-                let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-                let who = if names.is_empty() {
-                    "no coding agents detected".to_owned()
-                } else {
-                    join_names(&names)
-                };
-                Place {
-                    label: "Global, for every project".into(),
-                    note: format!("~/.agents/skills · {who}"),
-                }
-            }
-            Some(dir) => {
-                let agents = manage::project_agents(env, dir);
-                let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-                let who = if names.is_empty() {
-                    ".agents/skills only".to_owned()
-                } else {
-                    join_names(&names)
-                };
-                Place {
-                    label: folder_name(dir),
-                    note: format!("{} · {who}", pretty_path(dir, env.home())),
-                }
-            }
+            None => Place {
+                label: "Global, for every project".into(),
+                note: "~/.agents/skills".into(),
+            },
+            Some(dir) => Place {
+                label: folder_name(dir),
+                note: pretty_path(dir, env.home()),
+            },
         })
         .collect()
+}
+
+/// Blocking: the agents a new skill is linked for in `target` (`None` =
+/// globally).
+fn target_agents(env: &Env, target: Option<&Path>) -> Vec<Agent> {
+    match target {
+        Some(dir) => manage::project_agents(env, dir),
+        None => install_agents(env),
+    }
+}
+
+/// Blocking: the agents to choose from for each target. An agent that reads
+/// the folder the skill is saved in can't be left out, as in the CLI's
+/// picker.
+fn agent_choices(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Vec<AgentChoice>> {
+    targets
+        .iter()
+        .map(|t| {
+            let scope = match t {
+                Some(dir) => Scope::Project(dir.clone()),
+                None => Scope::Global,
+            };
+            target_agents(env, t.as_deref())
+                .into_iter()
+                .map(|a| AgentChoice {
+                    id: a.id().to_owned(),
+                    name: a.display_name().to_owned(),
+                    locked: a.reads_canonical(&scope),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Blocking: the agents a skill goes to in `target`, without the ones the
+/// user left out (`skip`, agent ids).
+fn chosen_agents(env: &Env, target: Option<&Path>, skip: &[String]) -> Vec<Agent> {
+    let scope = match target {
+        Some(dir) => Scope::Project(dir.to_path_buf()),
+        None => Scope::Global,
+    };
+    target_agents(env, target)
+        .into_iter()
+        .filter(|a| a.reads_canonical(&scope) || !skip.iter().any(|id| id == a.id()))
+        .collect()
+}
+
+/// The agents an update goes to: those that have the skill now, so an agent
+/// the user took it from doesn't get it back.
+fn keeping_agents(agents: Vec<Agent>, skill: Option<&InstalledSkill>) -> Vec<Agent> {
+    match skill {
+        Some(s) => agents
+            .into_iter()
+            .filter(|a| s.installs.iter().any(|i| i.agent == a.id()))
+            .collect(),
+        None => agents,
+    }
 }
 
 /// How an update compares with the installed copy.
@@ -333,28 +393,14 @@ fn confirm_install(
     let meta =
         skill_md::parse(&md).map_err(|e| format!("This skill's SKILL.md is invalid: {e}"))?;
     let who = match targets.as_slice() {
-        [None] => {
-            let agents = install_agents(env);
-            let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-            if names.is_empty() {
-                "No coding agents were detected; it will be saved to ~/.agents/skills.".to_owned()
-            } else {
-                format!("It will be available to {}.", join_names(&names))
-            }
+        [None] if install_agents(env).is_empty() => {
+            "No coding agents were detected; it will be saved to ~/.agents/skills.".to_owned()
         }
-        [Some(dir)] => {
-            let agents = manage::project_agents(env, dir);
-            let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-            let for_whom = if names.is_empty() {
-                String::new()
-            } else {
-                format!(", for {}", join_names(&names))
-            };
-            format!(
-                "It goes into {}/.agents/skills and is recorded in its skills-lock.json{for_whom}.",
-                pretty_path(dir, env.home())
-            )
-        }
+        [None] => "It is saved to ~/.agents/skills, for the agents you choose.".to_owned(),
+        [Some(dir)] => format!(
+            "It goes into {}/.agents/skills and is recorded in its skills-lock.json.",
+            pretty_path(dir, env.home())
+        ),
         _ => "Choose where it goes: globally, for every project, or into one project, where it is recorded in skills-lock.json so everyone working on it gets it.".to_owned(),
     };
     let scripts = script_files(&files);
@@ -414,6 +460,7 @@ fn confirm_install(
         } else {
             Vec::new()
         };
+        let agents = agent_choices(env, &targets);
         let mut confirm = ask(
             state,
             format!("Install {name}?"),
@@ -429,6 +476,7 @@ fn confirm_install(
             },
         );
         confirm.places = choices;
+        confirm.agents = agents;
         Ok(confirm)
     }
 }
@@ -479,19 +527,18 @@ pub async fn prepare_create(
     }
     let env = state.env()?;
     let md = new_skill::skill_md(&name, description.trim(), &body);
-    let (targets, choices, who) = blocking(move || {
+    let (targets, choices, agents) = blocking(move || {
         let targets = targets(&env, Where::Anywhere)?;
         let choices = places(&env, &targets);
-        let agents = install_agents(&env);
-        let names: Vec<&str> = agents.iter().map(|a| a.display_name()).collect();
-        let who = if names.is_empty() {
-            String::new()
-        } else {
-            format!(" and linked for {}", join_names(&names))
-        };
-        Ok::<_, String>((targets, choices, who))
+        let agents = agent_choices(&env, &targets);
+        Ok::<_, String>((targets, choices, agents))
     })
     .await??;
+    let who = if agents.first().is_some_and(|a| !a.is_empty()) {
+        ", for the agents you choose"
+    } else {
+        ""
+    };
     let message = if targets.len() > 1 {
         "It is saved as SKILL.md in the skills folder of the place you choose. Undo removes it."
             .to_owned()
@@ -513,6 +560,7 @@ pub async fn prepare_create(
     if targets.len() > 1 {
         confirm.places = choices;
     }
+    confirm.agents = agents;
     Ok(confirm)
 }
 
@@ -908,7 +956,11 @@ async fn confirm_many(
                 &env,
                 &items,
                 |(key, ..)| key.clone(),
-                |(_, source, files)| manage::install(&env, source, files, &agents),
+                |(key, source, files)| {
+                    let installed = skills.iter().find(|s| &s.meta.name == key);
+                    let to = keeping_agents(agents.clone(), installed);
+                    manage::install(&env, source, files, &to)
+                },
             )
         }
         Pending::InstallMany(items) => {
@@ -1285,7 +1337,13 @@ pub async fn cancel_pending(state: &AppState) -> Result<(), String> {
 /// Runs the confirmed action; `place` is the index of the chosen
 /// `Confirm::places` entry. Returns the line to show, e.g. "Installed pdf for
 /// 3 agents"; the change can be undone with `undo`.
-pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, String> {
+///
+/// `skip` holds the ids of the agents the user left out of `Confirm::agents`.
+pub async fn confirm_pending(
+    state: &AppState,
+    place: usize,
+    skip: Vec<String>,
+) -> Result<String, String> {
     let env = state.env()?;
     let (pending, skill) = {
         let mut st = state.lock();
@@ -1293,7 +1351,13 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
             return Err("There's nothing to confirm.".into());
         };
         let skill = match &pending {
-            Pending::Remove(key) => st
+            Pending::Remove(key)
+            | Pending::Agent { key, .. }
+            | Pending::Install {
+                name: key,
+                update: true,
+                ..
+            } => st
                 .library
                 .skills
                 .iter()
@@ -1315,6 +1379,9 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
     ) {
         return confirm_backup(state, env, pending).await;
     }
+    if let Pending::Agent { agent, add, .. } = pending {
+        return confirm_agent(state, env, skill, agent, add).await;
+    }
     let done = match &pending {
         Pending::Install { update: true, .. } => "Updated",
         Pending::Install { .. } => "Installed",
@@ -1329,6 +1396,7 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
         Pending::Create { .. } => "Created",
+        Pending::Agent { .. } => "Changed",
     };
 
     // Where the change went: `None` = global skills.
@@ -1343,20 +1411,29 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
 
     let outcome = blocking(move || {
         match pending {
-            Pending::Install { source, files, .. } => match &project {
-                Some(dir) => {
-                    let agents = manage::project_agents(&env, dir);
-                    manage::install_in(&env, Some(dir), &source, &files, &agents)
-                }
-                None => manage::install(&env, &source, &files, &install_agents(&env)),
-            },
-            Pending::Create { md, .. } => match &project {
-                Some(dir) => {
-                    let agents = manage::project_agents(&env, dir);
-                    manage::create_in(&env, Some(dir), &md, &agents)
-                }
-                None => manage::create_in(&env, None, &md, &install_agents(&env)),
-            },
+            Pending::Install {
+                source,
+                files,
+                name,
+                update: true,
+                ..
+            } => {
+                let agents = target_agents(&env, project.as_deref());
+                let installed = match &project {
+                    Some(dir) => project_skill(&env, dir, &name).ok().map(|(s, _)| s),
+                    None => skill,
+                };
+                let agents = keeping_agents(agents, installed.as_ref());
+                manage::install_in(&env, project.as_deref(), &source, &files, &agents)
+            }
+            Pending::Install { source, files, .. } => {
+                let agents = chosen_agents(&env, project.as_deref(), &skip);
+                manage::install_in(&env, project.as_deref(), &source, &files, &agents)
+            }
+            Pending::Create { md, .. } => {
+                let agents = chosen_agents(&env, project.as_deref(), &skip);
+                manage::create_in(&env, project.as_deref(), &md, &agents)
+            }
             Pending::Remove(_) => match skill {
                 Some(s) => manage::remove(&env, &s),
                 None => return Err("That skill is no longer installed.".to_owned()),
@@ -1385,7 +1462,8 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
             | Pending::InstallMany(_)
             | Pending::Restore(..)
             | Pending::DeleteBackup(..)
-            | Pending::PruneBackups(_) => return Err("Handled before.".to_owned()),
+            | Pending::PruneBackups(_)
+            | Pending::Agent { .. } => return Err("Handled before.".to_owned()),
         }
         .map_err(|e| e.to_string())
     })
@@ -1410,6 +1488,81 @@ pub async fn confirm_pending(state: &AppState, place: usize) -> Result<String, S
     if done != "Fixed" && into.is_none() {
         st.updates.results.remove(&outcome.skill);
     }
+    Ok(text)
+}
+
+// ----------------------------------------------------------------- agents
+
+/// Asks to give a global skill to one more agent (`add`) or to take it from
+/// one. Taking it from the last agent that has it is removing the skill.
+pub async fn prepare_agent(
+    state: &AppState,
+    key: String,
+    agent: String,
+    add: bool,
+) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let who = Agent::by_id(&agent).ok_or("Unknown agent.")?;
+    let skill = state
+        .lock()
+        .library
+        .skills
+        .iter()
+        .find(|s| s.meta.name == key)
+        .cloned()
+        .ok_or("That skill is no longer installed.")?;
+    let (name, agent_name) = (skill.meta.display_name(), who.display_name());
+    if add {
+        let folder = who
+            .skills_dir(&env, &Scope::Global)
+            .map(|d| pretty_path(&d, env.home()))
+            .unwrap_or_default();
+        return Ok(ask(
+            state,
+            format!("Add {name} to {agent_name}?"),
+            format!("A link to the skill in ~/.agents/skills is created in {folder}. You can undo this."),
+            "Add",
+            false,
+            Pending::Agent { key, agent, add },
+        ));
+    }
+    if manage::is_last_agent(&env, &skill, &agent) {
+        return prepare_remove(state, key).await;
+    }
+    Ok(ask(
+        state,
+        format!("Remove {name} from {agent_name}?"),
+        format!("{agent_name} will no longer load it. Its link or copy there is moved to a backup, so you can undo this. The skill stays installed for your other agents."),
+        "Remove",
+        true,
+        Pending::Agent { key, agent, add },
+    ))
+}
+
+async fn confirm_agent(
+    state: &AppState,
+    env: std::sync::Arc<Env>,
+    skill: Option<InstalledSkill>,
+    agent: String,
+    add: bool,
+) -> Result<String, String> {
+    let skill = skill.ok_or("That skill is no longer installed.")?;
+    let who = Agent::by_id(&agent).ok_or("Unknown agent.")?;
+    let outcome = blocking(move || {
+        if add {
+            manage::link_agent(&env, &skill, who)
+        } else {
+            manage::unlink_agent(&env, &skill, &agent)
+        }
+    })
+    .await?
+    .map_err(|e| format!("Couldn't finish: {e}"))?;
+    let text = if add {
+        format!("Added {} to {}", outcome.skill, who.display_name())
+    } else {
+        format!("Removed {} from {}", outcome.skill, who.display_name())
+    };
+    state.lock().actions.last_backup = Some(outcome.backup_id);
     Ok(text)
 }
 
@@ -1484,5 +1637,47 @@ fn join_names(names: &[&str]) -> String {
         [one] => (*one).to_owned(),
         [first @ .., last] if first.len() < 4 => format!("{} and {last}", first.join(", ")),
         _ => format!("{} and {} more", names[..3].join(", "), names.len() - 3),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_chosen_agents_get_a_new_skill_and_updates_keep_them() {
+        let home = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(home.path().join(".claude")).expect("claude");
+        std::fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        let env = Env::new(home.path().into(), []);
+        let ids = |agents: &[Agent]| agents.iter().map(|a| a.id()).collect::<Vec<_>>();
+        let all = chosen_agents(&env, None, &[]);
+        assert!(ids(&all).contains(&"claude-code"), "{:?}", ids(&all));
+
+        // Left out: gone. An agent that reads ~/.agents/skills can't be.
+        let skip: Vec<String> = all.iter().map(|a| a.id().to_owned()).collect();
+        let kept = chosen_agents(&env, None, &skip);
+        assert!(!ids(&kept).contains(&"claude-code"));
+        assert!(kept.iter().all(|a| a.reads_canonical(&Scope::Global)));
+        let choices = agent_choices(&env, &[None]);
+        assert_eq!(choices[0].len(), all.len());
+        assert_eq!(choices[0].iter().filter(|c| c.locked).count(), kept.len());
+
+        // An update goes only to the agents that have the skill.
+        let mut files = FileMap::new();
+        files.insert(
+            "SKILL.md".into(),
+            b"---\nname: pdf\ndescription: PDF tools. Use when working with PDFs.\n---\n".to_vec(),
+        );
+        manage::install(&env, "acme/skills", &files, &kept).expect("install");
+        let skill = scan_scope(&env, &Scope::Global).skills.remove(0);
+        let to = keeping_agents(install_agents(&env), Some(&skill));
+        assert!(!ids(&to).contains(&"claude-code"));
+        manage::install(&env, "acme/skills", &files, &to).expect("update");
+        assert!(home
+            .path()
+            .join(".claude/skills/pdf")
+            .symlink_metadata()
+            .is_err());
     }
 }

@@ -523,23 +523,55 @@ impl Render for DetailPage {
             .into_any_element()
         };
 
-        let used_by =
-            section("Used by", d.usage.clone(), vec![], cx).child(if d.agents.is_empty() {
+        let used_by = section("Used by", d.usage.clone(), vec![], cx)
+            .child(if d.agents.is_empty() {
                 muted("No detected agent can see this skill.", cx).into_any_element()
             } else {
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .children(d.agents.iter().map(|a| {
+                    .children(d.agents.iter().enumerate().map(|(n, a)| {
+                        let (key, id) = (d.key.clone(), a.id.clone());
                         div()
                             .flex()
+                            .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(div().child(a.name.clone()))
+                            .child(div().flex_1().child(a.name.clone()))
                             .child(small(a.how.clone(), cx))
+                            .when(a.removable, |el| {
+                                el.child(
+                                    button(("agent-remove", n), "Remove")
+                                        .small()
+                                        .ghost()
+                                        .on_click(on_store(&self.store, move |s, cx| {
+                                            s.set_agent(key.clone(), id.clone(), false, cx)
+                                        })),
+                                )
+                            })
                     }))
                     .into_any_element()
+            })
+            .when(!d.more_agents.is_empty(), |el| {
+                el.child(div().flex().flex_col().gap_1().pt_2().children(
+                    d.more_agents.iter().enumerate().map(|(n, (id, name))| {
+                        let (key, id) = (d.key.clone(), id.clone());
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(muted(name.clone(), cx))
+                            .child(
+                                button(("agent-add", n), "Add")
+                                    .small()
+                                    .on_click(on_store(&self.store, move |s, cx| {
+                                        s.set_agent(key.clone(), id.clone(), true, cx)
+                                    })),
+                            )
+                    }),
+                ))
             });
         let fact = |label: &str, value: &str, mono_font: bool| {
             div()

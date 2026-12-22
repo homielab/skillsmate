@@ -6,7 +6,9 @@ use skills_core::health::{pretty_path, round_k, SkillProfile};
 use skills_core::markdown::{blocks, BlockKind};
 use skills_core::scan::{InstalledSkill, LinkKind};
 use skills_core::stats::{format_bytes, relative_date, today, SkillFacts};
+use skills_core::Scope;
 
+use crate::data::actions::install_agents;
 use crate::data::health::FindingRow;
 use crate::data::library::display_name;
 use crate::data::state::{blocking, plural, AppState};
@@ -14,6 +16,7 @@ use crate::data::state::{blocking, plural, AppState};
 /// Everything the detail view needs from the state, gathered under the lock
 /// and turned into a [`Detail`] after reading files off-thread.
 struct Input {
+    pub env: std::sync::Arc<skills_core::Env>,
     pub home: std::path::PathBuf,
     pub skill: InstalledSkill,
     pub facts: SkillFacts,
@@ -32,8 +35,11 @@ struct UpdateView {
 }
 
 pub struct AgentUse {
+    pub id: String,
     pub name: String,
     pub how: String,
+    /// It has its own link or copy, which can be taken away.
+    pub removable: bool,
 }
 
 pub struct DiffRow {
@@ -76,6 +82,8 @@ pub struct Detail {
     pub compatibility: String,
     pub allowed_tools: String,
     pub agents: Vec<AgentUse>,
+    /// Detected agents that could get it too: id and name.
+    pub more_agents: Vec<(String, String)>,
     /// How often Claude Code and Codex used it; "" when unknown.
     pub usage: String,
     pub findings: Vec<FindingRow>,
@@ -126,6 +134,7 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
                 .collect(),
         });
         Input {
+            env: env.clone(),
             home: env.home().to_path_buf(),
             skill: lib.skills[i].clone(),
             facts: lib.facts.get(i).cloned().unwrap_or_default(),
@@ -145,6 +154,7 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
 
 fn build(input: Input) -> Detail {
     let Input {
+        env,
         home,
         skill,
         facts,
@@ -155,21 +165,36 @@ fn build(input: Input) -> Detail {
     } = input;
     let files = read_skill_files(skill.primary_path()).unwrap_or_default();
 
-    let mut agents: Vec<(&str, &str)> = skill
-        .installs
-        .iter()
-        .filter(|i| i.agent != "universal")
-        .map(|i| {
-            let how = match i.kind {
-                LinkKind::Canonical => "reads the main copy",
-                LinkKind::Symlink => "linked to the main copy",
-                LinkKind::Copy => "has its own copy",
-            };
-            (display_name(i.agent), how)
-        })
-        .collect();
-    agents.sort_unstable();
-    agents.dedup();
+    let mut agents: Vec<AgentUse> = Vec::new();
+    for i in skill.installs.iter().filter(|i| i.agent != "universal") {
+        if agents.iter().any(|a| a.id == i.agent) {
+            continue;
+        }
+        let how = match i.kind {
+            LinkKind::Canonical => "reads the main copy",
+            LinkKind::Symlink => "linked to the main copy",
+            LinkKind::Copy => "has its own copy",
+        };
+        agents.push(AgentUse {
+            id: i.agent.to_owned(),
+            name: display_name(i.agent).to_owned(),
+            how: how.to_owned(),
+            removable: i.kind != LinkKind::Canonical
+                && Some(&i.path) != skill.canonical_path.as_ref(),
+        });
+    }
+    agents.sort_by(|a, b| a.name.cmp(&b.name));
+    // A link needs the main copy in ~/.agents/skills to point to.
+    let more_agents = if skill.canonical_path.is_some() {
+        install_agents(&env)
+            .into_iter()
+            .filter(|a| !a.reads_canonical(&Scope::Global))
+            .filter(|a| !agents.iter().any(|u| u.id == a.id()))
+            .map(|a| (a.id().to_owned(), a.display_name().to_owned()))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let today = today();
     let (update_label, _, update_summary, diff, can_update) = match update {
@@ -251,13 +276,8 @@ fn build(input: Input) -> Detail {
         license: skill.meta.license.clone().unwrap_or_default(),
         compatibility: skill.meta.compatibility.clone().unwrap_or_default(),
         allowed_tools: skill.meta.allowed_tools.clone().unwrap_or_default(),
-        agents: agents
-            .into_iter()
-            .map(|(name, how)| AgentUse {
-                name: name.to_owned(),
-                how: how.to_owned(),
-            })
-            .collect(),
+        agents,
+        more_agents,
         usage,
         findings,
         diff,

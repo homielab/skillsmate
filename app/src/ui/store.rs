@@ -110,6 +110,8 @@ pub struct Store {
     pub dialog: Option<Rc<Confirm>>,
     /// The chosen entry of the dialog's `places`.
     pub place: usize,
+    /// Ids of the agents left out of the dialog's `agents`.
+    pub skipped: Vec<String>,
     pub toast: Option<Toast>,
     toast_timer: Option<Task<()>>,
     /// Looks for skill changes on disk while the app runs.
@@ -143,6 +145,7 @@ impl Store {
             skill: None,
             dialog: None,
             place: 0,
+            skipped: Vec::new(),
             toast: None,
             toast_timer: None,
             watcher: None,
@@ -564,7 +567,26 @@ impl Store {
 
     pub fn choose_place(&mut self, place: usize, cx: &mut Context<Self>) {
         self.place = place;
+        self.skipped.clear();
         cx.notify();
+    }
+
+    /// Leaves an agent out of the install being confirmed, or takes it back.
+    pub fn toggle_agent(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.skipped.iter().position(|a| a == id) {
+            Some(i) => {
+                self.skipped.remove(i);
+            }
+            None => self.skipped.push(id.to_owned()),
+        }
+        cx.notify();
+    }
+
+    /// Asks to give a skill to one more agent, or to take it from one.
+    pub fn set_agent(&mut self, key: String, agent: String, add: bool, cx: &mut Context<Self>) {
+        self.act(cx, move |s| async move {
+            actions::prepare_agent(&s, key, agent, add).await.map(Some)
+        });
     }
 
     pub fn accept_dialog(&mut self, cx: &mut Context<Self>) {
@@ -572,12 +594,13 @@ impl Store {
             return;
         };
         let place = std::mem::take(&mut self.place);
+        let skip = std::mem::take(&mut self.skipped);
         self.busy(confirm.busy.clone(), cx);
         let undo = confirm.undo;
         let creates = confirm.creates;
         self.spawn(
             cx,
-            move |s| async move { actions::confirm_pending(&s, place).await },
+            move |s| async move { actions::confirm_pending(&s, place, skip).await },
             move |this, result, cx| {
                 match result {
                     Ok(text) => {
@@ -603,6 +626,7 @@ impl Store {
     pub fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
         self.place = 0;
+        self.skipped.clear();
         cx.notify();
         self.spawn(
             cx,
