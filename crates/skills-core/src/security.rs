@@ -66,6 +66,39 @@ impl Rule {
         }
     }
 
+    pub const ALL: [Rule; 12] = [
+        Rule::HiddenText,
+        Rule::PipeToShell,
+        Rule::EncodedCommand,
+        Rule::PackedCode,
+        Rule::RunsOnInstall,
+        Rule::DropOff,
+        Rule::HidesFromUser,
+        Rule::BundledPackages,
+        Rule::Credentials,
+        Rule::Destructive,
+        Rule::SkipsPermissions,
+        Rule::AllowsAnyCommand,
+    ];
+
+    /// A stable name for scripts and CI settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Rule::HiddenText => "hidden-text",
+            Rule::PipeToShell => "pipe-to-shell",
+            Rule::EncodedCommand => "encoded-command",
+            Rule::PackedCode => "packed-code",
+            Rule::RunsOnInstall => "runs-on-install",
+            Rule::DropOff => "drop-off",
+            Rule::HidesFromUser => "hides-from-user",
+            Rule::BundledPackages => "bundled-packages",
+            Rule::Credentials => "credentials",
+            Rule::Destructive => "destructive",
+            Rule::SkipsPermissions => "skips-permissions",
+            Rule::AllowsAnyCommand => "allows-any-command",
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Rule::HiddenText => "Contains hidden text",

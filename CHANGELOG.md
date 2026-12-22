@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- The security scan now catches hidden code that unpacks itself, skills that order your agent to run something at install, and bundled `node_modules` folders.
+- Check a repo's skills in CI with `skillsmate-check`: it runs the local security scan without a window or network and fails on serious findings.
 - Install a skill into one of your projects instead of globally, and update or remove project skills from the Projects page, with a backup and Undo for every change.
 - Update all skills with a new version on skills.sh in one step, or select several skills on Installed (shift-click for a range) to update or remove them together. One Undo restores the whole batch, and a skill that fails doesn't stop the others.
 - Skills added, removed or edited outside the app, with the skills CLI, an agent or an editor, show up within a couple of seconds without pressing ⌘R.
@@ -20,6 +22,7 @@
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ### Changed
+- Search lists skills from skills.sh's official list first, with an Official label, instead of trusting install counts alone.
 - Agent paths now match the skills CLI 1.12.1 (upstream commit fbf1a44). Windsurf, Roo, Kiro, Junie, Goose, Qwen Code and 23 more agents now read the shared `.agents/skills` folder, so installing for them needs no extra copy or link; skills in their old folders, such as `.windsurf/skills` or `~/.codeium/windsurf/skills`, still show up. Antigravity, Cortex, Hermes, Ona and OpenClaw get a link in their own global folder. Hermes, Qwen Code, Reasonix and OpenClaw follow their home-folder variables (`HERMES_HOME`, `QWEN_HOME`, `REASONIX_HOME`, `OPENCLAW_HOME`, `OPENCLAW_STATE_DIR`). iFlow CLI is no longer listed, as upstream dropped it.
 - A skills lockfile from a newer skills CLI is now read, so update history still shows, but SkillsMate never changes it.
 

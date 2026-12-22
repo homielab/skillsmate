@@ -15,6 +15,7 @@
 
 pub mod agents;
 pub mod app_update;
+pub mod check;
 pub mod directory;
 pub mod env;
 pub mod error;

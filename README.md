@@ -30,9 +30,9 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **Nothing is lost:** every change moves the old version into a backup first (`<data dir>/SkillsMate/backups`), and Undo restores it. The Backups page lists every backup with its date, skill, change and size; restore any of them (the current version is backed up first, so a restore can be undone too), delete one, or delete all older than 7, 30 or 90 days.
 - **Skill details:** rendered SKILL.md, files, token cost, which agents use it and how, with Add and Remove to give the skill to one more agent or take it from one, health findings, version, and what changed upstream. Jump to the files: open SKILL.md in your editor, show the folder in Finder, Explorer or your file manager, copy its path, or copy the skills CLI command that installs it. The same four are a right click away on any skill on Installed.
 - **Recommendations:** suggestions from topics and repos you already use, and popular official skills, each with the reason it was picked.
-- **Local security scan:** every skill, global, project and plugin, is read on your computer for the few things worth a human look: code that downloads and runs something, encoded commands, data sent to webhooks and paste sites, hidden characters, instructions to keep things from you, reading credentials, destructive commands and switched-off permission checks. Findings show the file and line on Health, Projects and Plugins, and before you install. An update tells you what it adds that your copy doesn't have. Nothing is sent anywhere.
+- **Local security scan:** every skill, global, project and plugin, is read on your computer for the few things worth a human look: code that downloads and runs something, encoded commands, packed code that is unpacked and run, a SKILL.md that orders something to run at install, a bundled `node_modules` folder, data sent to webhooks and paste sites, hidden characters, instructions to keep things from you, reading credentials, destructive commands and switched-off permission checks. Findings show the file and line on Health, Projects and Plugins, and before you install. An update tells you what it adds that your copy doesn't have. Nothing is sent anywhere. It reads text patterns, so a clean result is not a guarantee. The same scan runs in CI: see [Check skills in CI](#check-skills-in-ci).
 - **Audits:** checks installed skills against skills.sh's security partners (Gen Agent Trust Hub, Socket, Snyk, Runlayer, ZeroLeaks).
-- **Discover, Official, Topics, Agents:** search skills.sh, browse first-party skills from 100+ companies and curated topics, and see all supported agents.
+- **Discover, Official, Topics, Agents:** search skills.sh with skills from its official list first (install counts are reported to skills.sh and not verified), browse first-party skills from 100+ companies and curated topics, and see all supported agents.
 - **Keyboard:** <kbd>⌘K</kbd> / <kbd>Ctrl K</kbd> jumps to any page, skill or action; <kbd>⌘1</kbd>–<kbd>⌘9</kbd> switch pages; <kbd>⌘R</kbd> rescans; <kbd>Esc</kbd> goes back.
 - **App updates:** shows the version and checks GitHub releases for a newer SkillsMate.
 - Light and dark mode follow the system; set `SKILLSMATE_THEME=dark` or `light` to override.
@@ -79,6 +79,18 @@ On Ubuntu 22.04+, AppImages need FUSE 2: `sudo apt install libfuse2t64` (24.04) 
 Run `SkillsMate_<version>_x64-setup.exe`. The installer isn't signed yet, so Windows SmartScreen shows "Windows protected your PC": click **More info**, then **Run anyway**. If your browser blocks the download, choose **Keep** from its downloads list.
 
 Each release includes a `SHA256SUMS` file to verify downloads: `sha256sum -c SHA256SUMS --ignore-missing`.
+
+## Check skills in CI
+
+`skillsmate-check` runs the local security scan on every skill in a repo, with no window and no network. It needs only Rust, not the app's graphics libraries:
+
+```sh
+cargo install --locked --git https://github.com/homielab/skillsmate skills-core
+skillsmate-check .                              # every folder with a SKILL.md
+skillsmate-check --allow hides-from-user .      # accept one rule; it is still shown
+```
+
+It exits with 0 when nothing serious was found, 1 for a serious finding, and 2 when something couldn't be read. Findings marked `note` are worth a look and don't fail the check. Links aren't followed, so files a skill links to outside its own folder aren't read; a `SKILL.md` that is a link counts as unread.
 
 ## Layout
 
