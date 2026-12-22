@@ -39,7 +39,7 @@ pub use backup::{list_backups, BackupInfo, Outcome};
 pub use batch::{batch, BatchOutcome};
 pub use edit::{edit_skill_md, validate_skill_md};
 pub use fix::{relink_copy, remove_broken_link, remove_broken_links};
-pub use install::{create_in, install, install_from, install_in, install_local, Origin};
+pub use install::{create_in, install, install_from, install_in, install_local, update_in, Origin};
 pub use remove::{is_last_agent, link_agent, remove, unlink_agent};
 pub use restore::{delete_backup, delete_backups_before, delete_backups_older_than, restore};
 pub use undo::undo;

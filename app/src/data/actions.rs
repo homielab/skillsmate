@@ -766,6 +766,24 @@ pub async fn prepare_project_update(
     name: String,
 ) -> Result<Confirm, String> {
     let client = state.directory()?;
+    prepare_project_update_with(state, project, name, |source, slugs| async move {
+        download(&client, &source, &slugs).await
+    })
+    .await
+}
+
+/// `prepare_project_update`, with `fetch` standing for the download of the
+/// published version from a source, under one of the given slugs.
+async fn prepare_project_update_with<F, Fut>(
+    state: &AppState,
+    project: String,
+    name: String,
+    fetch: F,
+) -> Result<Confirm, String>
+where
+    F: FnOnce(String, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<FileMap, String>>,
+{
     let env = state.env()?;
     let dir = PathBuf::from(&project);
     let (skill, entry) = blocking({
@@ -778,10 +796,9 @@ pub async fn prepare_project_update(
         .ok_or(t!(
             "Only skills recorded from GitHub in skills-lock.json can be updated here."
         ))?;
-    let remote = download(
-        &client,
-        &entry.source,
-        &slugs(&skill.dir_name, &skill.meta.name),
+    let remote = fetch(
+        entry.source.clone(),
+        slugs(&skill.dir_name, &skill.meta.name),
     )
     .await?;
     let (local, risks) = blocking({
@@ -799,17 +816,9 @@ pub async fn prepare_project_update(
             skill.meta.display_name()
         ));
     }
-    // The lock records what was installed: a copy that still matches it is
-    // untouched, so the difference comes from skills.sh.
-    let update_state =
-        if !entry.computed_hash.is_empty() && entry.computed_hash == lock_hash(&local) {
-            UpdateState::UpdateAvailable
-        } else {
-            UpdateState::Differs
-        };
     let facts = UpdateFacts {
         risks,
-        state: update_state,
+        state: project_update_state(&entry.computed_hash, &local),
         diff: diff(&local, &remote, MAX_DIFF_LINES),
     };
     confirm_install(
@@ -820,6 +829,17 @@ pub async fn prepare_project_update(
         Some(facts),
         targets(&env, Where::Only(Some(dir)))?,
     )
+}
+
+/// How a project's copy compares with a published version that differs from
+/// it. The lock records what was installed: a copy that still matches it is
+/// untouched, so the difference comes from skills.sh.
+fn project_update_state(recorded_hash: &str, local: &FileMap) -> UpdateState {
+    if !recorded_hash.is_empty() && recorded_hash == lock_hash(local) {
+        UpdateState::UpdateAvailable
+    } else {
+        UpdateState::Differs
+    }
 }
 
 /// Asks to remove a skill from a project.
@@ -1092,7 +1112,7 @@ async fn confirm_many(
                 |(key, source, files)| {
                     let installed = skills.iter().find(|s| &s.meta.name == key);
                     let to = keeping_agents(agents.clone(), installed);
-                    manage::install(&env, source, files, &to)
+                    manage::update_in(&env, None, source, files, &to)
                 },
             )
         }
@@ -1621,7 +1641,7 @@ pub async fn confirm_pending(
                     None => skill,
                 };
                 let agents = keeping_agents(agents, installed.as_ref());
-                manage::install_in(&env, project.as_deref(), &source, &files, &agents)
+                manage::update_in(&env, project.as_deref(), &source, &files, &agents)
             }
             Pending::Install { source, files, .. } => {
                 let agents = chosen_agents(&env, project.as_deref(), &skip);
@@ -2399,5 +2419,151 @@ mod tests {
             );
         }
         assert_eq!(update_all_keys(&st), ["A", "b"]);
+    }
+
+    /// The fixture's files of `name`, with one more line.
+    fn newer(name: &str) -> FileMap {
+        let mut files = FileMap::new();
+        let md = testkit::skill_md(name, &testkit::describe(name));
+        files.insert("SKILL.md".into(), format!("{md}A new line.\n").into_bytes());
+        files
+    }
+
+    fn is_real_folder(path: &Path) -> bool {
+        path.symlink_metadata().is_ok_and(|m| m.is_dir())
+    }
+
+    #[test]
+    fn a_project_copy_is_asked_about_then_updated_where_it_is() {
+        let home = testkit::home();
+        let env = testkit::env(&home);
+        let project = testkit::project(&home);
+        let key = testkit::PROJECT_SKILL;
+        // As `skills add -a claude-code` leaves it: a real folder in
+        // .claude/skills, recorded in the project's lock.
+        let copy = project.join(".claude/skills").join(key);
+        let installed = read_skill_files(&copy).expect("files");
+        let lock = project.join("skills-lock.json");
+        testkit::write(
+            &lock,
+            &format!(
+                r#"{{"version": 2, "skills": {{"{key}": {{"source": "{}", "sourceType": "github", "computedHash": "{}"}}}}}}"#,
+                testkit::SOURCE,
+                lock_hash(&installed)
+            ),
+        );
+        let state = testkit::scanned(&home);
+        let ask = || {
+            let (dir, name) = (project.to_string_lossy().into_owned(), key.to_owned());
+            testkit::run(prepare_project_update_with(
+                &state,
+                dir,
+                name,
+                |source, _| async move {
+                    assert_eq!(source, testkit::SOURCE);
+                    Ok(newer(key))
+                },
+            ))
+            .expect("confirm")
+        };
+        let untouched = ask();
+        testkit::run(cancel_last(&state)).expect("cancel");
+
+        // Edited since: asked first, with a word about the changes, and
+        // nothing is written.
+        let md = copy.join("SKILL.md");
+        let edited = format!(
+            "{}My own line.\n",
+            String::from_utf8_lossy(&installed["SKILL.md"])
+        );
+        testkit::write(&md, &edited);
+        let local = read_skill_files(&copy).expect("files");
+        assert_eq!(
+            project_update_state(&lock_hash(&installed), &local),
+            UpdateState::Differs
+        );
+        let lock_before = std::fs::read_to_string(&lock).expect("lock");
+        let backups = manage::list_backups(&env).len();
+        let confirm = ask();
+        assert!(!confirm.diff.is_empty());
+        assert!(
+            confirm.message.len() > untouched.message.len(),
+            "{}",
+            confirm.message
+        );
+        assert_eq!(std::fs::read_to_string(&md).expect("read"), edited);
+        assert_eq!(std::fs::read_to_string(&lock).expect("lock"), lock_before);
+        assert_eq!(manage::list_backups(&env).len(), backups);
+        assert!(!project.join(".agents").exists());
+
+        // Confirmed: the copy is updated where it is; Undo brings the
+        // edited one back.
+        testkit::run(async {
+            confirm_last(&state).await.expect("update");
+            assert!(is_real_folder(&copy));
+            assert_eq!(read_skill_files(&copy).expect("files"), newer(key));
+            assert!(!project.join(".agents").exists());
+            undo(&state).await.expect("undo");
+            assert!(is_real_folder(&copy));
+            assert_eq!(std::fs::read_to_string(&md).expect("read"), edited);
+            assert!(!project.join(".agents").exists());
+        });
+    }
+
+    #[test]
+    fn update_and_update_all_keep_a_global_copy_where_it_is() {
+        use crate::data::health::UpdateInfo;
+        let home = testkit::home();
+        let env = testkit::env(&home);
+        let key = MANAGED[0];
+        // Make it what `skills add -g -a claude-code` leaves: a real folder
+        // in Claude Code's skills, nothing in ~/.agents/skills.
+        let canonical = home.path().join(".agents/skills").join(key);
+        let copy = testkit::claude_skills(&home).join(key);
+        std::fs::remove_file(&copy).expect("unlink");
+        std::fs::rename(&canonical, &copy).expect("move");
+        let old = read_skill_files(&copy).expect("files");
+        let state = testkit::scanned(&home);
+        let offer = || {
+            state.lock().updates.results.insert(
+                key.to_owned(),
+                UpdateInfo {
+                    state: UpdateState::UpdateAvailable,
+                    diff: Default::default(),
+                    remote: newer(key),
+                    source: testkit::SOURCE.to_owned(),
+                    local: String::new(),
+                },
+            );
+        };
+        let updated_in_place = || {
+            is_real_folder(&copy)
+                && read_skill_files(&copy).expect("files") == newer(key)
+                && canonical.symlink_metadata().is_err()
+        };
+        testkit::run(async {
+            offer();
+            prepare_update(&state, key.to_owned())
+                .await
+                .expect("confirm")
+                .expect("checked");
+            confirm_last(&state).await.expect("update");
+            assert!(updated_in_place());
+            let last = manage::list_backups(&env)
+                .into_iter()
+                .max_by(|a, b| a.id.cmp(&b.id))
+                .expect("backup");
+            assert_eq!(last.skill, key);
+
+            undo(&state).await.expect("undo");
+            assert!(is_real_folder(&copy));
+            assert_eq!(read_skill_files(&copy).expect("files"), old);
+            assert!(canonical.symlink_metadata().is_err());
+
+            offer();
+            prepare_update_all(&state).await.expect("confirm");
+            confirm_last(&state).await.expect("update all");
+            assert!(updated_in_place());
+        });
     }
 }

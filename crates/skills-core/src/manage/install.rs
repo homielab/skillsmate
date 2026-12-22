@@ -4,12 +4,12 @@ use crate::agents::{canonical_skills_dir, Agent, AgentId};
 use crate::env::{join_rel, Env, Scope};
 use crate::error::{Error, Result};
 use crate::files::{content_hash, lock_hash, validate_snapshot_path, FileMap};
-use crate::lock::{read_local, GlobalLockEntry, LocalLockEntry};
+use crate::lock::{read_global, read_local, GlobalLockEntry, LocalLockEntry};
 use crate::sanitize::sanitize_name;
 use crate::skill_md;
 use crate::stats::now_iso;
 use serde_json::Map;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::backup::{Backup, Outcome};
 use super::remove::keep_baseline;
@@ -60,7 +60,7 @@ pub fn install_from(
     files: &FileMap,
     agents: &[Agent],
 ) -> Result<Outcome> {
-    install_origin(env, None, origin, files, agents)
+    install_origin(env, None, origin, files, agents, false)
 }
 
 /// [`install`] into `project` (a project SkillsMate knows) instead of
@@ -74,7 +74,22 @@ pub fn install_in(
     files: &FileMap,
     agents: &[Agent],
 ) -> Result<Outcome> {
-    install_origin(env, project, &Origin::listed(source), files, agents)
+    install_origin(env, project, &Origin::listed(source), files, agents, false)
+}
+
+/// Updates an installed skill to its published files, where it is, like the
+/// CLI's `skills update`. One that is only there as real folders in agents'
+/// own skills folders (`skills add -a <agent>` or `--copy`) keeps them: each
+/// gets the new files, and no canonical folder or link is made. Any other is
+/// updated like [`install_in`] does, for the `agents` that have it.
+pub fn update_in(
+    env: &Env,
+    project: Option<&Path>,
+    source: &str,
+    files: &FileMap,
+    agents: &[Agent],
+) -> Result<Outcome> {
+    install_origin(env, project, &Origin::listed(source), files, agents, true)
 }
 
 pub(super) fn install_origin(
@@ -83,6 +98,7 @@ pub(super) fn install_origin(
     origin: &Origin,
     files: &FileMap,
     agents: &[Agent],
+    update: bool,
 ) -> Result<Outcome> {
     if let Some(dir) = project {
         ensure_known_project(env, dir)?;
@@ -97,30 +113,150 @@ pub(super) fn install_origin(
         .map_err(|e| Error::Parse(format!("SKILL.md: {e}")))?;
     let dir_name = sanitize_name(&meta.name);
     let base = canonical_skills_dir(env, &scope);
-    std::fs::create_dir_all(&base).map_err(|e| Error::io(&base, e))?;
     let target = base.join(&dir_name);
+    let copies = if update && !keeps_canonical(env, project, &meta.name, &target) {
+        agent_copies(env, &scope, &base, &dir_name)
+    } else {
+        Vec::new()
+    };
 
-    let action = if target.exists() || target.symlink_metadata().is_ok() {
+    let action = if !copies.is_empty() || target.symlink_metadata().is_ok() {
         "update"
     } else {
         "install"
     };
     let mut backup = Backup::new_in(env, project, action, &meta.name)?;
-    match install_steps(
-        env,
-        &mut backup,
-        Some(origin),
-        files,
-        &meta.name,
-        &target,
-        agents,
-    ) {
+    let done = if copies.is_empty() {
+        std::fs::create_dir_all(&base)
+            .map_err(|e| Error::io(&base, e))
+            .and_then(|()| {
+                install_steps(
+                    env,
+                    &mut backup,
+                    Some(origin),
+                    files,
+                    &meta.name,
+                    &target,
+                    agents,
+                )
+            })
+    } else {
+        refresh_copies(env, &mut backup, origin, files, &meta.name, &copies, agents)
+    };
+    match done {
         Ok((linked, note)) => Ok(backup.outcome(linked, note)),
         Err(e) => {
             backup.rollback();
             Err(e)
         }
     }
+}
+
+/// Whether an update of `name` goes to the canonical folder `target`: the
+/// skill is installed there and its lock entry doesn't say it was installed
+/// as copies. The same test as the CLI's `skills update`.
+fn keeps_canonical(env: &Env, project: Option<&Path>, name: &str, target: &Path) -> bool {
+    if !target.join(skill_md::SKILL_FILE).is_file() {
+        return false;
+    }
+    let mode = match project {
+        Some(dir) => read_local(dir)
+            .ok()
+            .and_then(|lock| lock.readable())
+            .and_then(|lock| lock.skills.get(name)?.install_mode.clone()),
+        None => read_global(env)
+            .ok()
+            .and_then(|lock| lock.readable())
+            .and_then(|lock| lock.skills.get(name)?.install_mode.clone()),
+    };
+    mode.as_deref() != Some(COPY_MODE)
+}
+
+/// The lockfile's `installMode` of a skill installed with `--copy`.
+const COPY_MODE: &str = "copy";
+
+/// The real folders (not links) named `dir_name` that hold a skill in the
+/// agents' own skills folders, each once, with the agents that read it. Found
+/// on disk: `skills add -a <agent>` doesn't always record the install mode.
+fn agent_copies(
+    env: &Env,
+    scope: &Scope,
+    base: &Path,
+    dir_name: &str,
+) -> Vec<(PathBuf, Vec<AgentId>)> {
+    let mut copies: Vec<(PathBuf, Vec<AgentId>)> = Vec::new();
+    for agent in Agent::all() {
+        if agent.reads_canonical(scope) {
+            continue;
+        }
+        let Some(agent_dir) = agent.skills_dir(env, scope) else {
+            continue;
+        };
+        if agent_dir == base {
+            continue;
+        }
+        let path = agent_dir.join(dir_name);
+        if let Some((_, ids)) = copies.iter_mut().find(|(p, _)| *p == path) {
+            ids.push(agent.id());
+            continue;
+        }
+        let is_folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
+        if is_folder && path.join(skill_md::SKILL_FILE).is_file() {
+            copies.push((path, vec![agent.id()]));
+        }
+    }
+    copies
+}
+
+/// Replaces each of `copies` with the new files, where it is. Returns the
+/// agents among `agents` that read one of them.
+fn refresh_copies(
+    env: &Env,
+    backup: &mut Backup<'_>,
+    origin: &Origin,
+    files: &FileMap,
+    name: &str,
+    copies: &[(PathBuf, Vec<AgentId>)],
+    agents: &[Agent],
+) -> Result<(Vec<AgentId>, Option<String>)> {
+    if backup.m.project.is_none() {
+        // First, so a rollback puts the same one back.
+        keep_baseline(env, backup)?;
+    }
+    for (copy, _) in copies {
+        let staged = stage(files, copy)?;
+        backup.stash(copy)?;
+        std::fs::rename(staged.keep(), copy).map_err(|e| Error::io(copy, e))?;
+        backup.created(copy)?;
+    }
+    let refreshed = agents
+        .iter()
+        .map(|a| a.id())
+        .filter(|id| copies.iter().any(|(_, ids)| ids.contains(id)))
+        .collect();
+    let note = record(env, backup, origin, files, name)?;
+    Ok((refreshed, note))
+}
+
+/// Writes `files` to a new folder next to `target`, ready to be renamed
+/// into its place; dropped, it is deleted.
+fn stage(files: &FileMap, target: &Path) -> Result<tempfile::TempDir> {
+    let base = target
+        .parent()
+        .ok_or_else(|| Error::Parse("invalid target".into()))?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".skillsmate-")
+        .tempdir_in(base)
+        .map_err(|e| Error::io(base, e))?;
+    for (rel, bytes) in files {
+        validate_snapshot_path(rel)?;
+        let path = join_rel(tmp.path(), rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| Error::io(&path, e))?;
+    }
+    Ok(tmp)
 }
 
 /// Creates a skill the user wrote: `skill_md` becomes its SKILL.md in the
@@ -210,24 +346,12 @@ pub(super) fn install_steps(
         keep_baseline(env, backup)?;
     }
     // 1. Write the new version next to the target.
-    let tmp = tempfile::Builder::new()
-        .prefix(".skillsmate-")
-        .tempdir_in(base)
-        .map_err(|e| Error::io(base, e))?;
-    for (rel, bytes) in files {
-        validate_snapshot_path(rel)?;
-        let path = join_rel(tmp.path(), rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-        }
-        std::fs::write(&path, bytes).map_err(|e| Error::io(&path, e))?;
-    }
+    let staged = stage(files, target)?;
     // 2. Move the old version (if any) into the backup, then swap in the new.
     if target.symlink_metadata().is_ok() {
         backup.stash(target)?;
     }
-    let tmp_path = tmp.keep();
-    std::fs::rename(&tmp_path, target).map_err(|e| Error::io(target, e))?;
+    std::fs::rename(staged.keep(), target).map_err(|e| Error::io(target, e))?;
     backup.created(target)?;
 
     // 3. Link into agents that don't read the canonical folder.
@@ -277,25 +401,41 @@ pub(super) fn install_steps(
     let Some(origin) = origin else {
         return Ok((linked, None));
     };
+    let note = record(env, backup, origin, files, name)?;
+    Ok((linked, note))
+}
+
+/// Records the skill like the CLI does, and remembers what was installed.
+/// An entry of the same source keeps what the CLI wrote and SkillsMate
+/// doesn't set: the install mode, a project's source URL and fields this
+/// version doesn't know.
+fn record(
+    env: &Env,
+    backup: &mut Backup<'_>,
+    origin: &Origin,
+    files: &FileMap,
+    name: &str,
+) -> Result<Option<String>> {
     let source = origin.source.as_str();
     let path_or = |previous: Option<&String>| origin.skill_path.clone().or(previous.cloned());
-    if let Some(dir) = &project {
-        let note = update_local_lock(dir, backup, name, |previous| {
+    if let Some(dir) = backup.m.project.clone() {
+        return update_local_lock(&dir, backup, name, |previous| {
+            let same = previous.filter(|p| p.source == source);
             Some(LocalLockEntry {
                 source: source.to_owned(),
-                source_url: None,
+                source_url: same.and_then(|p| p.source_url.clone()),
                 git_ref: origin.git_ref.clone(),
                 source_type: "github".into(),
                 skill_path: path_or(previous.and_then(|p| p.skill_path.as_ref())),
                 computed_hash: lock_hash(files),
-                install_mode: None,
-                extra: Map::new(),
+                install_mode: same.and_then(|p| p.install_mode.clone()),
+                extra: same.map_or_else(Map::new, |p| p.extra.clone()),
             })
-        })?;
-        return Ok((linked, note));
+        });
     }
     let note = update_lock(env, backup, name, |previous| {
         let now = now_iso();
+        let same = previous.filter(|p| p.source == source);
         Some(GlobalLockEntry {
             source: source.to_owned(),
             source_type: "github".into(),
@@ -309,12 +449,12 @@ pub(super) fn install_steps(
             installed_at: previous.map_or_else(|| now.clone(), |p| p.installed_at.clone()),
             updated_at: now,
             plugin_name: None,
-            install_mode: None,
-            extra: Map::new(),
+            install_mode: same.and_then(|p| p.install_mode.clone()),
+            extra: same.map_or_else(Map::new, |p| p.extra.clone()),
         })
     })?;
     set_baseline(env, name, Some(content_hash(files)))?;
-    Ok((linked, note))
+    Ok(note)
 }
 
 #[cfg(all(test, unix))]

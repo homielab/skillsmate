@@ -2,10 +2,12 @@
 
 use super::*;
 use crate::lock::read_global;
+use crate::lock::GlobalLockEntry;
 use crate::manage::testkit::*;
 use crate::manage::update::load_baselines;
 use crate::scan::scan_scope;
-use std::path::PathBuf;
+use serde_json::Map;
+use std::path::{Path, PathBuf};
 
 use crate::manage::backup::list_backups;
 use crate::manage::remove::remove;
@@ -322,4 +324,154 @@ fn version_1_project_lock_is_upgraded_like_the_cli() {
     assert_eq!(lock.skills["old"].computed_hash, lock_hash(&files_of_old));
     assert_eq!(lock.skills["edited"].computed_hash, "");
     assert_eq!(lock.skills["pdf"].source, "acme/skills");
+}
+
+/// A skill folder as `skills add -a <agent>` leaves it: real files, no link.
+fn write_copy(dir: &Path, files: &FileMap) {
+    for (rel, bytes) in files {
+        let path = join_rel(dir, rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, bytes).expect("write");
+    }
+}
+
+fn is_real_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+#[test]
+fn update_keeps_a_global_copy_where_it_is() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let e = env(home.path());
+    let copy = home.path().join(".claude/skills/pdf");
+    write_copy(&copy, &files("v1"));
+    // Recorded by the CLI, without an install mode and with a field this
+    // version doesn't know.
+    let mut lock = crate::lock::GlobalLock::default();
+    let mut extra = Map::new();
+    extra.insert("later".into(), serde_json::json!({"kept": true}));
+    lock.skills.insert(
+        "pdf".into(),
+        GlobalLockEntry {
+            source: "acme/skills".into(),
+            source_type: "github".into(),
+            source_url: "https://github.com/acme/skills.git".into(),
+            git_ref: None,
+            skill_path: Some("skills/pdf/SKILL.md".into()),
+            skill_folder_hash: "abc".into(),
+            installed_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            plugin_name: None,
+            install_mode: Some("copy".into()),
+            extra: extra.clone(),
+        },
+    );
+    crate::lock::write_global(&e, &lock).expect("lock");
+    let entry = |e: &Env| {
+        let lock = read_global(e).expect("lock").into_writable().expect("lock");
+        lock.skills.get("pdf").cloned().expect("entry")
+    };
+    let before = entry(&e);
+
+    let claude = agents(&["claude-code"]);
+    let out = update_in(&e, None, "acme/skills", &files("v2"), &claude).expect("update");
+    assert_eq!(out.linked, vec!["claude-code"]);
+    assert!(is_real_folder(&copy));
+    let forms = copy.join("references/forms.md");
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v2");
+    assert!(!home.path().join(".agents/skills").exists());
+    let after = entry(&e);
+    assert_eq!(after.install_mode, before.install_mode);
+    assert_eq!(after.extra, extra);
+    assert_eq!(after.installed_at, before.installed_at);
+    let [backup] = list_backups(&e).try_into().expect("one backup");
+    assert_eq!(backup.action, "update");
+
+    undo(&e, &out.backup_id).expect("undo");
+    assert!(is_real_folder(&copy));
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v1");
+    assert_eq!(entry(&e), before);
+    assert!(!home.path().join(".agents/skills").exists());
+}
+
+#[test]
+fn update_keeps_a_project_copy_where_it_is() {
+    let (_home, project, e) = known_project();
+    let dir = project.path();
+    let copy = dir.join(".claude/skills/pdf");
+    write_copy(&copy, &files("v1"));
+    // `skills add -a claude-code` records no install mode: the copy is
+    // found on disk.
+    let lock_path = dir.join("skills-lock.json");
+    std::fs::write(
+        &lock_path,
+        serde_json::json!({"version": 2, "skills": {"pdf": {
+            "source": "acme/skills",
+            "sourceUrl": "https://github.com/acme/skills.git",
+            "sourceType": "github",
+            "computedHash": lock_hash(&files("v1")),
+            "subagents": ["reviewer"]
+        }}})
+        .to_string(),
+    )
+    .expect("write");
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&lock_path).expect("lock")).expect("json")
+    };
+    let before = read();
+
+    let claude = agents(&["claude-code", "codex"]);
+    let out = update_in(&e, Some(dir), "acme/skills", &files("v2"), &claude).expect("update");
+    assert_eq!(out.linked, vec!["claude-code"]);
+    assert!(is_real_folder(&copy));
+    let forms = copy.join("references/forms.md");
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v2");
+    assert!(!dir.join(".agents").exists());
+    let crate::lock::LockState::Loaded(lock) = read_local(dir).expect("read") else {
+        panic!("expected a lock");
+    };
+    let entry = &lock.skills["pdf"];
+    assert_eq!(entry.computed_hash, lock_hash(&files("v2")));
+    assert_eq!(
+        entry.source_url.as_deref(),
+        Some("https://github.com/acme/skills.git")
+    );
+    assert_eq!(entry.extra["subagents"], serde_json::json!(["reviewer"]));
+    assert_eq!(entry.install_mode, None);
+    let [backup] = list_backups(&e).try_into().expect("one backup");
+    assert_eq!(backup.action, "update");
+
+    undo(&e, &out.backup_id).expect("undo");
+    assert!(is_real_folder(&copy));
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v1");
+    assert_eq!(read(), before);
+    assert!(!dir.join(".agents").exists());
+}
+
+#[test]
+fn update_of_a_linked_install_and_install_over_a_copy_stay_canonical() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let e = env(home.path());
+    let claude = agents(&["claude-code"]);
+    let canonical = home.path().join(".agents/skills/pdf");
+    let in_claude = home.path().join(".claude/skills/pdf");
+
+    // Canonical folder + link: updated there, the link stays.
+    install(&e, "acme/skills", &files("v1"), &claude).expect("install");
+    let up = update_in(&e, None, "acme/skills", &files("v2"), &claude).expect("update");
+    assert_eq!(up.linked, vec!["claude-code"]);
+    assert_eq!(std::fs::read_link(&in_claude).expect("link"), canonical);
+    let forms = canonical.join("references/forms.md");
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v2");
+    undo(&e, &up.backup_id).expect("undo");
+    assert_eq!(std::fs::read_to_string(&forms).expect("read"), "v1");
+    assert_eq!(std::fs::read_link(&in_claude).expect("link"), canonical);
+
+    // Install, unlike update, moves a copy to the canonical folder.
+    let other = named("other", "v1");
+    let copy = home.path().join(".claude/skills/other");
+    write_copy(&copy, &other);
+    install(&e, "acme/skills", &named("other", "v2"), &claude).expect("install");
+    assert!(home.path().join(".agents/skills/other/SKILL.md").is_file());
+    assert!(copy.symlink_metadata().expect("link").is_symlink());
 }

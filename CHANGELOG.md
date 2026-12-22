@@ -20,6 +20,7 @@
 - Icons across the app: every page in the sidebar, the buttons, the numbers at the top of a page, section titles and empty lists.
 
 ### Fixed
+- Update keeps a skill where the `skills` CLI put it: one installed as a copy for a single agent (`skills add -a <agent>`) is updated in that agent's folder, and is no longer moved to `.agents/skills` where other agents would load it too. Its backup is listed as an update, and what the CLI recorded about it in the lockfile stays.
 - Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it. Undoing many skills at once no longer pushes older backups out, and a folder that can't be fully removed is still saved whole.
 - Undo, Restore and moving a skill to another disk keep the links inside a skill's folder, and stop instead of leaving out a file they can't read.
 - Undoing a visibility change puts back only the skill visibility; everything else Claude Code wrote to its settings since stays.
