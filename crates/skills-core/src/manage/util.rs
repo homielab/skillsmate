@@ -11,7 +11,7 @@ use crate::lock::{
 use crate::projects::known_projects;
 use std::path::{Path, PathBuf};
 
-use super::backup::Backup;
+use super::backup::{Backup, Manifest};
 
 /// Applies `change` to the skill's global lock entry when the lock is safely
 /// writable, recording the previous entry in the backup. Returns a note for
@@ -171,6 +171,31 @@ pub(super) fn ensure_managed(env: &Env, project: Option<&Path>, path: &Path) -> 
             base: canonical_skills_dir(env, &scope_of(project)),
         })
     }
+}
+
+/// Checks everything a backup would move, delete or put back, before any of
+/// it is touched: a manifest that was tampered with changes nothing.
+pub(super) fn ensure_manifest(env: &Env, m: &Manifest) -> Result<()> {
+    let project = m.project.as_deref();
+    for path in &m.created {
+        ensure_managed(env, project, path)?;
+    }
+    for item in &m.items {
+        ensure_managed(env, project, &item.original)?;
+        let whole = match (item.kind.as_str(), &item.target, &item.stored) {
+            ("symlink", Some(_), _) => true,
+            ("dir", _, Some(stored)) => {
+                let mut parts = Path::new(stored).components();
+                matches!(parts.next(), Some(std::path::Component::Normal(_)))
+                    && parts.next().is_none()
+            }
+            _ => false,
+        };
+        if !whole {
+            return Err(Error::Parse("corrupt backup manifest".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `link` is a link that resolves to `target`.

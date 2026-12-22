@@ -148,7 +148,7 @@ pub fn check_listed(
     report: &ScanReport,
     home: &Path,
     display_name: impl Fn(AgentId) -> &'static str + Sync,
-    listed: impl Fn(AgentId, &str) -> Override,
+    listed: impl Fn(AgentId, &InstalledSkill) -> Override,
 ) -> HealthReport {
     let mut findings = Vec::new();
     let mut profiles = Vec::new();
@@ -234,10 +234,11 @@ pub fn check_listed(
             .filter(|a| *a != "universal")
             .collect();
         for a in agents {
-            let tokens = match listed(a, &skill.meta.name) {
+            let tokens = match listed(a, skill) {
                 Override::On => profile.startup_tokens,
                 Override::NameOnly => estimate_tokens(&skill.meta.name),
-                Override::Hidden => 0,
+                // It isn't told about this one at all.
+                Override::Hidden => continue,
             };
             match by_agent.iter_mut().find(|(id, _, _)| *id == a) {
                 Some(entry) => {

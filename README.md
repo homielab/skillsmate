@@ -37,7 +37,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **Audits:** checks installed skills against skills.sh's security partners (Gen Agent Trust Hub, Socket, Snyk, Runlayer, ZeroLeaks).
 - **Discover, Official, Topics, Agents:** search skills.sh with skills from its official list first (install counts are reported to skills.sh and not verified), browse first-party skills from 100+ companies and curated topics, and see all supported agents.
 - **Keyboard:** <kbd>⌘K</kbd> / <kbd>Ctrl K</kbd> jumps to any page, skill or action; <kbd>⌘1</kbd>–<kbd>⌘9</kbd> switch pages; <kbd>⌘R</kbd> rescans; <kbd>Esc</kbd> goes back.
-- **App updates:** shows the version and checks GitHub releases for a newer SkillsMate.
+- **App updates:** shows the version and checks GitHub releases for a newer SkillsMate each time it starts (not in the Mac App Store version).
 - Light and dark mode follow the system; set `SKILLSMATE_THEME=dark` or `light` to override.
 
 Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. If you want updates found for you, tick "Check when SkillsMate starts" under Updates on Health: it is off by default and checks at most once a day, then Health and Overview show how many skills have an update. Installing from a GitHub repo contacts GitHub only when you ask for that repo. SkillsMate sends no telemetry.

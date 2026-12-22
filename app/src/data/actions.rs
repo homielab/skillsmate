@@ -1201,7 +1201,7 @@ async fn confirm_backup(
         st.actions.last_backup = None;
     }
     if let Some(skill) = skill {
-        st.updates.results.remove(&skill);
+        st.updates.changed_since(&skill);
     }
     Ok(text)
 }
@@ -1718,7 +1718,9 @@ pub async fn save_skill_md(state: &AppState, key: String, text: String) -> Resul
     let outcome = blocking(move || manage::edit_skill_md(&env, &skill, &text))
         .await?
         .map_err(|e| e.to_string())?;
-    state.lock().actions.last_backup = Some(outcome.backup_id);
+    let mut st = state.lock();
+    st.actions.last_backup = Some(outcome.backup_id);
+    st.updates.changed_since(&outcome.skill);
     Ok(format!("Saved {}", outcome.skill))
 }
 
@@ -1736,12 +1738,7 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
     let skill = blocking(move || manage::undo(&env, &id))
         .await?
         .map_err(|e| format!("Couldn't undo: {e}"))?;
-    let mut st = state.lock();
-    st.updates.results.remove(&skill);
-    if st.updates.results.is_empty() {
-        // The old version may be back: "all up to date" needs a new check.
-        st.updates.checked = 0;
-    }
+    state.lock().updates.changed_since(&skill);
     Ok(format!("Restored {skill}"))
 }
 

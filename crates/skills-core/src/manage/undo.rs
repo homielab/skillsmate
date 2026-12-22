@@ -9,8 +9,8 @@ use super::backup::{backups_dir, read_manifest, Backup};
 use super::batch::{undo_batch, BATCH_ACTION};
 use super::update::set_baseline;
 use super::util::{
-    copy_dir, ensure_known_project, ensure_managed, link_raw, move_dir, remove_empty_local_lock,
-    update_local_lock, update_lock,
+    copy_dir, ensure_known_project, ensure_managed, ensure_manifest, link_raw, move_dir,
+    remove_empty_local_lock, update_local_lock, update_lock,
 };
 use super::visibility::{undo_settings, SETTINGS_ACTION};
 
@@ -41,6 +41,8 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
         return Ok(m.skill);
     }
 
+    ensure_manifest(env, &m)?;
+
     // Edits of a skill whose folder is a link: restore the files in place,
     // leaving the link alone.
     if m.action == "edit" {
@@ -66,7 +68,6 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
 
     // Remove what the operation created, newest first.
     for path in m.created.iter().rev() {
-        ensure_managed(env, project, path)?;
         match path.symlink_metadata() {
             Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => {
                 std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
@@ -79,7 +80,6 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
     }
     // Put back what it moved away, oldest last so nested order is preserved.
     for item in m.items.iter().rev() {
-        ensure_managed(env, project, &item.original)?;
         if item.original.symlink_metadata().is_ok() {
             return Err(Error::Parse(format!(
                 "can't restore {}: something is already there",

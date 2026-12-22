@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use super::backup::{backups_dir, list_backups, read_manifest, Backup, Manifest, Outcome};
 use super::update::{load_baselines, set_baseline};
 use super::util::{
-    copy_dir, ensure_known_project, ensure_managed, link_raw, update_local_lock, update_lock,
+    copy_dir, ensure_known_project, ensure_manifest, link_raw, update_local_lock, update_lock,
 };
 
 /// Changes to skill folders, whose backup holds what to put back.
@@ -42,6 +42,7 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
         ensure_known_project(env, p)?;
         read_local(p)?;
     }
+    ensure_manifest(env, &m)?;
     let mut new = Backup::new_in(env, project, "restore", &m.skill)?;
     let result = (|| -> Result<Option<String>> {
         // 1. Move what is at those places now out of the way.
@@ -59,7 +60,6 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
         }
         // 2. Put back what the backup holds, as copies so it stays usable.
         for item in &m.items {
-            ensure_managed(env, project, &item.original)?;
             if let Some(parent) = item.original.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
             }
@@ -183,6 +183,47 @@ mod tests {
         assert!(info
             .iter()
             .all(|b| b.restorable && b.size_bytes > 0 || b.action == "install"));
+    }
+
+    #[test]
+    fn a_tampered_backup_changes_nothing() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let id = install(&e, "acme/skills", &files("v2"), &a)
+            .expect("v2")
+            .backup_id;
+        let outside = home.path().join("notes");
+        std::fs::create_dir_all(&outside).expect("dir");
+        let md = home.path().join(".agents/skills/pdf/references/forms.md");
+        let path = backups_dir(&e).join(&id).join("manifest.json");
+        let good = std::fs::read_to_string(&path).expect("read");
+        let count = list_backups(&e).len();
+        for (key, value) in [
+            ("created", serde_json::json!([outside])),
+            (
+                "items",
+                serde_json::json!([{"original": outside, "kind": "dir", "stored": "item-0"}]),
+            ),
+            (
+                "items",
+                serde_json::json!([{
+                    "original": home.path().join(".agents/skills/pdf"),
+                    "kind": "dir",
+                    "stored": "../../x"
+                }]),
+            ),
+        ] {
+            let mut m: serde_json::Value = serde_json::from_str(&good).expect("json");
+            m[key] = value;
+            std::fs::write(&path, m.to_string()).expect("write");
+            assert!(restore(&e, &id).is_err());
+            assert!(undo(&e, &id).is_err());
+            assert!(outside.is_dir());
+            assert_eq!(std::fs::read_to_string(&md).expect("still there"), "v2");
+            assert_eq!(list_backups(&e).len(), count, "no backup of a refusal");
+        }
     }
 
     #[test]

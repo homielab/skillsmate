@@ -51,7 +51,42 @@ impl UpdateInfo {
 pub struct UpdatesState {
     pub results: HashMap<String, UpdateInfo>,
     pub checked: usize,
+    /// Skills skills.sh has no published copy of.
     pub unavailable: usize,
+    /// Skills that couldn't be fetched, offline for example.
+    pub failed: usize,
+    /// A skill was put back or edited since the check, so what it found no
+    /// longer covers every skill.
+    pub stale: bool,
+}
+
+impl UpdatesState {
+    /// `skill` (or, after undoing a batch, some skills) changed to a version
+    /// the last check didn't see.
+    pub fn changed_since(&mut self, skill: &str) {
+        self.results.remove(skill);
+        self.stale = self.checked > 0;
+    }
+}
+
+/// The line under Updates when there is no update to list.
+fn nothing_listed(u: &UpdatesState) -> String {
+    if u.checked == 0 {
+        "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.".to_owned()
+    } else if u.failed > 0 {
+        format!(
+            "{} couldn't be checked. Check your connection and try again.",
+            plural(u.failed, "skill", "skills")
+        )
+    } else if u.stale {
+        "Your skills changed since this check. Check again to compare them.".to_owned()
+    } else if u.unavailable >= u.checked {
+        "skills.sh has no published copy of your skills to compare with.".to_owned()
+    } else if u.unavailable > 0 {
+        "Every other skill matches its published version.".to_owned()
+    } else {
+        "Every skill from skills.sh matches its published version.".to_owned()
+    }
 }
 
 struct Target {
@@ -64,6 +99,8 @@ struct Target {
 enum Checked {
     Done(UpdateInfo),
     Unavailable,
+    /// The request failed.
+    Failed,
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +191,8 @@ pub struct HealthView {
     pub badge: usize,
     pub updates: Vec<UpdateRow>,
     pub updates_status: String,
+    /// The line shown when there is no update to list.
+    pub updates_note: String,
 }
 
 /// One side of an overlap comparison, from the last scan.
@@ -281,30 +320,40 @@ pub fn health_view(st: &State) -> HealthView {
         })
         .collect();
 
-    // Empty until a check has run, so the "Check for updates" prompt stays;
-    // after that, an empty list with a status line means everything is current.
+    // Empty until a check has run, so the "Check for updates" prompt stays.
     let updates_status = if updates.checked == 0 {
         String::new()
-    } else if updates.results.is_empty() {
-        // Everything that differed has been updated since the check.
-        "All up to date".to_owned()
     } else {
-        let mut s = format!("{} up to date", count(UpdateState::UpToDate));
+        let mut parts: Vec<String> = Vec::new();
+        let current = count(UpdateState::UpToDate);
+        if current > 0 {
+            parts.push(format!("{current} up to date"));
+        }
         if available > 0 {
-            s.push_str(&format!(" · {}", plural(available, "update", "updates")));
+            parts.push(plural(available, "update", "updates"));
         }
         let edited = count(UpdateState::EditedLocally) + count(UpdateState::Diverged);
         if edited > 0 {
-            s.push_str(&format!(" · {edited} edited locally"));
+            parts.push(format!("{edited} edited locally"));
         }
         let differs = count(UpdateState::Differs);
         if differs > 0 {
-            s.push_str(&format!(" · {differs} differ from skills.sh"));
+            parts.push(format!("{differs} differ from skills.sh"));
         }
         if updates.unavailable > 0 {
-            s.push_str(&format!(" · {} not on skills.sh", updates.unavailable));
+            parts.push(format!("{} not on skills.sh", updates.unavailable));
         }
-        s
+        if updates.failed > 0 {
+            parts.push(format!("{} not checked", updates.failed));
+        }
+        if updates.stale {
+            parts.push("changed since the check".to_owned());
+        }
+        if parts.is_empty() {
+            // Everything that differed has been updated since the check.
+            parts.push("All up to date".to_owned());
+        }
+        parts.join(" · ")
     };
 
     HealthView {
@@ -319,6 +368,7 @@ pub fn health_view(st: &State) -> HealthView {
         badge: problems + warnings + available,
         updates: update_rows,
         updates_status,
+        updates_note: nothing_listed(updates),
     }
 }
 
@@ -373,6 +423,8 @@ pub async fn check_updates(state: &AppState) -> Result<UpdatesChecked, String> {
     let u = &mut st.updates;
     u.checked = results.len();
     u.unavailable = 0;
+    u.failed = 0;
+    u.stale = false;
     for (name, r) in results {
         match r {
             Checked::Done(info) => {
@@ -380,6 +432,10 @@ pub async fn check_updates(state: &AppState) -> Result<UpdatesChecked, String> {
             }
             Checked::Unavailable => {
                 u.unavailable += 1;
+                u.results.remove(&name);
+            }
+            Checked::Failed => {
+                u.failed += 1;
                 u.results.remove(&name);
             }
         }
@@ -430,14 +486,24 @@ async fn check_all(
         set.spawn(async move {
             let _permit = permits.acquire().await;
             let mut remote = None;
+            let mut failed = false;
             for slug in &t.slugs {
-                if let Ok(Some(files)) = client.download(&t.source, slug).await {
-                    remote = Some(files);
-                    break;
+                match client.download(&t.source, slug).await {
+                    Ok(Some(files)) => {
+                        remote = Some(files);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => failed = true,
                 }
             }
             let Some(remote) = remote else {
-                return (t.name, Checked::Unavailable);
+                let why = if failed {
+                    Checked::Failed
+                } else {
+                    Checked::Unavailable
+                };
+                return (t.name, why);
             };
             let path = t.path.clone();
             let local = tokio::task::spawn_blocking(move || read_skill_files(&path))
@@ -552,6 +618,45 @@ mod tests {
             assert!(side.claude && side.description == description);
             assert!(!side.size.is_empty() && !side.tokens.is_empty() && !side.usage.is_empty());
         }
+    }
+
+    #[test]
+    fn up_to_date_is_only_said_when_every_skill_was_compared() {
+        let note = |u: UpdatesState| {
+            let home = testkit::home();
+            let state = testkit::scanned(&home);
+            state.lock().updates = u;
+            let v = health_view(&state.lock());
+            (v.updates_status, v.updates_note)
+        };
+        let checked = |unavailable, failed, stale| UpdatesState {
+            checked: 2,
+            unavailable,
+            failed,
+            stale,
+            ..Default::default()
+        };
+        let (status, fine) = note(checked(0, 0, false));
+        assert!(status.starts_with("All"), "{status}");
+        for u in [
+            checked(0, 2, false),
+            checked(2, 0, false),
+            checked(1, 1, false),
+            checked(0, 0, true),
+        ] {
+            let (status, text) = note(u);
+            assert!(!status.starts_with("All"), "{status}");
+            assert_ne!(text, fine);
+        }
+
+        // Undoing an update brings back a version nobody compared.
+        let mut u = checked(0, 0, false);
+        u.changed_since("2 skills");
+        assert!(u.stale);
+        // Before any check there is nothing to doubt.
+        let mut u = UpdatesState::default();
+        u.changed_since("pdf");
+        assert!(!u.stale);
     }
 
     #[test]

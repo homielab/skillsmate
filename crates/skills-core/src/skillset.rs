@@ -74,7 +74,10 @@ pub fn export(skills: &[InstalledSkill], lock: Option<&GlobalLock>) -> Export {
     for skill in skills {
         let entry = lock.and_then(|l| l.skills.get(&skill.meta.name));
         match entry {
-            Some(e) if e.source_type == "github" && is_skills_sh_source(&e.source) => {
+            Some(e)
+                if e.source_type == "github"
+                    && install_command(&e.source, &skill.meta.name).is_some() =>
+            {
                 let mut agents: Vec<String> = Vec::new();
                 for i in &skill.installs {
                     if i.agent != "universal" && !agents.iter().any(|a| a == i.agent) {
@@ -116,7 +119,10 @@ pub fn to_script(set: &SkillSet) -> String {
         "#!/bin/sh\n# Installs these skills globally with the skills CLI (https://skills.sh).\nset -e\n",
     );
     for s in &set.skills {
-        text.push_str(&install_command(&s.source, &s.name));
+        let Some(command) = install_command(&s.source, &s.name) else {
+            continue;
+        };
+        text.push_str(&command);
         for a in &s.agents {
             text.push_str(&format!(" -a {}", quote(a)));
         }
@@ -126,12 +132,16 @@ pub fn to_script(set: &SkillSet) -> String {
 }
 
 /// The CLI command that installs one skill globally, quoted for a POSIX shell.
-pub fn install_command(source: &str, name: &str) -> String {
-    format!(
+/// `None` when a source or name starting with `-` would read as an option.
+pub fn install_command(source: &str, name: &str) -> Option<String> {
+    if source.starts_with('-') || name.starts_with('-') {
+        return None;
+    }
+    Some(format!(
         "npx skills add {} --skill {} -g",
         quote(source),
         quote(name)
-    )
+    ))
 }
 
 /// Single-quotes `s` for a POSIX shell unless it is plainly safe.
@@ -223,6 +233,27 @@ pub fn import_agents(recorded: &[String], available: &[Agent]) -> Vec<Agent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_reads_as_an_option_reaches_no_command() {
+        for name in ["-x", "--all"] {
+            assert_eq!(install_command("acme/skills", name), None);
+            let set = SkillSet {
+                format: FORMAT.into(),
+                version: VERSION,
+                skills: vec![SetSkill {
+                    name: name.into(),
+                    source: "acme/skills".into(),
+                    agents: vec![],
+                }],
+            };
+            assert!(!to_script(&set).contains("npx"), "{name}");
+        }
+        assert_eq!(
+            install_command("acme/skills", "pdf").as_deref(),
+            Some("npx skills add acme/skills --skill pdf -g")
+        );
+    }
     use crate::env::{Env, Scope};
     use crate::files::FileMap;
     use crate::lock::{read_global, LockState};

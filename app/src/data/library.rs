@@ -97,7 +97,7 @@ impl SkillLinks {
             skill_md: folder.join("SKILL.md"),
             path: folder.display().to_string(),
             command: source
-                .map(|s| install_command(s, &skill.meta.name))
+                .and_then(|s| install_command(s, &skill.meta.name))
                 .unwrap_or_default(),
             folder,
         }
@@ -633,10 +633,12 @@ fn scan(env: &Env) -> LibraryState {
     }
 
     let mut health = health::check_listed(&report, env.home(), display_name, |agent, skill| {
-        if agent == groups::CLAUDE_CODE {
-            listed.state(skill)
-        } else {
+        if agent != groups::CLAUDE_CODE {
             Override::On
+        } else if skill.meta.model_invocation_disabled {
+            Override::Hidden
+        } else {
+            listed.state(&skill.meta.name)
         }
     });
     // An overlap is settled once Claude Code no longer shows one of the

@@ -292,14 +292,7 @@ impl Render for HealthPage {
             cx,
         )
         .child(if h.updates.is_empty() {
-            muted(
-                if checked {
-                    "Every skill from skills.sh matches its published version."
-                } else {
-                    "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh."
-                },
-                cx,
-            )
+            muted(h.updates_note.clone(), cx)
             .into_any_element()
         } else {
             divided(
