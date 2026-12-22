@@ -255,29 +255,37 @@ pub fn unused_lately(
 
 /// One line per serious risk in a skill's folder, for a group's problems.
 fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
-    let read = read_skill_files(dir).and_then(|files| Ok((files, read_excluded_files(dir)?)));
-    let (files, rest) = match read {
-        Ok(read) => read,
-        // Not checked isn't clean.
-        Err(_) => {
-            return vec![format!(
-                "{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.",
-                meta.display_name()
-            )]
-        }
+    // Not checked isn't clean.
+    let Ok(files) = read_skill_files(dir) else {
+        return vec![format!(
+            "{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.",
+            meta.display_name()
+        )];
     };
-    security::scan_with(&files, &rest, Some(meta))
-        .into_iter()
-        .filter(|r| r.rule.level() == Level::High)
-        .map(|r| {
-            format!(
-                "{}: {}. {}",
-                meta.display_name(),
-                r.rule.title(),
-                r.evidence()
-            )
-        })
-        .collect()
+    let mut lines = Vec::new();
+    // Too much beside the skill: its own files are still checked.
+    let rest = read_excluded_files(dir).unwrap_or_else(|_| {
+        lines.push(format!(
+            "{}'s folder also holds files that aren't part of the skill (such as a .git or __pycache__ folder), too many or too large to check. Look through them before you trust it.",
+            meta.display_name()
+        ));
+        Default::default()
+    });
+    let risks = security::scan_with(&files, &rest, Some(meta));
+    lines.extend(
+        risks
+            .into_iter()
+            .filter(|r| r.rule.level() == Level::High)
+            .map(|r| {
+                format!(
+                    "{}: {}. {}",
+                    meta.display_name(),
+                    r.rule.title(),
+                    r.evidence()
+                )
+            }),
+    );
+    lines
 }
 
 fn join_note(parts: &[&str]) -> String {

