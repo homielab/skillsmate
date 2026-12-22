@@ -1740,7 +1740,7 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
         let content = find_backup(&env, &id).is_ok_and(|b| {
             matches!(
                 b.action.as_str(),
-                "install" | "update" | "remove" | "restore" | "create" | "edit" | "batch"
+                "install" | "update" | "remove" | "restore" | "undo" | "create" | "edit" | "batch"
             )
         });
         manage::undo(&env, &id).map(|skill| (skill, content))

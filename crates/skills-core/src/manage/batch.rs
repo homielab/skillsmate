@@ -74,12 +74,12 @@ pub fn batch<T>(
 
 /// Reverses a batch, newest operation first. A part that can't be undone
 /// stops it; the parts not yet undone stay in the backup for another try.
-pub(super) fn undo_batch(env: &Env, dir: &Path, mut m: Manifest) -> Result<String> {
+pub(super) fn undo_batch(env: &Env, dir: &Path, mut m: Manifest, keep: bool) -> Result<String> {
     while let Some(part) = m.parts.last().cloned() {
         if part.contains(['/', '\\']) || part.contains("..") {
             return Err(Error::Parse("invalid backup id".into()));
         }
-        undo_dir(env, &dir.join("parts").join(&part))?;
+        undo_dir(env, &dir.join("parts").join(&part), keep)?;
         m.parts.pop();
         let json = serde_json::to_string_pretty(&m).map_err(|e| Error::Json {
             path: dir.join("manifest.json"),
@@ -149,10 +149,13 @@ mod tests {
         assert_eq!(scan_scope(&e, &Scope::Global).skills.len(), 2);
         assert_eq!(undo(&e, &up_id).expect("undo update"), "2 skills");
         assert!(skill_md("alpha").contains("v1") && skill_md("beta").contains("v1"));
-        assert!(
-            list_backups(&e).len() == 2,
-            "only the two installs are left"
-        );
+        // The two installs, and the updated versions the undo took away.
+        let actions = |e: &Env| -> Vec<String> {
+            let mut all: Vec<String> = list_backups(e).into_iter().map(|b| b.action).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(actions(&e), ["install", "install", "undo", "undo"]);
 
         // Nothing worked: no backup at all.
         let none = batch(
@@ -163,6 +166,6 @@ mod tests {
         )
         .expect("batch");
         assert!(none.backup_id.is_none());
-        assert_eq!(list_backups(&e).len(), 2);
+        assert_eq!(list_backups(&e).len(), 4);
     }
 }

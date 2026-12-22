@@ -6,16 +6,18 @@ use crate::lock::{read_local, GlobalLockEntry, LocalLockEntry};
 use std::path::PathBuf;
 
 use super::backup::{backups_dir, list_backups, read_manifest, Backup, Manifest, Outcome};
+use super::undo::UNDO_ACTION;
 use super::update::{load_baselines, set_baseline};
 use super::util::{
-    copy_dir, ensure_known_project, ensure_manifest, link_raw, update_local_lock, update_lock,
+    copy_dir_into_place, ensure_known_project, ensure_manifest, link_raw, update_local_lock,
+    update_lock,
 };
 
 /// Changes to skill folders, whose backup holds what to put back.
 pub(super) fn restorable(m: &Manifest) -> bool {
     matches!(
         m.action.as_str(),
-        "install" | "update" | "remove" | "restore" | "create"
+        "install" | "update" | "remove" | "restore" | "create" | UNDO_ACTION
     )
 }
 
@@ -65,7 +67,11 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
             }
             match (item.kind.as_str(), &item.target, &item.stored) {
                 ("symlink", Some(target), _) => link_raw(target, &item.original)?,
-                ("dir", _, Some(stored)) => copy_dir(&dir.join(stored), &item.original)?,
+                // Whole or not at all: a copy that fails leaves nothing
+                // here for the rollback to trip over.
+                ("dir", _, Some(stored)) => {
+                    copy_dir_into_place(&dir.join(stored), &item.original)?;
+                }
                 _ => return Err(Error::Parse("corrupt backup manifest".into())),
             }
             new.created(&item.original)?;
@@ -141,11 +147,13 @@ pub fn delete_backups_older_than(env: &Env, days: u64) -> Result<usize> {
 mod tests {
     use super::*;
     use crate::env::Scope;
+    use crate::manage::backup::BackupInfo;
     use crate::manage::install::install;
     use crate::manage::remove::remove;
     use crate::manage::testkit::*;
     use crate::manage::undo::undo;
     use crate::scan::scan_scope;
+    use std::path::Path;
 
     #[test]
     fn restoring_an_older_backup_works_and_can_be_undone() {
@@ -269,5 +277,182 @@ mod tests {
         delete_backup(&e, &ids[2]).expect("delete");
         assert!(list_backups(&e).is_empty());
         assert!(delete_backup(&e, "../x").is_err());
+    }
+
+    #[test]
+    fn a_copy_keeps_links_and_fails_on_what_it_cant_read() {
+        use crate::manage::util::copy_dir;
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let from = tmp.path().join("from");
+        std::fs::create_dir_all(from.join("sub")).expect("mkdir");
+        std::fs::write(from.join("sub/a.md"), "a").expect("write");
+        std::os::unix::fs::symlink("sub/a.md", from.join("to-file")).expect("link");
+        std::os::unix::fs::symlink("sub", from.join("to-dir")).expect("link");
+        std::os::unix::fs::symlink("nowhere", from.join("dangling")).expect("link");
+
+        let to = tmp.path().join("to");
+        copy_dir(&from, &to).expect("copy");
+        for (link, target) in [
+            ("to-file", "sub/a.md"),
+            ("to-dir", "sub"),
+            ("dangling", "nowhere"),
+        ] {
+            assert_eq!(
+                std::fs::read_link(to.join(link)).expect(link),
+                Path::new(target)
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(to.join("to-file")).expect("read"),
+            "a"
+        );
+
+        let secret = from.join("sub/secret.md");
+        std::fs::write(&secret, "s").expect("write");
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        // Someone who can read everything (root) can't run this part.
+        if std::fs::read(&secret).is_err() {
+            assert!(copy_dir(&from, &tmp.path().join("again")).is_err());
+        }
+    }
+
+    #[test]
+    fn restore_keeps_a_link_inside_the_skill() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let link = home.path().join(".agents/skills/pdf/forms-link.md");
+        std::os::unix::fs::symlink("references/forms.md", &link).expect("link");
+        let to_v2 = install(&e, "acme/skills", &files("v2"), &a).expect("v2");
+        assert!(link.symlink_metadata().is_err());
+
+        restore(&e, &to_v2.backup_id).expect("restore");
+        assert_eq!(
+            std::fs::read_link(&link).expect("still a link"),
+            Path::new("references/forms.md")
+        );
+        assert_eq!(std::fs::read_to_string(&link).expect("read"), "v1");
+    }
+
+    #[test]
+    fn a_restore_that_fails_midway_leaves_what_was_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let to_v2 = install(&e, "acme/skills", &files("v2"), &a).expect("v2");
+        let skills = home.path().join(".agents/skills");
+        let md = skills.join("pdf/references/forms.md");
+
+        // One file of the stored copy can't be read anymore.
+        let stored = backups_dir(&e)
+            .join(&to_v2.backup_id)
+            .join("item-0/references/forms.md");
+        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        if std::fs::read(&stored).is_ok() {
+            return; // root reads everything
+        }
+        let before = list_backups(&e).len();
+        assert!(restore(&e, &to_v2.backup_id).is_err());
+        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+
+        assert_eq!(std::fs::read_to_string(&md).expect("still there"), "v2");
+        assert_eq!(lock_names(&e), vec!["pdf"]);
+        let left: Vec<String> = std::fs::read_dir(&skills)
+            .expect("read")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["pdf"], "no half-copied folder");
+        assert_eq!(list_backups(&e).len(), before, "no backup of a failure");
+
+        // Without the skill in place, the path stays absent.
+        let gone = remove(&e, &scanned(&e, "pdf")).expect("remove");
+        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        assert!(restore(&e, &to_v2.backup_id).is_err());
+        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert!(skills.join("pdf").symlink_metadata().is_err());
+        assert_eq!(std::fs::read_dir(&skills).expect("read").count(), 0);
+        restore(&e, &gone.backup_id).expect("the other backup still works");
+        assert_eq!(std::fs::read_to_string(&md).expect("back"), "v2");
+    }
+
+    #[test]
+    fn undo_saves_what_it_takes_away() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let to_v2 = install(&e, "acme/skills", &files("v2"), &a).expect("v2");
+        let md = home.path().join(".agents/skills/pdf/references/forms.md");
+        // Work done after the update.
+        std::fs::write(&md, "mine").expect("write");
+
+        undo(&e, &to_v2.backup_id).expect("undo");
+        assert_eq!(std::fs::read_to_string(&md).expect("read"), "v1");
+        let kept: Vec<BackupInfo> = list_backups(&e)
+            .into_iter()
+            .filter(|b| b.action == "undo")
+            .collect();
+        let [kept] = kept.as_slice() else {
+            panic!("one backup of the undo, got {}", kept.len());
+        };
+        assert!(kept.restorable && kept.skill == "pdf");
+        assert!(!list_backups(&e).iter().any(|b| b.id == to_v2.backup_id));
+
+        // From Backups, the folder as it was just before the undo comes back.
+        restore(&e, &kept.id).expect("restore");
+        assert_eq!(std::fs::read_to_string(&md).expect("read"), "mine");
+        assert!(home.path().join(".claude/skills/pdf/SKILL.md").is_file());
+        assert_eq!(lock_names(&e), vec!["pdf"]);
+
+        // Undoing a removal takes nothing away, so it leaves no backup.
+        let count = list_backups(&e).len();
+        let gone = remove(&e, &scanned(&e, "pdf")).expect("remove");
+        undo(&e, &gone.backup_id).expect("undo");
+        assert_eq!(std::fs::read_to_string(&md).expect("read"), "mine");
+        assert_eq!(list_backups(&e).len(), count);
+    }
+
+    #[test]
+    fn pruning_never_follows_the_id_a_manifest_states() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let root = backups_dir(&e);
+        let keep = e.data_dir().join("settings.json");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(&keep, "{}").expect("write");
+        // More than are kept; the oldest ones claim to be somewhere else.
+        let total = 40;
+        for n in 0..total {
+            let dir = root.join(format!("b{n:02}"));
+            std::fs::create_dir(&dir).expect("mkdir");
+            let id = match n {
+                0 => "..".to_owned(),
+                1 => "../..".to_owned(),
+                2 => format!("b{:02}", total - 1),
+                _ => format!("b{n:02}"),
+            };
+            let manifest = serde_json::json!({
+                "version": 1, "id": id, "action": "install", "skill": "pdf",
+                "createdAt": format!("2026-01-{:02}T00:00:00.000Z", n + 1),
+                "items": [], "created": [], "lockBefore": null, "lockTouched": false,
+                "baselineBefore": null,
+            });
+            std::fs::write(dir.join("manifest.json"), manifest.to_string()).expect("write");
+        }
+        crate::manage::backup::prune_backups(&e);
+
+        assert!(keep.is_file() && home.path().is_dir());
+        let mut left: Vec<String> = list_backups(&e).into_iter().map(|b| b.id).collect();
+        left.sort();
+        let newest: Vec<String> = (10..total).map(|n| format!("b{n:02}")).collect();
+        assert_eq!(
+            left, newest,
+            "the oldest folders went, whatever they claimed"
+        );
     }
 }

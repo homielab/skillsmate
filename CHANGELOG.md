@@ -5,6 +5,12 @@
 ### Added
 - Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from.
 
+### Fixed
+- Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it.
+- Undo, Restore and moving a skill to another disk keep the links inside a skill's folder, and stop instead of leaving out a file they can't read.
+- Undoing a visibility change puts back only the skill visibility; everything else Claude Code wrote to its settings since stays.
+- A restore that fails halfway leaves the skill as it was, with no half-copied folder.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

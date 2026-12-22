@@ -78,6 +78,7 @@ mod tests {
     use crate::manage::undo::undo;
     use crate::manage::update::{compare, load_baselines, UpdateState};
     use crate::scan::scan_scope;
+    use std::path::Path;
 
     #[test]
     fn edit_validates_backs_up_and_undoes() {
@@ -117,5 +118,80 @@ mod tests {
             .join(".claude/skills/pdf")
             .symlink_metadata()
             .is_ok());
+    }
+
+    #[test]
+    fn a_link_inside_a_skill_survives_edit_and_undo() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        install(&e, "acme/skills", &files("v1"), &agents(&["claude-code"])).expect("install");
+        let dir = home.path().join(".agents/skills/pdf");
+        let link = dir.join("forms-link.md");
+        std::os::unix::fs::symlink("references/forms.md", &link).expect("link");
+        let skill = scan_scope(&e, &Scope::Global).skills.remove(0);
+
+        let edited = "---\nname: pdf\ndescription: Edited. Use when testing.\n---\n# Mine\n";
+        let out = edit_skill_md(&e, &skill, edited).expect("edit");
+        undo(&e, &out.backup_id).expect("undo");
+        assert_eq!(
+            std::fs::read_link(&link).expect("still a link"),
+            Path::new("references/forms.md")
+        );
+        assert_eq!(std::fs::read_to_string(&link).expect("read"), "v1");
+        assert!(!std::fs::read_to_string(dir.join("SKILL.md"))
+            .expect("read")
+            .contains("Mine"));
+    }
+
+    #[test]
+    fn undoing_an_edit_of_a_linked_skill_keeps_what_was_there() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let real = home.path().join("mine/notes");
+        std::fs::create_dir_all(&real).expect("mkdir");
+        let original = "---\nname: notes\ndescription: Notes. Use when writing.\n---\n# Notes\n";
+        std::fs::write(real.join("SKILL.md"), original).expect("write");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::os::unix::fs::symlink(&real, skills.join("notes")).expect("link");
+        let skill = scanned(&e, "notes");
+
+        let edited = "---\nname: notes\ndescription: Edited. Use when testing.\n---\n# Mine\n";
+        let out = edit_skill_md(&e, &skill, edited).expect("edit");
+        // Work done after the edit.
+        std::fs::write(real.join("later.md"), "later").expect("write");
+        undo(&e, &out.backup_id).expect("undo");
+
+        assert_eq!(
+            std::fs::read_to_string(real.join("SKILL.md")).expect("read"),
+            original
+        );
+        assert!(!real.join("later.md").exists());
+        assert!(skills
+            .join("notes")
+            .symlink_metadata()
+            .expect("link")
+            .file_type()
+            .is_symlink());
+        let [kept] = crate::manage::backup::list_backups(&e)
+            .try_into()
+            .expect("one backup");
+        let stored = crate::manage::backup::backups_dir(&e)
+            .join(&kept.id)
+            .join("item-0");
+        assert_eq!(
+            std::fs::read_to_string(stored.join("later.md")).expect("kept"),
+            "later"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stored.join("SKILL.md")).expect("kept"),
+            edited
+        );
+        // And that backup puts it back the same way.
+        undo(&e, &kept.id).expect("undo the undo");
+        assert_eq!(
+            std::fs::read_to_string(real.join("later.md")).expect("back"),
+            "later"
+        );
     }
 }

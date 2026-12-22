@@ -5,29 +5,38 @@ use crate::error::{Error, Result};
 use crate::lock::{GlobalLockEntry, LocalLockEntry};
 use std::path::Path;
 
-use super::backup::{backups_dir, read_manifest, Backup};
+use super::backup::{backups_dir, prune_backups, read_manifest, Backup, Item, Manifest};
 use super::batch::{undo_batch, BATCH_ACTION};
-use super::update::set_baseline;
+use super::update::{load_baselines, set_baseline};
 use super::util::{
     copy_dir, ensure_known_project, ensure_managed, ensure_manifest, link_raw, move_dir,
     remove_empty_local_lock, remove_link, update_local_lock, update_lock,
 };
 use super::visibility::{undo_settings, SETTINGS_ACTION};
 
+/// The backup an undo leaves: what it took away, so changes made after the
+/// undone operation can still be restored.
+pub(super) const UNDO_ACTION: &str = "undo";
+
 /// Reverses an operation from its backup. Returns the skill name, or for a
-/// batch "N skills".
+/// batch "N skills". A skill folder the undo takes away goes into a new
+/// backup first, as it is now.
 pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
     if backup_id.contains(['/', '\\']) || backup_id.contains("..") {
         return Err(Error::Parse("invalid backup id".into()));
     }
-    undo_dir(env, &backups_dir(env).join(backup_id))
+    let skill = undo_dir(env, &backups_dir(env).join(backup_id), true)?;
+    prune_backups(env);
+    Ok(skill)
 }
 
-pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
+/// `keep` = save the folders this removes in a new backup; `false` for the
+/// rollback of an operation that failed, whose folders are half-done work.
+pub(super) fn undo_dir(env: &Env, dir: &Path, keep: bool) -> Result<String> {
     let dir = dir.to_path_buf();
     let m = read_manifest(&dir)?;
     if m.action == BATCH_ACTION {
-        return undo_batch(env, &dir, m);
+        return undo_batch(env, &dir, m, keep);
     }
 
     let project = m.project.as_deref();
@@ -56,25 +65,91 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
                 let real = std::fs::canonicalize(&item.original)
                     .map_err(|e| Error::io(&item.original, e))?;
                 let stored = dir.join(item.stored.as_deref().unwrap_or("item-0"));
-                let restored = real.with_extension("skillsmate-restore");
-                copy_dir(&stored, &restored)?;
-                std::fs::remove_dir_all(&real).map_err(|e| Error::io(&real, e))?;
-                std::fs::rename(&restored, &real).map_err(|e| Error::io(&real, e))?;
+                undo_linked_edit(env, &m, item, &real, &stored, keep)?;
                 let _ = std::fs::remove_dir_all(&dir);
                 return Ok(m.skill);
             }
         }
     }
 
+    let mut saved = match keep {
+        true => Some(Backup::new_in(env, project, UNDO_ACTION, &m.skill)?),
+        false => None,
+    };
+    let result = undo_items(env, &dir, &m, &mut saved);
+    // The new backup stays when it holds a folder, also after a failure:
+    // that folder is nowhere else now.
+    if let Some(saved) = saved {
+        if saved.m.items.iter().any(|i| i.kind == "dir") {
+            saved.save()?;
+        } else {
+            let _ = std::fs::remove_dir_all(&saved.dir);
+        }
+    }
+    result?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(m.skill)
+}
+
+/// Puts the stored copy of a linked skill back in place of the folder's
+/// contents. The contents as they are now go into a backup of their own (an
+/// edit's, so undoing it works on the linked folder too).
+fn undo_linked_edit(
+    env: &Env,
+    m: &Manifest,
+    item: &Item,
+    real: &Path,
+    stored: &Path,
+    keep: bool,
+) -> Result<()> {
+    let restored = real.with_extension("skillsmate-restore");
+    let _ = std::fs::remove_dir_all(&restored);
+    if let Err(e) = copy_dir(stored, &restored) {
+        let _ = std::fs::remove_dir_all(&restored);
+        return Err(e);
+    }
+    if keep {
+        let mut saved = Backup::new_in(env, m.project.as_deref(), "edit", &m.skill)?;
+        let name = "item-0".to_owned();
+        if let Err(e) = move_dir(real, &saved.dir.join(&name)) {
+            let _ = std::fs::remove_dir_all(&saved.dir);
+            let _ = std::fs::remove_dir_all(&restored);
+            return Err(e);
+        }
+        saved.m.items.push(Item {
+            original: item.original.clone(),
+            kind: "dir".into(),
+            target: None,
+            stored: Some(name),
+        });
+        saved.m.created.push(item.original.clone());
+        saved.save()?;
+    } else {
+        std::fs::remove_dir_all(real).map_err(|e| Error::io(real, e))?;
+    }
+    std::fs::rename(&restored, real).map_err(|e| Error::io(real, e))
+}
+
+/// Removes what the operation created, puts back what it moved away, then
+/// the lock entry and baseline. With `saved`, what is removed goes into that
+/// backup, which becomes the way back to the state before this undo.
+fn undo_items<'a>(
+    env: &'a Env,
+    dir: &Path,
+    m: &Manifest,
+    saved: &mut Option<Backup<'a>>,
+) -> Result<()> {
+    let project = m.project.as_deref();
     // Remove what the operation created, newest first.
     for path in m.created.iter().rev() {
-        match path.symlink_metadata() {
-            Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => {
-                remove_link(path)?;
-            }
-            Ok(meta) if meta.is_dir() => {
-                std::fs::remove_dir_all(path).map_err(|e| Error::io(path, e))?;
-            }
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        let (link, folder) = (meta.file_type().is_symlink(), meta.is_dir());
+        match saved {
+            Some(saved) if link || folder => saved.stash(path)?,
+            _ if link || meta.is_file() => remove_link(path)?,
+            _ if folder => std::fs::remove_dir_all(path).map_err(|e| Error::io(path, e))?,
             _ => {}
         }
     }
@@ -94,20 +169,26 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
             ("dir", _, Some(stored)) => move_dir(&dir.join(stored), &item.original)?,
             _ => return Err(Error::Parse("corrupt backup manifest".into())),
         }
+        if let Some(saved) = saved {
+            saved.created(&item.original)?;
+        }
     }
+    // The lock entry as it is now is recorded in `saved`; without one, in a
+    // stand-in that already holds the old manifest's.
+    let mut stand_in = Backup {
+        env,
+        dir: dir.to_path_buf(),
+        m: m.clone(),
+    };
     if m.lock_touched {
-        let mut b = Backup {
-            env,
-            dir: dir.clone(),
-            m: m.clone(),
-        };
+        let b = saved.as_mut().unwrap_or(&mut stand_in);
         match project {
             Some(p) => {
                 let before: Option<LocalLockEntry> = m
                     .lock_before
                     .clone()
                     .and_then(|v| serde_json::from_value(v).ok());
-                update_local_lock(p, &mut b, &m.skill, |_| before.clone())?;
+                update_local_lock(p, b, &m.skill, |_| before.clone())?;
                 if m.lock_created {
                     remove_empty_local_lock(p)?;
                 }
@@ -117,13 +198,16 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
                     .lock_before
                     .clone()
                     .and_then(|v| serde_json::from_value(v).ok());
-                update_lock(env, &mut b, &m.skill, |_| before.clone())?;
+                update_lock(env, b, &m.skill, |_| before.clone())?;
             }
         }
     }
     if project.is_none() {
+        if let Some(saved) = saved {
+            saved.m.baseline_before = load_baselines(env).get(&m.skill).cloned();
+            saved.save()?;
+        }
         set_baseline(env, &m.skill, m.baseline_before.clone())?;
     }
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok(m.skill)
+    Ok(())
 }

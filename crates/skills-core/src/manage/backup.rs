@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use super::restore::restorable;
-use super::undo::undo;
-use super::util::{ensure_managed, move_dir, remove_link};
+use super::undo::undo_dir;
+use super::util::{ensure_managed, is_plain_name, move_dir, remove_link};
 
 /// Backups kept; older ones are pruned after each operation.
 const KEEP_BACKUPS: usize = 30;
@@ -191,9 +191,9 @@ impl<'a> Backup<'a> {
 
     /// Best-effort rollback after a failure part-way through.
     pub(super) fn rollback(self) {
-        let id = self.m.id.clone();
         let _ = self.save();
-        let _ = undo(self.env, &id);
+        // What it made is half-done work, not something to keep.
+        let _ = undo_dir(self.env, &self.dir, false);
     }
 }
 
@@ -201,16 +201,21 @@ pub(super) fn backups_dir(env: &Env) -> PathBuf {
     env.data_dir().join("backups")
 }
 
-/// Backups, newest first.
+/// Backups, newest first. A backup's id is its folder's name; the id its
+/// manifest states is only text in a file.
 pub fn list_backups(env: &Env) -> Vec<BackupInfo> {
     let mut out: Vec<BackupInfo> = std::fs::read_dir(backups_dir(env))
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| read_manifest(&e.path()).ok().map(|m| (e.path(), m)))
-        .map(|(dir, m)| BackupInfo {
+        .filter_map(|e| {
+            let id = e.file_name().into_string().ok()?;
+            let m = read_manifest(&e.path()).ok()?;
+            Some((id, e.path(), m))
+        })
+        .map(|(id, dir, m)| BackupInfo {
             restorable: restorable(&m),
-            id: m.id,
+            id,
             action: m.action,
             skill: m.skill,
             created_at: m.created_at,
@@ -234,9 +239,8 @@ pub(super) fn read_manifest(dir: &Path) -> Result<Manifest> {
 
 pub(super) fn prune_backups(env: &Env) {
     for old in list_backups(env).into_iter().skip(KEEP_BACKUPS) {
-        let dir = backups_dir(env).join(&old.id);
-        if dir.starts_with(backups_dir(env)) {
-            let _ = std::fs::remove_dir_all(dir);
+        if is_plain_name(&old.id) {
+            let _ = std::fs::remove_dir_all(backups_dir(env).join(&old.id));
         }
     }
 }

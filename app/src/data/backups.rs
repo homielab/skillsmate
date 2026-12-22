@@ -36,6 +36,7 @@ pub fn action_label(action: &str) -> &'static str {
         "settings" => "Visibility changed",
         "batch" => "Several skills at once",
         "restore" => "Restored",
+        "undo" => "Undone",
         _ => "Changed",
     }
 }

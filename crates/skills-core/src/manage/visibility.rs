@@ -127,15 +127,19 @@ pub fn set_visibility(
     Ok(backup.outcome(Vec::new(), None))
 }
 
-/// Puts a settings file back as it was before [`set_visibility`].
+/// Puts `skillOverrides` back as it was before [`set_visibility`], in the
+/// settings file as it is now: whatever Claude Code or the user wrote to it
+/// since stays.
 pub(super) fn undo_settings(env: &Env, dir: &Path, m: &Manifest) -> Result<()> {
+    let corrupt = || Error::Parse("corrupt backup manifest".into());
+    // Check everything before changing anything.
+    let mut puts: Vec<(&Path, Option<serde_json::Value>, Option<Before>)> = Vec::new();
     for path in &m.created {
         if !is_settings_file(env, path) {
-            return Err(Error::Parse("corrupt backup manifest".into()));
+            return Err(corrupt());
         }
-        if path.is_file() {
-            std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
-        }
+        // The file wasn't there, so neither was the key.
+        puts.push((path, None, None));
     }
     for item in &m.items {
         let (true, "file", Some(stored)) = (
@@ -143,16 +147,82 @@ pub(super) fn undo_settings(env: &Env, dir: &Path, m: &Manifest) -> Result<()> {
             item.kind.as_str(),
             &item.stored,
         ) else {
-            return Err(Error::Parse("corrupt backup manifest".into()));
+            return Err(corrupt());
         };
         if !is_plain_name(stored) {
-            return Err(Error::Parse("corrupt backup manifest".into()));
+            return Err(corrupt());
         }
         let stored = dir.join(stored);
-        let bytes = std::fs::read(&stored).map_err(|e| Error::io(&stored, e))?;
-        write_atomic(&item.original, &bytes)?;
+        let text = std::fs::read_to_string(&stored).map_err(|e| Error::io(&stored, e))?;
+        let Ok(serde_json::Value::Object(old)) = serde_json::from_str(&text) else {
+            return Err(corrupt());
+        };
+        let overrides = old.get(OVERRIDES_KEY).cloned();
+        puts.push((&item.original, overrides, Some(Before { root: old, text })));
+    }
+    for (path, overrides, before) in puts {
+        let ours = m.created.iter().any(|c| c == path);
+        put_overrides(path, overrides, ours, before.as_ref())?;
     }
     Ok(())
+}
+
+/// A settings file as it was before the change.
+struct Before {
+    root: Map<String, serde_json::Value>,
+    text: String,
+}
+
+/// Sets `skillOverrides` in the settings file `path` to `overrides`, or
+/// removes the key. `ours` = SkillsMate created the file, so it goes when
+/// nothing else is left in it. When the result says what `before` said, the
+/// file gets its old text back, formatting included.
+fn put_overrides(
+    path: &Path,
+    overrides: Option<serde_json::Value>,
+    ours: bool,
+    before: Option<&Before>,
+) -> Result<()> {
+    let mut root = if path.symlink_metadata().is_ok() {
+        let now = read_capped(path)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        match now {
+            Some(serde_json::Value::Object(map)) => map,
+            _ => {
+                return Err(Error::Refused(format!(
+                "{} isn't a settings file SkillsMate can read anymore, so it was left untouched.",
+                path.display()
+            )))
+            }
+        }
+    } else if overrides.is_none() {
+        // Deleted since, and there is nothing to put back.
+        return Ok(());
+    } else {
+        Map::new()
+    };
+    match overrides {
+        Some(value) => {
+            root.insert(OVERRIDES_KEY.to_owned(), value);
+        }
+        None => {
+            root.shift_remove(OVERRIDES_KEY);
+        }
+    }
+    if ours && root.is_empty() {
+        return std::fs::remove_file(path).map_err(|e| Error::io(path, e));
+    }
+    if let Some(before) = before.filter(|b| b.root == root) {
+        return write_atomic(path, before.text.as_bytes());
+    }
+    let mut text = serde_json::to_string_pretty(&serde_json::Value::Object(root)).map_err(|e| {
+        Error::Json {
+            path: path.to_path_buf(),
+            source: e,
+        }
+    })?;
+    text.push('\n');
+    write_atomic(path, text.as_bytes())
 }
 
 #[cfg(all(test, unix))]
@@ -245,5 +315,60 @@ mod tests {
             );
         }
         assert!(list_backups(&e).is_empty());
+    }
+
+    #[test]
+    fn undoing_visibility_keeps_what_was_written_since() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let project = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let claude = home.path().join(".claude");
+        std::fs::create_dir_all(&claude).expect("mkdir");
+        let user = claude.join("settings.json");
+        std::fs::write(&user, r#"{"model": "x", "skillOverrides": {"old": "off"}}"#)
+            .expect("write");
+        std::fs::write(
+            home.path().join(".claude.json"),
+            serde_json::json!({"projects": {project.path().to_string_lossy(): {}}}).to_string(),
+        )
+        .expect("write");
+        let read = |path: &Path| -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json")
+        };
+        let change = [("lint".to_owned(), Visibility::Off)];
+
+        // Claude Code writes to the file after the change.
+        let out = set_visibility(&e, None, &change, "lint").expect("set");
+        let mut now = read(&user);
+        now["model"] = "y".into();
+        now["enabledPlugins"] = serde_json::json!({"art@market": true});
+        std::fs::write(&user, now.to_string()).expect("write");
+        undo(&e, &out.backup_id).expect("undo");
+        assert_eq!(
+            read(&user),
+            serde_json::json!({
+                "model": "y",
+                "skillOverrides": {"old": "off"},
+                "enabledPlugins": {"art@market": true},
+            })
+        );
+
+        // A file the change created stays when something else is in it now.
+        let local = project.path().join(".claude").join("settings.local.json");
+        let out = set_visibility(&e, Some(project.path()), &change, "lint").expect("set");
+        let mut now = read(&local);
+        now["permissions"] = serde_json::json!({"allow": ["Bash(ls)"]});
+        std::fs::write(&local, now.to_string()).expect("write");
+        undo(&e, &out.backup_id).expect("undo");
+        assert_eq!(
+            read(&local),
+            serde_json::json!({"permissions": {"allow": ["Bash(ls)"]}})
+        );
+
+        // A file that can't be read anymore is left as it is.
+        let out = set_visibility(&e, None, &change, "lint").expect("set");
+        std::fs::write(&user, "{ not json").expect("write");
+        assert!(undo(&e, &out.backup_id).is_err());
+        assert_eq!(std::fs::read_to_string(&user).expect("read"), "{ not json");
     }
 }

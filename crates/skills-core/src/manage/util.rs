@@ -284,27 +284,74 @@ pub(super) fn move_dir(from: &Path, to: &Path) -> Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            copy_dir(from, to)?;
+            // The original goes only once the copy is whole.
+            if let Err(e) = copy_dir(from, to) {
+                let _ = std::fs::remove_dir_all(to);
+                return Err(e);
+            }
             std::fs::remove_dir_all(from).map_err(|e| Error::io(from, e))
         }
         Err(e) => Err(Error::io(from, e)),
     }
 }
 
+/// Copies a folder with everything in it. A link inside is copied as a link
+/// to the same target, never followed. Anything that can't be read or copied
+/// is an error, so a copy is whole or it failed; what was copied until then
+/// is left for the caller to remove.
 pub(super) fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
-    for entry in std::fs::read_dir(from)
-        .map_err(|e| Error::io(from, e))?
-        .flatten()
-    {
+    for entry in std::fs::read_dir(from).map_err(|e| Error::io(from, e))? {
+        let entry = entry.map_err(|e| Error::io(from, e))?;
         let src = entry.path();
         let dst = to.join(entry.file_name());
         let meta = src.symlink_metadata().map_err(|e| Error::io(&src, e))?;
-        if meta.is_dir() {
+        if meta.file_type().is_symlink() {
+            copy_link(&src, &dst)?;
+        } else if meta.is_dir() {
             copy_dir(&src, &dst)?;
         } else if meta.is_file() {
             std::fs::copy(&src, &dst).map_err(|e| Error::io(&src, e))?;
+        } else {
+            return Err(Error::Refused(format!(
+                "{} is not a file, a folder or a link, so it can't be copied.",
+                src.display()
+            )));
         }
     }
     Ok(())
+}
+
+/// Makes `dst` a link to whatever the link `src` points to.
+fn copy_link(src: &Path, dst: &Path) -> Result<()> {
+    let target = std::fs::read_link(src).map_err(|e| Error::io(src, e))?;
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&target, dst);
+    // Windows has one kind of link for folders and one for files.
+    #[cfg(windows)]
+    let made = if src.is_dir() {
+        std::os::windows::fs::symlink_dir(&target, dst)
+    } else {
+        std::os::windows::fs::symlink_file(&target, dst)
+    };
+    made.map_err(|e| Error::io(dst, e))
+}
+
+/// Copies the folder `from` to `to`, which must not exist: into a temporary
+/// folder beside it first, moved into place in one step. A copy that fails
+/// leaves nothing at `to` or beside it.
+pub(super) fn copy_dir_into_place(from: &Path, to: &Path) -> Result<()> {
+    let parent = to
+        .parent()
+        .ok_or_else(|| Error::Parse("invalid target".into()))?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".skillsmate-")
+        .tempdir_in(parent)
+        .map_err(|e| Error::io(parent, e))?;
+    copy_dir(from, tmp.path())?;
+    let tmp_path = tmp.keep();
+    std::fs::rename(&tmp_path, to).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp_path);
+        Error::io(to, e)
+    })
 }
