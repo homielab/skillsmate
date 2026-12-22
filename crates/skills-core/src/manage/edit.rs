@@ -194,4 +194,50 @@ mod tests {
             "later"
         );
     }
+    #[test]
+    fn an_undo_that_cant_empty_a_linked_skill_keeps_its_copy() {
+        use crate::manage::backup::{backups_dir, list_backups};
+        use crate::manage::util::test_volume::{set, Volume};
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let real = home.path().join("mine/notes");
+        std::fs::create_dir_all(&real).expect("mkdir");
+        let original = "---\nname: notes\ndescription: Notes. Use when writing.\n---\n# Notes\n";
+        std::fs::write(real.join("SKILL.md"), original).expect("write");
+        let skills = home.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        std::os::unix::fs::symlink(&real, skills.join("notes")).expect("link");
+        let edited = "---\nname: notes\ndescription: Edited. Use when testing.\n---\n# Mine\n";
+        let out = edit_skill_md(&e, &scanned(&e, "notes"), edited).expect("edit");
+        std::fs::write(real.join("later.md"), "later").expect("write");
+
+        // The contents are copied to a backup whole, then only partly removed.
+        set(Volume::OtherAndBusy);
+        assert!(undo(&e, &out.backup_id).is_err());
+        set(Volume::Same);
+        assert!(!real.join("later.md").exists(), "half removed");
+
+        let all = list_backups(&e);
+        assert!(all.iter().any(|b| b.id == out.backup_id), "can retry");
+        let kept: Vec<_> = all.iter().filter(|b| b.id != out.backup_id).collect();
+        let [kept] = kept.as_slice() else {
+            panic!("one backup of the undo, got {}", kept.len());
+        };
+        let stored = backups_dir(&e).join(&kept.id).join("item-0");
+        assert_eq!(
+            std::fs::read_to_string(stored.join("later.md")).expect("kept"),
+            "later"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stored.join("SKILL.md")).expect("kept"),
+            edited
+        );
+        assert!(!real.with_extension("skillsmate-restore").exists());
+        // And it brings the contents back.
+        undo(&e, &kept.id).expect("undo the undo");
+        assert_eq!(
+            std::fs::read_to_string(real.join("later.md")).expect("back"),
+            "later"
+        );
+    }
 }

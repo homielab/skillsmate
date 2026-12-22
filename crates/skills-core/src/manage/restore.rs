@@ -308,13 +308,19 @@ mod tests {
             "a"
         );
 
+        // A file nobody may read stops the copy, except for root, who reads
+        // everything and gets a whole copy.
         let secret = from.join("sub/secret.md");
         std::fs::write(&secret, "s").expect("write");
         std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-        // Someone who can read everything (root) can't run this part.
-        if std::fs::read(&secret).is_err() {
-            assert!(copy_dir(&from, &tmp.path().join("again")).is_err());
-        }
+        let readable = std::fs::read(&secret).is_ok();
+        let again = copy_dir(&from, &tmp.path().join("again"));
+        assert_eq!(again.is_ok(), readable);
+        std::fs::remove_file(&secret).expect("remove");
+
+        // So does anything that isn't a file, a folder or a link.
+        uncopyable(&from.join("sub/pipe"));
+        assert!(copy_dir(&from, &tmp.path().join("third")).is_err());
     }
 
     #[test]
@@ -338,7 +344,6 @@ mod tests {
 
     #[test]
     fn a_restore_that_fails_midway_leaves_what_was_there() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().expect("tempdir");
         let e = env(home.path());
         let a = agents(&["claude-code"]);
@@ -347,17 +352,13 @@ mod tests {
         let skills = home.path().join(".agents/skills");
         let md = skills.join("pdf/references/forms.md");
 
-        // One file of the stored copy can't be read anymore.
-        let stored = backups_dir(&e)
+        // One entry of the stored copy can't be copied.
+        let stuck = backups_dir(&e)
             .join(&to_v2.backup_id)
-            .join("item-0/references/forms.md");
-        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-        if std::fs::read(&stored).is_ok() {
-            return; // root reads everything
-        }
+            .join("item-0/references/pipe");
+        uncopyable(&stuck);
         let before = list_backups(&e).len();
         assert!(restore(&e, &to_v2.backup_id).is_err());
-        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o644)).expect("chmod");
 
         assert_eq!(std::fs::read_to_string(&md).expect("still there"), "v2");
         assert_eq!(lock_names(&e), vec!["pdf"]);
@@ -371,9 +372,7 @@ mod tests {
 
         // Without the skill in place, the path stays absent.
         let gone = remove(&e, &scanned(&e, "pdf")).expect("remove");
-        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o000)).expect("chmod");
         assert!(restore(&e, &to_v2.backup_id).is_err());
-        std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o644)).expect("chmod");
         assert!(skills.join("pdf").symlink_metadata().is_err());
         assert_eq!(std::fs::read_dir(&skills).expect("read").count(), 0);
         restore(&e, &gone.backup_id).expect("the other backup still works");
@@ -453,6 +452,108 @@ mod tests {
         assert_eq!(
             left, newest,
             "the oldest folders went, whatever they claimed"
+        );
+    }
+    /// The file `rel` of the folder a backup stores.
+    fn stored(e: &Env, id: &str, rel: &str) -> Option<String> {
+        std::fs::read_dir(backups_dir(e).join(id))
+            .expect("read")
+            .flatten()
+            .find_map(|entry| std::fs::read_to_string(entry.path().join(rel)).ok())
+    }
+
+    #[test]
+    fn moving_to_another_disk_keeps_everything() {
+        use crate::manage::util::test_volume::{set, Volume};
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let link = home.path().join(".agents/skills/pdf/forms-link.md");
+        std::os::unix::fs::symlink("references/forms.md", &link).expect("link");
+
+        set(Volume::Other);
+        let to_v2 = install(&e, "acme/skills", &files("v2"), &a).expect("v2");
+        undo(&e, &to_v2.backup_id).expect("undo");
+        assert_eq!(
+            std::fs::read_link(&link).expect("still a link"),
+            Path::new("references/forms.md")
+        );
+        assert_eq!(std::fs::read_to_string(&link).expect("read"), "v1");
+        let all = list_backups(&e);
+        let kept = all.iter().find(|b| b.action == "undo").expect("backup");
+        assert_eq!(
+            stored(&e, &kept.id, "references/forms.md").as_deref(),
+            Some("v2")
+        );
+    }
+
+    #[test]
+    fn an_undo_that_cant_remove_the_folder_keeps_its_copy() {
+        use crate::manage::util::test_volume::{set, Volume};
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let to_v2 = install(&e, "acme/skills", &files("v2"), &a).expect("v2");
+        let dir = home.path().join(".agents/skills/pdf");
+        let md = dir.join("references/forms.md");
+        std::fs::write(&md, "mine").expect("write");
+
+        // The folder is copied to the backup whole, then only partly removed.
+        set(Volume::OtherAndBusy);
+        assert!(undo(&e, &to_v2.backup_id).is_err());
+        set(Volume::Same);
+        assert!(!dir.join("SKILL.md").exists(), "half removed");
+
+        let all = list_backups(&e);
+        assert!(all.iter().any(|b| b.id == to_v2.backup_id), "can retry");
+        let kept: Vec<&BackupInfo> = all.iter().filter(|b| b.action == "undo").collect();
+        let [kept] = kept.as_slice() else {
+            panic!("one backup of the undo, got {}", kept.len());
+        };
+        assert_eq!(
+            stored(&e, &kept.id, "references/forms.md").as_deref(),
+            Some("mine")
+        );
+        assert!(stored(&e, &kept.id, "SKILL.md").is_some());
+
+        // And it brings the folder back whole.
+        restore(&e, &kept.id).expect("restore");
+        assert_eq!(std::fs::read_to_string(&md).expect("read"), "mine");
+        assert!(dir.join("SKILL.md").is_file());
+    }
+
+    #[test]
+    fn a_remove_that_cant_finish_keeps_its_copy() {
+        use crate::manage::util::test_volume::{set, Volume};
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        install(&e, "acme/skills", &files("v1"), &a).expect("install");
+        let dir = home.path().join(".agents/skills/pdf");
+        let before: Vec<String> = list_backups(&e).into_iter().map(|b| b.id).collect();
+
+        set(Volume::OtherAndBusy);
+        assert!(remove(&e, &scanned(&e, "pdf")).is_err());
+        set(Volume::Same);
+        assert!(!dir.join("SKILL.md").exists(), "half removed");
+
+        // The rollback couldn't put it back; the whole copy is still listed.
+        let new: Vec<BackupInfo> = list_backups(&e)
+            .into_iter()
+            .filter(|b| !before.contains(&b.id))
+            .collect();
+        let [kept] = new.as_slice() else {
+            panic!("one backup of the remove, got {}", new.len());
+        };
+        assert!(kept.restorable);
+        assert!(stored(&e, &kept.id, "SKILL.md").is_some());
+        restore(&e, &kept.id).expect("restore");
+        assert!(dir.join("SKILL.md").is_file());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("references/forms.md")).expect("read"),
+            "v1"
         );
     }
 }

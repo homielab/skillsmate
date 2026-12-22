@@ -9,7 +9,7 @@ use super::backup::{backups_dir, prune_backups, read_manifest, Backup, Item, Man
 use super::batch::{undo_batch, BATCH_ACTION};
 use super::update::{load_baselines, set_baseline};
 use super::util::{
-    copy_dir, ensure_known_project, ensure_managed, ensure_manifest, link_raw, move_dir,
+    copy_dir, ensure_known_project, ensure_managed, ensure_manifest, link_raw, move_dir_or_copy,
     remove_empty_local_lock, remove_link, update_local_lock, update_lock,
 };
 use super::visibility::{undo_settings, SETTINGS_ACTION};
@@ -18,6 +18,13 @@ use super::visibility::{undo_settings, SETTINGS_ACTION};
 /// undone operation can still be restored.
 pub(super) const UNDO_ACTION: &str = "undo";
 
+/// Asks an undo to save what it takes away in a new backup.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Keep<'a> {
+    /// Set on every backup it leaves, when they belong together.
+    pub(super) group: Option<&'a str>,
+}
+
 /// Reverses an operation from its backup. Returns the skill name, or for a
 /// batch "N skills". A skill folder the undo takes away goes into a new
 /// backup first, as it is now.
@@ -25,9 +32,14 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
     if backup_id.contains(['/', '\\']) || backup_id.contains("..") {
         return Err(Error::Parse("invalid backup id".into()));
     }
-    let skill = undo_dir(env, &backups_dir(env).join(backup_id), true)?;
+    let result = undo_dir(
+        env,
+        &backups_dir(env).join(backup_id),
+        Some(Keep::default()),
+    );
+    // Also after a failure: it may have left backups of what it took away.
     prune_backups(env);
-    Ok(skill)
+    result
 }
 
 /// Whether the backup of one operation in `dir` can be undone as things are
@@ -63,9 +75,9 @@ pub(super) fn check_undo(env: &Env, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `keep` = save the folders this removes in a new backup; `false` for the
+/// `keep` = save the folders this removes in a new backup; `None` for the
 /// rollback of an operation that failed, whose folders are half-done work.
-pub(super) fn undo_dir(env: &Env, dir: &Path, keep: bool) -> Result<String> {
+pub(super) fn undo_dir(env: &Env, dir: &Path, keep: Option<Keep<'_>>) -> Result<String> {
     let dir = dir.to_path_buf();
     let m = read_manifest(&dir)?;
     if m.action == BATCH_ACTION {
@@ -106,8 +118,8 @@ pub(super) fn undo_dir(env: &Env, dir: &Path, keep: bool) -> Result<String> {
     }
 
     let mut saved = match keep {
-        true => Some(Backup::new_in(env, project, UNDO_ACTION, &m.skill)?),
-        false => None,
+        Some(keep) => Some(new_backup(env, &m, UNDO_ACTION, keep)?),
+        None => None,
     };
     let result = undo_items(env, &dir, &m, &mut saved);
     // The new backup stays when it holds a folder, also after a failure:
@@ -124,6 +136,12 @@ pub(super) fn undo_dir(env: &Env, dir: &Path, keep: bool) -> Result<String> {
     Ok(m.skill)
 }
 
+fn new_backup<'a>(env: &'a Env, m: &Manifest, action: &str, keep: Keep<'_>) -> Result<Backup<'a>> {
+    let mut saved = Backup::new_in(env, m.project.as_deref(), action, &m.skill)?;
+    saved.m.group = keep.group.map(str::to_owned);
+    Ok(saved)
+}
+
 /// Puts the stored copy of a linked skill back in place of the folder's
 /// contents. The contents as they are now go into a backup of their own (an
 /// edit's, so undoing it works on the linked folder too).
@@ -133,7 +151,7 @@ fn undo_linked_edit(
     item: &Item,
     real: &Path,
     stored: &Path,
-    keep: bool,
+    keep: Option<Keep<'_>>,
 ) -> Result<()> {
     let restored = real.with_extension("skillsmate-restore");
     let _ = std::fs::remove_dir_all(&restored);
@@ -141,26 +159,38 @@ fn undo_linked_edit(
         let _ = std::fs::remove_dir_all(&restored);
         return Err(e);
     }
-    if keep {
-        let mut saved = Backup::new_in(env, m.project.as_deref(), "edit", &m.skill)?;
-        let name = "item-0".to_owned();
-        if let Err(e) = move_dir(real, &saved.dir.join(&name)) {
+    let Some(keep) = keep else {
+        if let Err(e) = std::fs::remove_dir_all(real) {
+            let _ = std::fs::remove_dir_all(&restored);
+            return Err(Error::io(real, e));
+        }
+        return std::fs::rename(&restored, real).map_err(|e| Error::io(real, e));
+    };
+    let mut saved = new_backup(env, m, "edit", keep)?;
+    let name = "item-0".to_owned();
+    let left = match move_dir_or_copy(real, &saved.dir.join(&name)) {
+        Ok(left) => left,
+        Err(e) => {
             let _ = std::fs::remove_dir_all(&saved.dir);
             let _ = std::fs::remove_dir_all(&restored);
             return Err(e);
         }
-        saved.m.items.push(Item {
-            original: item.original.clone(),
-            kind: "dir".into(),
-            target: None,
-            stored: Some(name),
-        });
-        saved.m.created.push(item.original.clone());
-        saved.save()?;
-    } else {
-        std::fs::remove_dir_all(real).map_err(|e| Error::io(real, e))?;
+    };
+    // From here the new backup may hold the only whole copy: it stays.
+    saved.m.items.push(Item {
+        original: item.original.clone(),
+        kind: "dir".into(),
+        target: None,
+        stored: Some(name),
+    });
+    saved.m.created.push(item.original.clone());
+    let recorded = saved.save();
+    if let Some(left) = left {
+        let _ = std::fs::remove_dir_all(&restored);
+        return Err(left);
     }
-    std::fs::rename(&restored, real).map_err(|e| Error::io(real, e))
+    std::fs::rename(&restored, real).map_err(|e| Error::io(real, e))?;
+    recorded
 }
 
 /// Removes what the operation created, puts back what it moved away, then
@@ -199,7 +229,11 @@ fn undo_items<'a>(
         }
         match (item.kind.as_str(), &item.target, &item.stored) {
             ("symlink", Some(target), _) => link_raw(target, &item.original)?,
-            ("dir", _, Some(stored)) => move_dir(&dir.join(stored), &item.original)?,
+            // Whole at its place is what counts; what couldn't be removed
+            // from the backup goes with the backup.
+            ("dir", _, Some(stored)) => {
+                move_dir_or_copy(&dir.join(stored), &item.original)?;
+            }
             _ => return Err(Error::Parse("corrupt backup manifest".into())),
         }
         if let Some(saved) = saved {

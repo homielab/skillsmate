@@ -77,3 +77,14 @@ pub(super) fn known_project() -> (tempfile::TempDir, tempfile::TempDir, Env) {
     let e = env(home.path());
     (home, project, e)
 }
+
+/// Puts something at `path` that a copy must refuse: not a file, a folder or
+/// a link. Unlike a file without read permission, it stops root too.
+#[cfg(unix)]
+pub(super) fn uncopyable(path: &Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+}

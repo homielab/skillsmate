@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 
 use super::restore::restorable;
 use super::undo::undo_dir;
-use super::util::{ensure_managed, is_plain_name, move_dir, remove_link};
+use super::util::{ensure_managed, is_plain_name, move_dir_or_copy, remove_link};
 
-/// Backups kept; older ones are pruned after each operation.
-const KEEP_BACKUPS: usize = 30;
+/// Backups kept; older ones are pruned after each operation. The backups one
+/// undo leaves count as one, like the batch they came from.
+pub(super) const KEEP_BACKUPS: usize = 30;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +56,10 @@ pub(super) struct Manifest {
     /// order they ran.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) parts: Vec<String>,
+    /// Backups made together (undoing a batch leaves one per skill) share
+    /// this, so pruning keeps or deletes them as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) group: Option<String>,
 }
 
 /// What an operation did, for the UI's confirmation and Undo.
@@ -132,11 +137,14 @@ impl<'a> Backup<'a> {
                 project: project.map(Path::to_path_buf),
                 lock_created: false,
                 parts: Vec::new(),
+                group: None,
             },
         })
     }
 
-    /// Moves a skill folder or link out of the way, into the backup.
+    /// Moves a skill folder or link out of the way, into the backup. A folder
+    /// copied whole whose original couldn't be removed entirely is recorded
+    /// before the error is returned: the copy may be the only whole one.
     pub(super) fn stash(&mut self, path: &Path) -> Result<()> {
         ensure_managed(self.env, self.m.project.as_deref(), path)?;
         let meta = path.symlink_metadata().map_err(|e| Error::io(path, e))?;
@@ -151,13 +159,17 @@ impl<'a> Backup<'a> {
             });
         } else if meta.is_dir() {
             let stored = format!("item-{}", self.m.items.len());
-            move_dir(path, &self.dir.join(&stored))?;
+            let left = move_dir_or_copy(path, &self.dir.join(&stored))?;
             self.m.items.push(Item {
                 original: path.to_path_buf(),
                 kind: "dir".into(),
                 target: None,
                 stored: Some(stored),
             });
+            if let Some(left) = left {
+                self.save()?;
+                return Err(left);
+            }
         } else {
             return Err(Error::Parse(format!(
                 "{} is not a skill folder or link",
@@ -190,11 +202,12 @@ impl<'a> Backup<'a> {
         }
     }
 
-    /// Best-effort rollback after a failure part-way through.
+    /// Best-effort rollback after a failure part-way through. A rollback
+    /// that can't finish leaves the backup, with what it holds, in the list.
     pub(super) fn rollback(self) {
         let _ = self.save();
         // What it made is half-done work, not something to keep.
-        let _ = undo_dir(self.env, &self.dir, false);
+        let _ = undo_dir(self.env, &self.dir, None);
     }
 }
 
@@ -205,7 +218,12 @@ pub(super) fn backups_dir(env: &Env) -> PathBuf {
 /// Backups, newest first. A backup's id is its folder's name; the id its
 /// manifest states is only text in a file.
 pub fn list_backups(env: &Env) -> Vec<BackupInfo> {
-    let mut out: Vec<BackupInfo> = std::fs::read_dir(backups_dir(env))
+    listed(env).into_iter().map(|(info, _)| info).collect()
+}
+
+/// [`list_backups`], each with the group its manifest names.
+fn listed(env: &Env) -> Vec<(BackupInfo, Option<String>)> {
+    let mut out: Vec<(BackupInfo, Option<String>)> = std::fs::read_dir(backups_dir(env))
         .into_iter()
         .flatten()
         .flatten()
@@ -214,21 +232,24 @@ pub fn list_backups(env: &Env) -> Vec<BackupInfo> {
             let m = read_manifest(&e.path()).ok()?;
             Some((id, e.path(), m))
         })
-        .map(|(id, dir, m)| BackupInfo {
-            restorable: restorable(&m),
-            id,
-            action: match m.parts.as_slice() {
-                [part] if is_plain_name(part) => read_manifest(&dir.join("parts").join(part))
-                    .map_or(m.action, |part| part.action),
-                _ => m.action,
-            },
-            skill: m.skill,
-            created_at: m.created_at,
-            size_bytes: crate::stats::dir_size(&dir),
-            project: m.project,
+        .map(|(id, dir, m)| {
+            let info = BackupInfo {
+                restorable: restorable(&m),
+                id,
+                action: match m.parts.as_slice() {
+                    [part] if is_plain_name(part) => read_manifest(&dir.join("parts").join(part))
+                        .map_or(m.action, |part| part.action),
+                    _ => m.action,
+                },
+                skill: m.skill,
+                created_at: m.created_at,
+                size_bytes: crate::stats::dir_size(&dir),
+                project: m.project,
+            };
+            (info, m.group)
         })
         .collect();
-    out.sort_by(|a, b| {
+    out.sort_by(|(a, _), (b, _)| {
         b.created_at
             .cmp(&a.created_at)
             .then_with(|| b.id.cmp(&a.id))
@@ -243,9 +264,21 @@ pub(super) fn read_manifest(dir: &Path) -> Result<Manifest> {
 }
 
 pub(super) fn prune_backups(env: &Env) {
-    for old in list_backups(env).into_iter().skip(KEEP_BACKUPS) {
-        if is_plain_name(&old.id) {
-            let _ = std::fs::remove_dir_all(backups_dir(env).join(&old.id));
+    // Newest first; a group takes one place, at its newest backup.
+    let mut groups: Vec<String> = Vec::new();
+    let mut kept = 0;
+    for (old, group) in listed(env) {
+        match group {
+            Some(g) if groups.contains(&g) => continue,
+            Some(g) if kept < KEEP_BACKUPS => groups.push(g),
+            _ if kept < KEEP_BACKUPS => {}
+            _ => {
+                if is_plain_name(&old.id) {
+                    let _ = std::fs::remove_dir_all(backups_dir(env).join(&old.id));
+                }
+                continue;
+            }
         }
+        kept += 1;
     }
 }

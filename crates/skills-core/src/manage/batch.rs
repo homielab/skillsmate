@@ -6,7 +6,7 @@ use crate::lock::write_atomic;
 use std::path::Path;
 
 use super::backup::{backups_dir, Backup, Manifest, Outcome};
-use super::undo::{check_undo, undo_dir};
+use super::undo::{check_undo, undo_dir, Keep};
 use super::util::move_dir;
 
 pub(super) const BATCH_ACTION: &str = "batch";
@@ -75,8 +75,19 @@ pub fn batch<T>(
 /// Reverses a batch, newest operation first. Every part is looked at before
 /// anything changes, so a part that can't be undone leaves the whole batch
 /// as it is. One that still fails midway stops it; the parts not yet undone
-/// stay in the backup for another try.
-pub(super) fn undo_batch(env: &Env, dir: &Path, mut m: Manifest, keep: bool) -> Result<String> {
+/// stay in the backup for another try. The backups the undo leaves (`keep`)
+/// are one group, so they take one place among the backups kept, as the
+/// batch did.
+pub(super) fn undo_batch(
+    env: &Env,
+    dir: &Path,
+    mut m: Manifest,
+    keep: Option<Keep<'_>>,
+) -> Result<String> {
+    let group = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+    let keep = keep.map(|k| Keep {
+        group: k.group.or(group.as_deref()),
+    });
     for part in &m.parts {
         if part.contains(['/', '\\']) || part.contains("..") {
             return Err(Error::Parse("invalid backup id".into()));
@@ -237,5 +248,49 @@ mod tests {
             ("install", "alpha")
         );
         assert_eq!(undo(&e, &listed.id).expect("undo"), "alpha");
+    }
+    #[test]
+    fn undoing_a_big_batch_takes_one_place_among_the_backups() {
+        use crate::manage::backup::KEEP_BACKUPS;
+        use crate::manage::restore::restore;
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        // An older backup that is the only copy of a removed skill.
+        install(&e, "acme/skills", &named("old", "v1"), &a).expect("install");
+        let gone = remove(&e, &scanned(&e, "old")).expect("remove");
+
+        let many = KEEP_BACKUPS + 5;
+        let jobs = |version: &str| -> Vec<FileMap> {
+            (0..many)
+                .map(|n| named(&format!("s{n:02}"), version))
+                .collect()
+        };
+        let run = |jobs: &[FileMap]| {
+            batch(
+                &e,
+                jobs,
+                |_| "x".into(),
+                |f| install(&e, "acme/skills", f, &a),
+            )
+            .expect("batch")
+        };
+        run(&jobs("v1"));
+        let up = run(&jobs("v2"));
+        undo(&e, &up.backup_id.expect("backup")).expect("undo");
+
+        // Every folder the undo took away is kept, and so is the older one,
+        // also once later operations prune again.
+        install(&e, "acme/skills", &named("extra", "v1"), &a).expect("install");
+        let all = list_backups(&e);
+        assert!(all.iter().any(|b| b.id == gone.backup_id));
+        let undone: Vec<_> = all.iter().filter(|b| b.action == "undo").collect();
+        assert_eq!(undone.len(), many);
+        let first = undone.iter().find(|b| b.skill == "s00").expect("s00");
+        restore(&e, &first.id).expect("restore");
+        let md = home.path().join(".agents/skills/s00/SKILL.md");
+        assert!(std::fs::read_to_string(md).expect("read").contains("v2"));
+        restore(&e, &gone.backup_id).expect("restore");
+        assert!(home.path().join(".agents/skills/old/SKILL.md").is_file());
     }
 }

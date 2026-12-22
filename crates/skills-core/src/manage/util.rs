@@ -279,20 +279,48 @@ pub(super) fn remove_link(path: &Path) -> Result<()> {
     std::fs::remove_file(path).map_err(|e| Error::io(path, e))
 }
 
-/// Moves a folder, copying across filesystems when a rename can't.
+/// Moves a folder, copying across filesystems when a rename can't. A copy
+/// that is whole while the original couldn't be removed entirely is an error
+/// here; [`move_dir_or_copy`] tells that case apart.
 pub(super) fn move_dir(from: &Path, to: &Path) -> Result<()> {
-    match std::fs::rename(from, to) {
-        Ok(()) => Ok(()),
+    match move_dir_or_copy(from, to)? {
+        None => Ok(()),
+        Some(left) => Err(left),
+    }
+}
+
+/// Like [`move_dir`], for callers that must not lose track of the copy.
+/// `Ok(Some(error))`: `to` holds a whole copy, but `from` couldn't be removed
+/// entirely, so part of it is still there and `to` may be the only whole one.
+/// `Err`: nothing was moved.
+pub(super) fn move_dir_or_copy(from: &Path, to: &Path) -> Result<Option<Error>> {
+    #[cfg(test)]
+    let renamed = match test_volume::get() {
+        test_volume::Volume::Same => std::fs::rename(from, to),
+        _ => Err(std::io::ErrorKind::CrossesDevices.into()),
+    };
+    #[cfg(not(test))]
+    let renamed = std::fs::rename(from, to);
+    match renamed {
+        Ok(()) => Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
             // The original goes only once the copy is whole.
             if let Err(e) = copy_dir(from, to) {
                 let _ = std::fs::remove_dir_all(to);
                 return Err(e);
             }
-            std::fs::remove_dir_all(from).map_err(|e| Error::io(from, e))
+            Ok(remove_moved(from).err().map(|e| Error::io(from, e)))
         }
         Err(e) => Err(Error::io(from, e)),
     }
+}
+
+fn remove_moved(from: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if test_volume::get() == test_volume::Volume::OtherAndBusy {
+        return test_volume::remove_part(from);
+    }
+    std::fs::remove_dir_all(from)
 }
 
 /// Copies a folder with everything in it. A link inside is copied as a link
@@ -354,4 +382,44 @@ pub(super) fn copy_dir_into_place(from: &Path, to: &Path) -> Result<()> {
         let _ = std::fs::remove_dir_all(&tmp_path);
         Error::io(to, e)
     })
+}
+
+/// Lets a test move folders as if to another disk, which a temporary folder
+/// can't offer. Per thread, so tests running side by side don't see it.
+#[cfg(test)]
+pub(super) mod test_volume {
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub(in crate::manage) enum Volume {
+        Same,
+        /// Every move copies, then removes the original.
+        Other,
+        /// As `Other`, and the original can only be removed in part.
+        OtherAndBusy,
+    }
+
+    thread_local! {
+        static VOLUME: Cell<Volume> = const { Cell::new(Volume::Same) };
+    }
+
+    pub(super) fn get() -> Volume {
+        VOLUME.with(Cell::get)
+    }
+
+    pub(in crate::manage) fn set(volume: Volume) {
+        VOLUME.with(|v| v.set(volume));
+    }
+
+    /// Removes the files directly in `from` and fails, like a removal that
+    /// meets a locked file further down.
+    pub(super) fn remove_part(from: &Path) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(from)?.flatten() {
+            if !entry.path().is_dir() {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
 }
