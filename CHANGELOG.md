@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from.
+- Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from. Claude Code loads them in every project, so Visibility counts them in the listing and its budget.
 
 ### Changed
 - Projects opens as a short list of projects once there are more than three: click one to see its skills. The agents that load a project's skills are named once on the project, and Remove no longer shows in red on every row.

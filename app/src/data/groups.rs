@@ -457,8 +457,6 @@ pub(crate) fn folder_name(path: &std::path::Path) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Loaded {
     Enabled,
-    /// Synced from claude.ai: nothing on this computer says whether it is on.
-    Synced,
     Disabled,
 }
 
@@ -482,7 +480,7 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
     let count = |list: &[&(Loaded, usize, SkillGroup)]| -> usize {
         list.iter().map(|(_, _, g)| g.skills.len()).sum()
     };
-    let (loaded, synced) = (of(Loaded::Enabled), of(Loaded::Synced));
+    let loaded = of(Loaded::Enabled);
     let disabled = of(Loaded::Disabled).len();
     let skills = count(&loaded);
     let tokens: usize = loaded.iter().map(|(_, t, _)| t).sum();
@@ -501,24 +499,16 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
             ),
             startup(tokens)
         ));
-    } else if synced.is_empty() {
+    } else {
         status.push("No enabled Claude Code plugin has skills".to_owned());
-    }
-    if !synced.is_empty() {
-        status.push(format!(
-            "{} from {} synced from claude.ai",
-            plural(count(&synced), "skill", "skills"),
-            plural(synced.len(), "plugin", "plugins")
-        ));
     }
     if disabled > 0 {
         status.push(format!("{disabled} disabled"));
     }
-    let badge = skills + count(&synced);
     GroupList {
         groups: groups.into_iter().map(|(_, _, g)| g).collect(),
         status: status.join(" · "),
-        badge,
+        badge: skills,
     }
 }
 
@@ -539,18 +529,23 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, Skil
     let in_projects = plugin.enabled_projects();
     let on = everywhere || !in_projects.is_empty();
     let count = plural(skills.len(), "skill", "skills");
-    let state = match (plugin.synced, on) {
-        (true, _) => Loaded::Synced,
-        (false, true) => Loaded::Enabled,
-        (false, false) => Loaded::Disabled,
+    let state = if on {
+        Loaded::Enabled
+    } else {
+        Loaded::Disabled
     };
     let (pill, summary) = if plugin.synced {
         // Claude Code copies it from the account again, so there is nothing
-        // to change here, and no record of whether it is turned on.
+        // to change here.
+        let cost = if on {
+            format!("{} in every project", startup(total))
+        } else {
+            "not loaded while the plugin is disabled".to_owned()
+        };
         (
             "Synced from claude.ai".to_owned(),
             format!(
-                "{count} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back."
+                "{count} · {cost} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back."
             ),
         )
     } else if everywhere {
@@ -656,6 +651,17 @@ fn plugin_skills<'a>(plugin: &'a Plugin) -> impl Iterator<Item = Listed<'a>> {
     })
 }
 
+/// Adds the plugins' skills. Claude Code lists a `plugin:skill` name once,
+/// also when two plugins share a name (one installed here and its copy
+/// synced from claude.ai, or the same plugin from two marketplaces).
+fn add_plugin_skills<'a>(all: &mut Vec<Listed<'a>>, plugins: impl Iterator<Item = &'a Plugin>) {
+    for listed in plugins.flat_map(plugin_skills) {
+        if !all.iter().any(|a| a.from_plugin && a.name == listed.name) {
+            all.push(listed);
+        }
+    }
+}
+
 /// What Claude Code lists in a session outside any project, and in each
 /// project that adds skills or plugins of its own.
 fn listing(
@@ -665,15 +671,8 @@ fn listing(
     plugins: &[Plugin],
     used: &Used,
 ) -> GroupList {
-    let base: Vec<Listed> = claude_skills(global, "Global")
-        .into_iter()
-        .chain(
-            plugins
-                .iter()
-                .filter(|p| p.enabled_everywhere())
-                .flat_map(plugin_skills),
-        )
-        .collect();
+    let mut base: Vec<Listed> = claude_skills(global, "Global");
+    add_plugin_skills(&mut base, plugins.iter().filter(|p| p.enabled_everywhere()));
 
     let mut groups = Vec::new();
     let mut over = 0;
@@ -717,7 +716,7 @@ fn listing(
                 all.push(l);
             }
         }
-        all.extend(own_plugins.into_iter().flat_map(plugin_skills));
+        add_plugin_skills(&mut all, own_plugins.into_iter());
 
         Some(listing_group(
             folder_name(&project.dir),
@@ -1036,14 +1035,16 @@ mod tests {
         let before = groups(&testkit::home(), &Usage::default());
         let g = groups(&home, &Usage::default());
 
-        let [local, synced] = g.plugins.groups.as_slice() else {
-            panic!("two plugins, got {}", g.plugins.groups.len());
-        };
-        assert!(local.pill.is_empty(), "the enabled plugin comes first");
-        assert_eq!(synced.title, "agent-protocols");
+        assert_eq!(g.plugins.groups.len(), before.plugins.groups.len() + 1);
+        let synced = g
+            .plugins
+            .groups
+            .iter()
+            .find(|p| p.title == "agent-protocols")
+            .expect("the synced plugin");
         assert!(synced.pill.contains("claude.ai") && synced.summary.contains("claude.ai"));
         assert!(synced.place.contains("directory"));
-        // Neither on nor off, and nothing to act on.
+        // Loaded, and nothing to act on.
         assert!(!synced.off && !synced.warn);
         assert!(synced.scope.is_empty() && synced.bulk.is_empty() && synced.trim.is_empty());
         let [skill] = synced.skills.as_slice() else {
@@ -1051,14 +1052,76 @@ mod tests {
         };
         assert!(skill.control.is_none() && skill.project.is_none());
         assert_eq!(g.plugins.badge(), before.plugins.badge() + 1);
-        assert!(g.plugins.status.contains("synced from claude.ai"));
-        // Whether it is loaded isn't known, so the listing leaves it out.
+        // Claude Code loads it in every project, so every list has it once.
         assert_eq!(g.listing.groups.len(), before.listing.groups.len());
-        assert!(g
-            .listing
-            .groups
-            .iter()
-            .all(|l| l.skills.iter().all(|s| !s.name.contains("handoff"))));
+        for (list, was) in g.listing.groups.iter().zip(&before.listing.groups) {
+            let listed = |l: &SkillGroup| {
+                l.skills
+                    .iter()
+                    .filter(|s| s.name == "agent-protocols:handoff")
+                    .count()
+            };
+            assert_eq!((listed(list), listed(was)), (1, 0));
+            assert_eq!(list.skills.len(), was.skills.len() + 1);
+        }
+    }
+
+    #[test]
+    fn a_synced_plugin_turned_off_or_doubling_an_installed_one_adds_nothing() {
+        let home = testkit::home();
+        let (org, account) = ("0a6f277c-d361", "a94a660d-57e4");
+        let folder = home
+            .path()
+            .join(format!(".claude/plugins/synced/{org}_{account}"));
+        for name in ["notes", "twin"] {
+            testkit::write_skill(
+                &folder.join(name).join("skills/recall"),
+                "recall",
+                &testkit::describe("recall"),
+            );
+        }
+        testkit::write(
+            &folder.join("manifest.json"),
+            r#"{"plugins": [{"name": "notes"}, {"name": "twin"}]}"#,
+        );
+        let claude_json = home.path().join(".claude.json");
+        let known = std::fs::read_to_string(&claude_json).expect("read");
+        let signed_in = known.replacen(
+            '{',
+            &format!(
+                r#"{{"oauthAccount": {{"organizationUuid": "{org}", "accountUuid": "{account}"}}, "#
+            ),
+            1,
+        );
+        testkit::write(&claude_json, &signed_in);
+        let names = |home: &tempfile::TempDir| -> Vec<String> {
+            groups(home, &Usage::default()).listing.groups[0]
+                .skills
+                .iter()
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        let both = names(&home);
+        assert!(both.contains(&"notes:recall".to_owned()));
+        assert!(both.contains(&"twin:recall".to_owned()));
+
+        // Two plugins that list the same name: Claude Code shows it once.
+        testkit::write(
+            &folder.join("twin/.claude-plugin/plugin.json"),
+            r#"{"name": "notes"}"#,
+        );
+        let once = names(&home);
+        assert_eq!(once.len(), both.len() - 1);
+        assert_eq!(once.iter().filter(|n| *n == "notes:recall").count(), 1);
+
+        // Turned off in settings.json: not loaded, so not listed.
+        testkit::write(
+            &home.path().join(".claude/settings.json"),
+            r#"{"enabledPlugins": {"art@market": true, "notes@synced": false, "twin@synced": false}}"#,
+        );
+        let g = groups(&home, &Usage::default());
+        assert_eq!(g.listing.groups[0].skills.len(), both.len() - 2);
+        assert!(g.plugins.status.contains("disabled"));
     }
 
     #[test]

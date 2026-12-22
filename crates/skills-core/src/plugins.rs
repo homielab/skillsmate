@@ -11,8 +11,12 @@
 //! per account that ever signed in, each with a `manifest.json` naming its
 //! plugins. That layout is internal to Claude Code and undocumented, so every
 //! step of reading it gives up quietly. Only the signed-in account's folder
-//! is read, and whether such a plugin is turned on isn't recorded anywhere we
-//! know of, so [`Plugin::synced`] plugins carry no installs.
+//! is read. Claude Code loads every plugin that folder's manifest names, in
+//! every project, whatever the manifest's `installationPreference` says (seen
+//! on 2.1.354: a session lists exactly the skills of its account's folder),
+//! so a [`Plugin::synced`] plugin is installed for the user and enabled
+//! unless `settings.json` turns its id off (assumed to work as for installed
+//! plugins; no synced plugin was seen turned off).
 //!
 //! Read-only and blocking; run it off the UI thread.
 
@@ -55,7 +59,8 @@ pub struct Plugin {
     pub version: Option<String>,
     /// The folder the plugin was installed into.
     pub path: PathBuf,
-    /// Where it is installed and enabled; empty for a synced plugin.
+    /// Where it is installed and enabled. A synced plugin has one entry, for
+    /// every project.
     pub installs: Vec<PluginInstall>,
     /// Copied from the signed-in claude.ai account, which is where it is
     /// managed: a folder removed here may be synced back.
@@ -190,13 +195,17 @@ fn synced_plugins(env: &Env, claude: &Path) -> Vec<Plugin> {
         };
         let name = own_text("name").unwrap_or_else(|| listed_name.to_owned());
         let (skills, problems) = plugin_skills(&path);
+        let id = format!("{name}@{SYNCED}");
         plugins.push(Plugin {
-            id: format!("{name}@{SYNCED}"),
+            installs: vec![PluginInstall {
+                scope: PluginScope::User,
+                enabled: !is_turned_off(claude, &id),
+            }],
+            id,
             name,
             marketplace: text("marketplaceName").unwrap_or_default().to_owned(),
             version: own_text("version"),
             path,
-            installs: Vec::new(),
             synced: true,
             skills,
             problems,
@@ -314,6 +323,16 @@ fn is_enabled(claude: &Path, scope: &PluginScope, id: &str) -> bool {
             .and_then(|json| json.get("enabledPlugins")?.get(id)?.as_bool())
             .unwrap_or(false)
     })
+}
+
+/// Whether the user's `settings.json` names the plugin and says `false`.
+/// Synced plugins load without an entry there; that `false` stops one is
+/// assumed from how installed plugins behave, not seen.
+fn is_turned_off(claude: &Path, id: &str) -> bool {
+    read_capped(&claude.join("settings.json"))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|json| json.get("enabledPlugins")?.get(id)?.as_bool())
+        == Some(false)
 }
 
 /// The plugin's own manifest, when it has a readable one.
@@ -559,12 +578,60 @@ mod tests {
         assert_eq!(protocols.marketplace, "directory");
         assert_eq!(protocols.version.as_deref(), Some("1.0.0"));
         assert_eq!(protocols.path, mine.join(ID_NAMED));
-        // Nothing says whether a synced plugin is on.
-        assert!(protocols.installs.is_empty() && !protocols.enabled_everywhere());
+        assert!(protocols.enabled_everywhere());
 
         sign_in(home.path(), OTHER);
         let names: Vec<String> = synced(&env).into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["design", "engineering"]);
+    }
+
+    #[test]
+    fn synced_plugins_of_the_account_are_loaded_everywhere_unless_turned_off() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        let (org, me, other) = ("0a6f277c-d361", "a94a660d-57e4", "21e006d1-2b7d");
+        let mine = claude.join(format!("plugins/synced/{org}_{me}"));
+        let theirs = claude.join(format!("plugins/synced/{org}_{other}"));
+        write_synced(&mine.join("pwa"), "pwa", "checklist");
+        write_synced(&mine.join("notes"), "notes", "recall");
+        write_synced(&theirs.join("design"), "design", "critique");
+        // Neither preference is a switch: both kinds load.
+        write_json(
+            &mine.join("manifest.json"),
+            &serde_json::json!({"plugins": [
+                {"name": "pwa", "installationPreference": "auto_install"},
+                {"name": "notes", "installationPreference": "available"},
+            ]}),
+        );
+        write_json(
+            &theirs.join("manifest.json"),
+            &serde_json::json!({"plugins": [{"name": "design"}]}),
+        );
+        write_json(
+            &home.path().join(".claude.json"),
+            &serde_json::json!({"oauthAccount": {"organizationUuid": org, "accountUuid": me}}),
+        );
+        let env = Env::new(home.path().to_path_buf(), []);
+        let loaded = |env: &Env| -> Vec<String> {
+            scan_plugins(env)
+                .into_iter()
+                .filter(|p| p.enabled_everywhere())
+                .map(|p| p.id)
+                .collect()
+        };
+        assert_eq!(loaded(&env), ["notes@synced", "pwa@synced"]);
+
+        write_json(
+            &claude.join("settings.json"),
+            &serde_json::json!({"enabledPlugins": {"notes@synced": false}}),
+        );
+        assert_eq!(loaded(&env), ["pwa@synced"]);
+
+        // A record that can't be read counts nothing and fails nothing.
+        std::fs::write(mine.join("manifest.json"), "{\"plugins\": [").expect("write");
+        assert!(scan_plugins(&env).is_empty());
+        std::fs::remove_file(mine.join("manifest.json")).expect("remove");
+        assert!(scan_plugins(&env).is_empty());
     }
 
     #[test]
