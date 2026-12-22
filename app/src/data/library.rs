@@ -67,6 +67,73 @@ pub struct SkillRow {
     pub usage: String,
 }
 
+/// A filter chip of the Installed page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Changed,
+    Managed,
+    Local,
+    Hidden,
+}
+
+/// The chips in order, with their labels.
+pub const FILTERS: [(Filter, &str); 5] = [
+    (Filter::All, "All"),
+    (Filter::Changed, "Changed"),
+    (Filter::Managed, "From skills.sh"),
+    (Filter::Local, "Local"),
+    (Filter::Hidden, "Not visible to agents"),
+];
+
+impl Filter {
+    pub fn test(self, s: &SkillRow) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Changed => !s.update.is_empty(),
+            Filter::Managed => s.managed,
+            Filter::Local => !s.managed,
+            Filter::Hidden => !s.visible,
+        }
+    }
+
+    /// The filter in use: a chip disappears when its count drops to zero, and
+    /// the page falls back to All.
+    pub fn active(self, skills: &[SkillRow]) -> Filter {
+        if self == Filter::All || skills.iter().any(|s| self.test(s)) {
+            self
+        } else {
+            Filter::All
+        }
+    }
+
+    /// The chips to show with their counts: All, and each filter that
+    /// matches something.
+    pub fn chips(skills: &[SkillRow]) -> Vec<(Filter, &'static str, usize)> {
+        FILTERS
+            .iter()
+            .map(|(f, label)| (*f, *label, skills.iter().filter(|s| f.test(s)).count()))
+            .filter(|(f, _, n)| *f == Filter::All || *n > 0)
+            .collect()
+    }
+
+    /// The rows that pass the filter and contain `needle` (lowercase, "" for
+    /// any) in their name, description, source or agents.
+    pub fn rows(self, skills: &[SkillRow], needle: &str) -> Vec<SkillRow> {
+        skills
+            .iter()
+            .filter(|s| {
+                self.test(s)
+                    && (needle.is_empty()
+                        || [&s.name, &s.description, &s.source, &s.agents]
+                            .iter()
+                            .any(|f| f.to_lowercase().contains(needle)))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentRow {
     pub name: String,
@@ -787,5 +854,194 @@ mod tests {
             .expect("settings");
         let lib = scan(&env);
         assert!(lib.health.findings.iter().all(|f| f.other.is_none()));
+    }
+
+    fn row(key: &str, managed: bool, visible: bool, update: &str) -> SkillRow {
+        SkillRow {
+            key: key.to_owned(),
+            name: key.to_owned(),
+            description: format!("About {key}"),
+            agents: "Claude Code".to_owned(),
+            source: if managed { "acme/skills" } else { "Local" }.to_owned(),
+            meta: String::new(),
+            update: update.to_owned(),
+            managed,
+            visible,
+            usage: String::new(),
+        }
+    }
+
+    #[test]
+    fn filters_count_fall_back_and_search() {
+        let rows = [
+            row("pdf", true, true, "changed"),
+            row("docx", true, true, ""),
+            row("notes", false, true, ""),
+        ];
+        let keys = |rows: Vec<SkillRow>| rows.into_iter().map(|r| r.key).collect::<Vec<_>>();
+
+        // A chip per filter that matches something, with its count.
+        let chips: Vec<(Filter, usize)> = Filter::chips(&rows)
+            .into_iter()
+            .map(|(f, _, n)| (f, n))
+            .collect();
+        assert_eq!(
+            chips,
+            [
+                (Filter::All, 3),
+                (Filter::Changed, 1),
+                (Filter::Managed, 2),
+                (Filter::Local, 1)
+            ]
+        );
+        assert_eq!(Filter::chips(&[]).len(), 1, "All stays on an empty list");
+        for (filter, _) in FILTERS {
+            assert_eq!(
+                filter.rows(&rows, "").len(),
+                rows.iter().filter(|r| filter.test(r)).count()
+            );
+        }
+
+        // A filter nothing matches anymore falls back to All.
+        assert_eq!(Filter::Hidden.active(&rows), Filter::All);
+        assert_eq!(Filter::Local.active(&rows), Filter::Local);
+
+        assert_eq!(keys(Filter::Managed.rows(&rows, "")), ["pdf", "docx"]);
+        assert_eq!(keys(Filter::Local.rows(&rows, "")), ["notes"]);
+        // The search reads the name, description, source and agents.
+        assert_eq!(keys(Filter::All.rows(&rows, "about docx")), ["docx"]);
+        assert_eq!(keys(Filter::All.rows(&rows, "acme")), ["pdf", "docx"]);
+        assert_eq!(Filter::All.rows(&rows, "claude").len(), 3);
+        assert!(Filter::Local.rows(&rows, "pdf").is_empty());
+    }
+
+    #[test]
+    fn scan_counts_skills_sources_and_agents() {
+        use crate::data::testkit::{self, LOCAL, MANAGED, SOURCE};
+        let home = testkit::home();
+        let lib = scan(&testkit::env(&home));
+        let total = MANAGED.len() + 1;
+
+        let mut keys: Vec<&str> = lib.rows.iter().map(|r| r.key.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, [MANAGED[0], LOCAL, MANAGED[1]]);
+        for row in &lib.rows {
+            let managed = MANAGED.contains(&row.key.as_str());
+            assert_eq!(row.managed, managed, "{}", row.key);
+            assert_eq!(row.source == SOURCE, managed, "{}", row.key);
+            assert!(row.visible && row.update.is_empty(), "{}", row.key);
+            assert!(row.agents.contains(display_name("claude-code")));
+        }
+        // The same order everywhere, so an index means the same skill.
+        assert_eq!(lib.skills.len(), total);
+        assert_eq!(lib.facts.len(), total);
+        assert_eq!(lib.audit_targets.len(), total);
+        for (row, skill) in lib.rows.iter().zip(&lib.skills) {
+            assert_eq!(row.key, skill.meta.name);
+        }
+        assert_eq!(
+            lib.audit_targets
+                .iter()
+                .filter(|t| t.source.as_deref() == Some(SOURCE))
+                .count(),
+            MANAGED.len()
+        );
+        for name in MANAGED {
+            assert!(lib
+                .installed
+                .contains(&(SOURCE.to_owned(), name.to_owned())));
+        }
+        assert!(!lib.installed.iter().any(|(_, name)| name == LOCAL));
+
+        let o = &lib.overview;
+        assert_eq!(o.skills, total.to_string());
+        assert!(o.welcome.is_none());
+        assert!(lib.status.contains(&total.to_string()), "{}", lib.status);
+        let source = o
+            .per_source
+            .iter()
+            .find(|b| b.label == SOURCE)
+            .expect("a bar for the source");
+        assert_eq!(source.value, plural(MANAGED.len(), "skill", "skills"));
+        assert!((source.fraction - 1.0).abs() < f32::EPSILON);
+        let agent = o
+            .per_agent
+            .iter()
+            .find(|b| b.label == display_name("claude-code"))
+            .expect("a bar for Claude Code");
+        assert_eq!(agent.value, plural(total, "skill", "skills"));
+        assert_eq!(o.recent.len(), MANAGED.len());
+        assert!(o.recent.iter().all(|r| r.source == SOURCE));
+        // Health found the broken link, so the Overview doesn't say all is well.
+        #[cfg(unix)]
+        {
+            assert!(lib.health.count(Severity::Problem) + lib.health.count(Severity::Warning) > 0);
+            assert!(o.attention.iter().all(|a| a.kind != 0));
+            assert!(o.attention[0].kind == 1 || o.attention[0].kind == 2);
+        }
+
+        // Agents: detected first, with what each sees.
+        assert_eq!(
+            lib.detected,
+            lib.agents.iter().filter(|a| a.detected).count()
+        );
+        assert!(lib.agents[0].detected);
+        let claude = lib
+            .agents
+            .iter()
+            .find(|a| a.id == "claude-code")
+            .expect("claude row");
+        assert!(claude.detected);
+        assert_eq!(claude.skills, plural(total, "skill", "skills"));
+        assert!(lib.agents.iter().all(|a| a.id != "universal"));
+    }
+
+    #[test]
+    fn empty_home_is_welcomed() {
+        let home = crate::data::testkit::empty_home();
+        let lib = scan(&crate::data::testkit::env(&home));
+        assert!(lib.rows.is_empty());
+        assert_eq!(lib.overview.skills, "0");
+        assert!(lib.overview.welcome.is_some());
+        assert!(lib.overview.per_source.is_empty());
+        assert!(lib.installed.is_empty());
+        assert_eq!(lib.listing.badge(), 0);
+    }
+
+    #[test]
+    fn view_adds_update_badges_to_the_scan() {
+        use crate::data::health::UpdateInfo;
+        use crate::data::testkit::{self, MANAGED, SOURCE};
+        use skills_core::manage::UpdateState;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let info = |state| UpdateInfo {
+            state,
+            diff: Default::default(),
+            remote: Default::default(),
+            source: SOURCE.to_owned(),
+        };
+
+        let before = library_view(&state.lock());
+        assert!(before.skills.iter().all(|s| s.update.is_empty()));
+        assert!(before.update_all.is_empty());
+
+        {
+            let mut st = state.lock();
+            let results = &mut st.updates.results;
+            results.insert(MANAGED[0].to_owned(), info(UpdateState::UpdateAvailable));
+            results.insert(MANAGED[1].to_owned(), info(UpdateState::UpToDate));
+        }
+        let view = library_view(&state.lock());
+        let changed: Vec<&str> = view
+            .skills
+            .iter()
+            .filter(|s| Filter::Changed.test(s))
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(changed, [MANAGED[0]]);
+        assert!(view.update_all.contains('1'), "{}", view.update_all);
+        assert_eq!(view.skills.len(), before.skills.len());
+        assert_eq!(view.detected_agents, state.lock().library.detected);
     }
 }

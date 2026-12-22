@@ -7,38 +7,11 @@ use gpui_kit::*;
 
 use super::observe;
 use crate::data::actions::{self, NewSkillCheck};
-use crate::data::library::SkillRow;
+use crate::data::library::{Filter, SkillRow};
 use crate::data::source::SourceList;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Filter {
-    All,
-    Changed,
-    Managed,
-    Local,
-    Hidden,
-}
-
-const FILTERS: [(Filter, &str); 5] = [
-    (Filter::All, "All"),
-    (Filter::Changed, "Changed"),
-    (Filter::Managed, "From skills.sh"),
-    (Filter::Local, "Local"),
-    (Filter::Hidden, "Not visible to agents"),
-];
-
-fn test(filter: Filter, s: &SkillRow) -> bool {
-    match filter {
-        Filter::All => true,
-        Filter::Changed => !s.update.is_empty(),
-        Filter::Managed => s.managed,
-        Filter::Local => !s.managed,
-        Filter::Hidden => !s.visible,
-    }
-}
 
 /// The New skill form.
 struct NewSkill {
@@ -471,16 +444,6 @@ impl InstalledPage {
         .into_any_element()
     }
 
-    /// The filter in use: a chip disappears when its count drops to zero, and
-    /// the page falls back to All.
-    fn active(&self, skills: &[SkillRow]) -> Filter {
-        if self.filter == Filter::All || skills.iter().any(|s| test(self.filter, s)) {
-            self.filter
-        } else {
-            Filter::All
-        }
-    }
-
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         self.revision = store.revision;
@@ -489,19 +452,8 @@ impl InstalledPage {
             .as_ref()
             .map(|l| l.skills.as_slice())
             .unwrap_or_default();
-        let filter = self.active(skills);
         let needle = input_text(&self.query, cx).trim().to_lowercase();
-        let shown: Vec<SkillRow> = skills
-            .iter()
-            .filter(|s| {
-                test(filter, s)
-                    && (needle.is_empty()
-                        || [&s.name, &s.description, &s.source, &s.agents]
-                            .iter()
-                            .any(|f| f.to_lowercase().contains(&needle)))
-            })
-            .cloned()
-            .collect();
+        let shown = self.filter.active(skills).rows(skills, &needle);
         // Only what is on screen stays selected.
         self.selected.retain(|k| shown.iter().any(|s| &s.key == k));
         self.anchor = None;
@@ -771,17 +723,10 @@ impl Render for InstalledPage {
         };
 
         let skills = &lib.skills;
-        let active = self.active(skills);
-        let chips_opts: Vec<_> = FILTERS
-            .iter()
-            .map(|(f, label)| {
-                (
-                    *f,
-                    SharedString::from(*label),
-                    Some(skills.iter().filter(|s| test(*f, s)).count()),
-                )
-            })
-            .filter(|(f, _, c)| *f == Filter::All || c.unwrap_or(0) > 0)
+        let active = self.filter.active(skills);
+        let chips_opts: Vec<_> = Filter::chips(skills)
+            .into_iter()
+            .map(|(f, label, n)| (f, SharedString::from(label), Some(n)))
             .collect();
         let this = cx.entity().downgrade();
         let on_change = Rc::new(move |f: Filter, _: &mut Window, cx: &mut App| {

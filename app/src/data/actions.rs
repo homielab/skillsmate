@@ -1716,4 +1716,253 @@ mod tests {
             .symlink_metadata()
             .is_err());
     }
+
+    use crate::data::testkit::{self, LOCAL, MANAGED};
+
+    /// A pending action runs once, and not at all after Cancel.
+    async fn nothing_pending(state: &AppState) -> bool {
+        confirm_pending(state, 0, Vec::new()).await.is_err()
+    }
+
+    #[test]
+    fn remove_is_asked_first_then_done_and_undone() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let link = testkit::claude_skills(&home).join(MANAGED[0]);
+        testkit::run(async {
+            assert!(prepare_remove(&state, "gone".into()).await.is_err());
+            assert!(nothing_pending(&state).await);
+
+            let confirm = prepare_remove(&state, MANAGED[0].into())
+                .await
+                .expect("confirm");
+            assert!(confirm.title.contains(MANAGED[0]), "{}", confirm.title);
+            // It says who loses the skill.
+            assert!(
+                confirm.message.contains(display_name("claude-code")),
+                "{}",
+                confirm.message
+            );
+            assert!(confirm.destructive && confirm.undo && !confirm.creates);
+            assert!(confirm.busy.contains(MANAGED[0]));
+            assert!(confirm.places.is_empty() && confirm.agents.is_empty());
+            assert!(link.exists(), "nothing changes before confirming");
+
+            // Cancel: asking again is needed.
+            cancel_pending(&state).await.expect("cancel");
+            assert!(nothing_pending(&state).await);
+            assert!(link.exists());
+
+            prepare_remove(&state, MANAGED[0].into())
+                .await
+                .expect("confirm");
+            let done = confirm_pending(&state, 0, Vec::new())
+                .await
+                .expect("remove");
+            assert!(!done.is_empty());
+            assert!(link.symlink_metadata().is_err());
+            assert!(nothing_pending(&state).await);
+
+            undo(&state).await.expect("undo");
+            assert!(link.join("SKILL.md").is_file());
+        });
+    }
+
+    #[test]
+    fn removing_several_names_the_ones_still_installed() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let skills = testkit::claude_skills(&home);
+        testkit::run(async {
+            assert!(prepare_remove_many(&state, vec!["gone".into()])
+                .await
+                .is_err());
+
+            let keys = vec![MANAGED[0].to_owned(), "gone".to_owned(), LOCAL.to_owned()];
+            let confirm = prepare_remove_many(&state, keys).await.expect("confirm");
+            assert!(confirm.title.contains('2'), "{}", confirm.title);
+            for name in [MANAGED[0], LOCAL] {
+                assert!(confirm.message.contains(name), "{}", confirm.message);
+            }
+            assert!(!confirm.message.contains("gone"));
+            assert!(confirm.destructive && confirm.undo);
+
+            confirm_pending(&state, 0, Vec::new())
+                .await
+                .expect("remove");
+            assert!(skills.join(MANAGED[0]).symlink_metadata().is_err());
+            assert!(!skills.join(LOCAL).exists());
+            assert!(skills.join(MANAGED[1]).exists());
+
+            // One Undo brings both back.
+            undo(&state).await.expect("undo");
+            assert!(skills.join(MANAGED[0]).join("SKILL.md").is_file());
+            assert!(skills.join(LOCAL).join("SKILL.md").is_file());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_links_are_fixed_one_by_one_or_all_at_once() {
+        use crate::data::testkit::BROKEN;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let link = testkit::claude_skills(&home).join(BROKEN);
+        let index = {
+            let st = state.lock();
+            let found = &st.library.health.findings;
+            found
+                .iter()
+                .position(|f| f.fix.is_some())
+                .expect("a fixable finding")
+        };
+        testkit::run(async {
+            assert!(prepare_fix(&state, usize::MAX).await.is_err());
+            let one = prepare_fix(&state, index).await.expect("confirm");
+            assert!(one.message.contains(BROKEN), "{}", one.message);
+            assert!(one.undo);
+            cancel_pending(&state).await.expect("cancel");
+
+            let all = prepare_fix_all_links(&state).await.expect("confirm");
+            assert!(all.title.contains('1'), "{}", all.title);
+            assert!(all.message.contains(BROKEN), "{}", all.message);
+            assert!(link.symlink_metadata().is_ok());
+
+            confirm_pending(&state, 0, Vec::new()).await.expect("fix");
+            assert!(link.symlink_metadata().is_err());
+            undo(&state).await.expect("undo");
+            assert!(link.symlink_metadata().is_ok());
+
+            // Nothing broken after a scan without the link.
+            std::fs::remove_file(&link).expect("remove link");
+            crate::data::library::refresh(&state).await.expect("scan");
+            assert!(prepare_fix_all_links(&state).await.is_err());
+        });
+    }
+
+    #[test]
+    fn listing_change_says_where_it_is_saved_and_is_undone() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let env = testkit::env(&home);
+        let file = overrides_file(&env, None);
+        let before = std::fs::read_to_string(&file).expect("settings");
+        let ask = |scope: &str, to: &str| {
+            testkit::run(prepare_visibility(
+                &state,
+                scope.to_owned(),
+                MANAGED[0].to_owned(),
+                to.to_owned(),
+            ))
+        };
+
+        assert!(ask(GLOBAL_SCOPE, "sideways").is_err());
+        assert!(ask("", "off").is_err());
+        assert!(ask("not/absolute", "off").is_err());
+        assert!(testkit::run(nothing_pending(&state)));
+
+        // Each choice has its own question; none is destructive.
+        let mut titles = Vec::new();
+        for to in ["on", "name-only", "off"] {
+            let confirm = ask(GLOBAL_SCOPE, to).expect("confirm");
+            assert!(confirm.title.contains(MANAGED[0]), "{}", confirm.title);
+            assert!(!confirm.destructive && confirm.undo);
+            assert!(
+                confirm.message.contains(&pretty_path(&file, env.home())),
+                "{}",
+                confirm.message
+            );
+            titles.push(confirm.title);
+        }
+        titles.dedup();
+        assert_eq!(titles.len(), 3);
+        // A project's change goes to the project's own file.
+        let project = testkit::project(&home);
+        let local = ask(&project.display().to_string(), "off").expect("confirm");
+        let project_file = pretty_path(&overrides_file(&env, Some(&project)), env.home());
+        assert!(local.message.contains(&project_file), "{}", local.message);
+
+        ask(GLOBAL_SCOPE, "name-only").expect("confirm");
+        assert_eq!(std::fs::read_to_string(&file).expect("settings"), before);
+        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        let saved = std::fs::read_to_string(&file).expect("settings");
+        assert!(saved.contains(MANAGED[0]) && saved.contains("enabledPlugins"));
+        testkit::run(undo(&state)).expect("undo");
+        let restored = std::fs::read_to_string(&file).expect("settings");
+        assert!(!restored.contains(MANAGED[0]) && restored.contains("enabledPlugins"));
+    }
+
+    #[test]
+    fn trim_lists_the_unused_skills_of_an_over_budget_listing() {
+        // Within budget there is nothing to trim.
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        assert!(testkit::run(prepare_trim(&state, GLOBAL_SCOPE.to_owned())).is_err());
+
+        let home = testkit::crowded_home();
+        let state = testkit::scanned(&home);
+        let unused = vec!["skill-01".to_owned(), "skill-02".to_owned()];
+        {
+            let mut st = state.lock();
+            let group = st
+                .library
+                .listing
+                .groups
+                .iter_mut()
+                .find(|g| g.scope == GLOBAL_SCOPE)
+                .expect("the global listing");
+            group.trim = unused.clone();
+        }
+        let confirm = testkit::run(prepare_trim(&state, GLOBAL_SCOPE.to_owned())).expect("confirm");
+        assert!(confirm.title.contains('2'), "{}", confirm.title);
+        for name in &unused {
+            assert!(confirm.message.contains(name), "{}", confirm.message);
+        }
+        assert!(!confirm.destructive && confirm.undo);
+
+        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        let file = overrides_file(&testkit::env(&home), None);
+        let saved = std::fs::read_to_string(&file).expect("settings");
+        assert!(unused.iter().all(|name| saved.contains(name)));
+        assert!(!saved.contains("skill-03"));
+    }
+
+    #[test]
+    fn names_are_joined_for_a_sentence() {
+        let names: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+        assert_eq!(list_names(&[]), "");
+        assert_eq!(list_names(&names[..1]), names[0]);
+        let three = list_names(&names[..3]);
+        assert!(names[..3].iter().all(|n| three.contains(n.as_str())));
+        // Long lists name the first few and count the rest.
+        let many = list_names(&names);
+        assert!(many.contains(names[0].as_str()) && !many.contains(names[11].as_str()));
+        assert!(many.contains('5'), "{many}");
+    }
+
+    #[test]
+    fn update_all_covers_only_untouched_skills_with_an_update() {
+        use crate::data::health::UpdateInfo;
+        let state = AppState::new(None);
+        assert!(testkit::run(prepare_remove(&state, "pdf".into())).is_err());
+        let mut st = state.lock();
+        for (key, update) in [
+            ("b", UpdateState::UpdateAvailable),
+            ("A", UpdateState::UpdateAvailable),
+            ("c", UpdateState::EditedLocally),
+            ("d", UpdateState::Diverged),
+            ("e", UpdateState::UpToDate),
+        ] {
+            st.updates.results.insert(
+                key.to_owned(),
+                UpdateInfo {
+                    state: update,
+                    diff: Default::default(),
+                    remote: FileMap::new(),
+                    source: testkit::SOURCE.to_owned(),
+                },
+            );
+        }
+        assert_eq!(update_all_keys(&st), ["A", "b"]);
+    }
 }

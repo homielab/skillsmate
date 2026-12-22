@@ -13,3 +13,5 @@ pub mod library;
 pub mod skillset;
 pub mod source;
 pub mod state;
+#[cfg(test)]
+pub(crate) mod testkit;

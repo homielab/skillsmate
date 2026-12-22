@@ -470,3 +470,123 @@ pub fn broken_links(findings: &[Finding]) -> Vec<PathBuf> {
         .filter_map(|f| f.path.clone())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::testkit::{self, MANAGED, SOURCE};
+
+    fn info(state: UpdateState) -> UpdateInfo {
+        UpdateInfo {
+            state,
+            diff: FileDiff::default(),
+            remote: FileMap::new(),
+            source: SOURCE.to_owned(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn findings_are_counted_and_keep_their_place() {
+        use crate::data::testkit::BROKEN;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let st = state.lock();
+        let view = health_view(&st);
+        let found = &st.library.health.findings;
+
+        assert_eq!(view.findings.len(), found.len());
+        assert_eq!(view.problems + view.warnings + view.tips, found.len());
+        assert_eq!(view.badge, view.problems + view.warnings);
+        assert!(view.badge > 0 && !view.summary.is_empty());
+        for (i, row) in view.findings.iter().enumerate() {
+            // `index` is what a fix is asked with.
+            assert_eq!(row.index, i);
+            assert_eq!(row.fix_label.is_empty(), found[i].fix.is_none());
+            assert_eq!(row.key.is_empty(), found[i].skill.is_none());
+            assert_eq!(row.compare.is_some(), !row.other.is_empty());
+        }
+
+        // The broken link is the one thing with a one-click fix.
+        assert_eq!(view.broken_links, 1);
+        let fixable: Vec<&FindingRow> = view
+            .findings
+            .iter()
+            .filter(|f| !f.fix_label.is_empty())
+            .collect();
+        assert_eq!(fixable.len(), 1);
+        assert!(fixable[0].detail.contains(BROKEN) || fixable[0].title.contains(BROKEN));
+        assert_eq!(
+            broken_links(found),
+            [testkit::claude_skills(&home).join(BROKEN)]
+        );
+
+        assert!(view.startup_note.contains(display_name("claude-code")));
+        // No check has run yet.
+        assert!(view.updates.is_empty() && view.updates_status.is_empty());
+    }
+
+    #[test]
+    fn overlapping_skills_come_with_both_sides() {
+        let home = testkit::empty_home();
+        let skills = testkit::claude_skills(&home);
+        let description = "React performance rules for components, hooks, rendering and memoization. Use when optimizing React apps.";
+        for name in ["react-perf", "react-speed"] {
+            testkit::write_skill(&skills.join(name), name, description);
+        }
+        let state = testkit::scanned(&home);
+        let view = health_view(&state.lock());
+        let overlap = view
+            .findings
+            .iter()
+            .find(|f| !f.other.is_empty())
+            .expect("an overlap");
+        let sides = overlap.compare.as_ref().expect("both sides");
+        let mut keys = [sides[0].key.as_str(), sides[1].key.as_str()];
+        keys.sort_unstable();
+        assert_eq!(keys, ["react-perf", "react-speed"]);
+        for side in sides.iter() {
+            assert!(side.claude && side.description == description);
+            assert!(!side.size.is_empty() && !side.tokens.is_empty() && !side.usage.is_empty());
+        }
+    }
+
+    #[test]
+    fn update_check_results_are_listed_and_counted() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let before = health_view(&state.lock()).badge;
+        {
+            let mut st = state.lock();
+            st.updates.checked = 3;
+            st.updates.unavailable = 1;
+            let results = &mut st.updates.results;
+            results.insert(MANAGED[1].to_owned(), info(UpdateState::UpdateAvailable));
+            results.insert(MANAGED[0].to_owned(), info(UpdateState::EditedLocally));
+            results.insert("current".to_owned(), info(UpdateState::UpToDate));
+        }
+        let view = health_view(&state.lock());
+
+        // What can be updated comes first; what is current isn't listed.
+        let keys: Vec<&str> = view.updates.iter().map(|u| u.key.as_str()).collect();
+        assert_eq!(keys, [MANAGED[1], MANAGED[0]]);
+        assert!(view.updates.iter().all(|u| u.source == SOURCE));
+        assert!(view.updates.iter().all(|u| !u.label.is_empty()));
+        assert_ne!(view.updates[0].kind, view.updates[1].kind);
+        // An available update counts in the badge; a local edit doesn't.
+        assert_eq!(view.badge, before + 1);
+        assert!(!view.updates_status.is_empty());
+
+        // Everything current: a status line, nothing to list.
+        {
+            let mut st = state.lock();
+            st.updates.unavailable = 0;
+            st.updates
+                .results
+                .retain(|_, u| u.state == UpdateState::UpToDate);
+        }
+        let view = health_view(&state.lock());
+        assert!(view.updates.is_empty() && !view.updates_status.is_empty());
+        assert_eq!(view.badge, before);
+    }
+}

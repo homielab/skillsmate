@@ -811,3 +811,195 @@ fn listing_group(
     };
     (is_over, group)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::testkit::{self, LOCAL, MANAGED, PLUGIN_SKILL, PROJECT_SKILL};
+    use skills_core::scan::scan_scope;
+    use skills_core::usage::SkillUse;
+    use skills_core::Scope;
+
+    const TODAY: i64 = 20_000;
+
+    fn groups(home: &tempfile::TempDir, usage: &Usage) -> Groups {
+        let env = testkit::env(home);
+        let global = scan_scope(&env, &Scope::Global).skills;
+        scan(&env, &global, usage, TODAY)
+    }
+
+    /// Claude Code transcripts were read; `used` are the skills in them.
+    fn claude_history(used: &[(&str, u64)]) -> Usage {
+        let mut usage = Usage::default();
+        usage.since = Some("2024-01-01T00:00:00Z".to_owned());
+        for (name, count) in used {
+            usage.skills.insert(
+                (*name).to_owned(),
+                SkillUse {
+                    count: *count,
+                    last: None,
+                },
+            );
+        }
+        usage
+    }
+
+    #[test]
+    fn projects_and_plugins_show_their_skills() {
+        let home = testkit::home();
+        let g = groups(&home, &Usage::default());
+
+        assert_eq!(g.projects.badge(), 1);
+        let [project] = g.projects.groups.as_slice() else {
+            panic!("one project, got {}", g.projects.groups.len());
+        };
+        let [skill] = project.skills.as_slice() else {
+            panic!("one project skill");
+        };
+        let on = skill.project.as_ref().expect("a project skill");
+        assert_eq!(on.key, PROJECT_SKILL);
+        assert_eq!(
+            std::path::Path::new(&on.dir),
+            testkit::project(&home).as_path()
+        );
+        assert!(!on.updatable, "no skills-lock.json, so nothing to update");
+        assert!(!project.off && project.problems.is_empty());
+
+        let [plugin] = g.plugins.groups.as_slice() else {
+            panic!("one plugin, got {}", g.plugins.groups.len());
+        };
+        assert!(!plugin.off, "enabled in settings.json");
+        assert_eq!(plugin.skills.len(), 1);
+        assert!(plugin.skills[0].name.contains(PLUGIN_SKILL));
+        assert!(plugin.skills[0].control.is_none() && plugin.skills[0].project.is_none());
+    }
+
+    #[test]
+    fn listing_within_budget_has_a_group_per_place() {
+        let home = testkit::home();
+        let g = groups(&home, &Usage::default());
+        let list = &g.listing;
+        assert_eq!(list.badge(), 0);
+        assert!(list.groups.iter().all(|g| !g.warn && g.trim.is_empty()));
+
+        let global = list
+            .groups
+            .iter()
+            .find(|g| g.scope == GLOBAL_SCOPE)
+            .expect("the global listing");
+        // Global skills and the plugin's; only the first can be changed.
+        assert_eq!(global.skills.len(), MANAGED.len() + 2);
+        let controls: Vec<&Control> = global
+            .skills
+            .iter()
+            .filter_map(|s| s.control.as_ref())
+            .collect();
+        let mut names: Vec<&str> = controls.iter().map(|c| c.skill.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, [MANAGED[0], LOCAL, MANAGED[1]]);
+        assert!(controls.iter().all(|c| c.state == "on"));
+
+        // The project's session lists its own skill on top of those.
+        let scope = testkit::project(&home).display().to_string();
+        let project = list
+            .groups
+            .iter()
+            .find(|g| g.scope == scope)
+            .expect("the project's listing");
+        assert_eq!(project.skills.len(), global.skills.len() + 1);
+        assert!(list.trim(&scope).is_empty());
+    }
+
+    #[test]
+    fn listing_over_budget_offers_to_trim_unused_skills() {
+        let home = testkit::crowded_home();
+        let total = std::fs::read_dir(testkit::claude_skills(&home))
+            .expect("skills")
+            .count();
+
+        // Without use counts there's nothing to base a fix on.
+        let blind = groups(&home, &Usage::default());
+        assert_eq!(blind.listing.badge(), 1);
+        let group = &blind.listing.groups[0];
+        assert!(group.warn && !group.pill.is_empty() && !group.problems.is_empty());
+        assert_eq!(group.skills.len(), total);
+        assert!(group.trim.is_empty() && group.bulk.is_empty());
+
+        // With them, the fix is every skill Claude Code never used.
+        let used = "skill-00";
+        let counted = groups(&home, &claude_history(&[(used, 7)]));
+        let group = &counted.listing.groups[0];
+        assert_eq!(group.trim.len(), total - 1);
+        assert!(!group.trim.iter().any(|name| name == used));
+        assert!(!group.bulk.is_empty());
+        assert_eq!(counted.listing.trim(GLOBAL_SCOPE), group.trim);
+        assert!(counted.listing.trim("").is_empty());
+
+        // Listed by name only, they fit again.
+        let overrides: Vec<String> = group
+            .trim
+            .iter()
+            .map(|name| format!(r#""{name}": "name-only""#))
+            .collect();
+        std::fs::write(
+            skills_core::listing::overrides_file(&testkit::env(&home), None),
+            format!(r#"{{"skillOverrides": {{{}}}}}"#, overrides.join(", ")),
+        )
+        .expect("settings");
+        let fixed = groups(&home, &claude_history(&[(used, 7)]));
+        assert_eq!(fixed.listing.badge(), 0);
+        let group = &fixed.listing.groups[0];
+        assert!(!group.warn && group.trim.is_empty());
+        let named = group
+            .skills
+            .iter()
+            .filter(|s| s.control.as_ref().is_some_and(|c| c.state == "name-only"))
+            .count();
+        assert_eq!(named, total - 1);
+    }
+
+    #[test]
+    fn usage_note_names_who_used_a_skill_and_how_often() {
+        let none = Usage::default();
+        assert!(usage_note(&none, "pdf", TODAY, true, true).is_empty());
+
+        let claude = claude_history(&[("pdf", 14)]);
+        // Not Claude Code's skill: its transcripts say nothing about it.
+        assert!(usage_note(&claude, "pdf", TODAY, false, true).is_empty());
+        let used = usage_note(&claude, "pdf", TODAY, true, false);
+        assert!(used.contains("14"), "{used}");
+        let never = usage_note(&claude, "docx", TODAY, true, false);
+        assert!(!never.is_empty() && never != used && !never.contains("14"));
+
+        // Both agents read: each count is named.
+        let mut both = claude_history(&[("pdf", 6)]);
+        both.codex_since = both.since.clone();
+        both.codex.insert(
+            "pdf".to_owned(),
+            SkillUse {
+                count: 3,
+                last: None,
+            },
+        );
+        let split = usage_note(&both, "pdf", TODAY, true, true);
+        for part in ["9", "6", "3", "Claude Code", "Codex"] {
+            assert!(split.contains(part), "{split}");
+        }
+        // Only what the skill's agents did counts.
+        let one = usage_note(&both, "pdf", TODAY, false, true);
+        assert!(one.contains('3') && !one.contains('6'), "{one}");
+    }
+
+    #[test]
+    fn lines_shorten_long_lists() {
+        let names: Vec<String> = (0..MAX_CUT_NAMES + 2).map(|i| format!("s{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let short = short_list(&names);
+        assert!(short.contains(names[0]) && !short.contains(names[MAX_CUT_NAMES]));
+        assert!(short.contains('2'), "{short}");
+        assert_eq!(
+            short_list(&names[..2]),
+            format!("{}, {}", names[0], names[1])
+        );
+    }
+}
