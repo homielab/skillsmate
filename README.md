@@ -43,6 +43,14 @@ Online checks (updates, audits) run only when you ask, since they send the names
 
 Download the package for your system from the [Releases](https://github.com/homielab/skillsmate/releases) page.
 
+With a package manager (coming soon, these aren't published yet):
+
+```sh
+brew install --cask homielab/tap/skillsmate    # macOS
+winget install HomieLab.SkillsMate             # Windows
+scoop install skillsmate                       # Windows, after adding the bucket
+```
+
 ### macOS
 
 Open `SkillsMate_<version>_universal.dmg` and drag SkillsMate to Applications. It runs on Apple silicon and Intel Macs with macOS 11 or newer.
@@ -82,6 +90,7 @@ app/             The app (binary: `skillsmate`)
   src/ui/        GPUI window: pages, shared widgets, overlays
 packaging/
   icons/         App glyph (SVG), rendered PNGs, Windows .ico
+  manifests.sh   Homebrew, winget and Scoop manifests for a published release
   macos/         macOS Info.plist, icon assets, entitlements, app/dmg/App Store build scripts
 fastlane/        Mac App Store lanes and listing
 docs/screenshots/ README screenshots
