@@ -46,12 +46,12 @@ Online checks (updates, audits) run only when you ask, since they send the names
 
 Download the package for your system from the [Releases](https://github.com/homielab/skillsmate/releases) page.
 
-With a package manager (coming soon, these aren't published yet):
+With a package manager:
 
 ```sh
-brew install --cask homielab/tap/skillsmate    # macOS
-winget install HomieLab.SkillsMate             # Windows
-scoop install skillsmate                       # Windows, after adding the bucket
+brew install --cask homielab/tap/skillsmate                           # macOS
+scoop bucket add homielab https://github.com/homielab/scoop-bucket    # Windows
+scoop install homielab/skillsmate
 ```
 
 ### macOS
