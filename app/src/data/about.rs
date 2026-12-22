@@ -23,7 +23,7 @@ const DONATE: &str = "https://ko-fi.com/homielab";
 pub const FEEDBACK: &str = "skillsmate@homielab.com";
 /// The app's number on the App Store, which the Rate row of that build opens.
 /// `None` hides the row.
-const APP_STORE_ID: Option<&str> = None;
+const APP_STORE_ID: Option<&str> = Some("6833176697");
 const NOTES: &str = include_str!("../../whats-new.md");
 
 /// A row of the About page.
