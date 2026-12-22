@@ -1,0 +1,4 @@
+# Build the Microsoft C runtime into the Windows app: a clean Windows doesn't
+# have VCRUNTIME140.dll, and the app wouldn't start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -91,6 +91,26 @@ jobs:
           done
           ls SkillsMate_*
 
+      # A clean Windows has no Visual C++ runtime, but this machine does, so
+      # look at what the app asks for, then install it and start it.
+      - name: Check the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target/release/skillsmate.exe"))
+          foreach ($dll in "VCRUNTIME140", "MSVCP140", "api-ms-win-crt-") {
+            if ($exe.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "skillsmate.exe needs $dll" }
+          }
+          $setup = Get-Item target/release/SkillsMate_*-setup.exe
+          Start-Process $setup -ArgumentList "/S" -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Recurse -Depth 2 -Filter skillsmate.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw "The installer didn't install skillsmate.exe" }
+          Write-Host "Installed $($app.FullName)"
+          $p = Start-Process $app.FullName -PassThru
+          if ($p.WaitForExit(15000)) { throw "The app closed by itself with code $($p.ExitCode)" }
+          Write-Host "Still running after 15 s, window: '$((Get-Process -Id $p.Id).MainWindowTitle)'"
+          Stop-Process -Id $p.Id
+
       # macOS: sign with the Developer ID certificate, notarize the app and
       # the dmg (packaging/macos/package-dmg.sh).
       - name: Signing certificate and API key

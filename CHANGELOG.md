@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+- On Windows, the app starts on computers without the Microsoft Visual C++ runtime.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
