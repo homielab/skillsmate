@@ -4,7 +4,7 @@ use gpui_kit::*;
 use super::{load, observe};
 use crate::data::explore::{self, CardList};
 use crate::ui::store::{Page, Store};
-use crate::ui::theme::pal;
+use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
 
 pub struct OverviewPage {
@@ -98,6 +98,7 @@ impl OverviewPage {
         }
         Some(
             section("Welcome to SkillsMate", "", actions, cx)
+                .mb(px(GAP))
                 .child(body(w.text, cx))
                 .child(strong(w.agents))
                 .when_some(w.no_agent, |el, note| el.child(muted(note, cx)))

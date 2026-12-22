@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::agents::AgentId;
 use crate::files::{read_skill_files, script_files, FileMap};
+use crate::listing::Override;
 use crate::par;
 use crate::scan::{InstalledSkill, LinkKind, ScanReport};
 use crate::security;
@@ -138,6 +139,17 @@ pub fn check(
     home: &Path,
     display_name: impl Fn(AgentId) -> &'static str + Sync,
 ) -> HealthReport {
+    check_listed(report, home, display_name, |_, _| Override::On)
+}
+
+/// Like [`check`], where `listed` says how an agent lists a skill: one it
+/// lists by name only, or not at all, takes less of every session.
+pub fn check_listed(
+    report: &ScanReport,
+    home: &Path,
+    display_name: impl Fn(AgentId) -> &'static str + Sync,
+    listed: impl Fn(AgentId, &str) -> Override,
+) -> HealthReport {
     let mut findings = Vec::new();
     let mut profiles = Vec::new();
 
@@ -222,12 +234,17 @@ pub fn check(
             .filter(|a| *a != "universal")
             .collect();
         for a in agents {
+            let tokens = match listed(a, &skill.meta.name) {
+                Override::On => profile.startup_tokens,
+                Override::NameOnly => estimate_tokens(&skill.meta.name),
+                Override::Hidden => 0,
+            };
             match by_agent.iter_mut().find(|(id, _, _)| *id == a) {
                 Some(entry) => {
-                    entry.1 += profile.startup_tokens;
+                    entry.1 += tokens;
                     entry.2 += 1;
                 }
-                None => by_agent.push((a, profile.startup_tokens, 1)),
+                None => by_agent.push((a, tokens, 1)),
             }
         }
     }

@@ -285,6 +285,9 @@ pub fn health_view(st: &State) -> HealthView {
     // after that, an empty list with a status line means everything is current.
     let updates_status = if updates.checked == 0 {
         String::new()
+    } else if updates.results.is_empty() {
+        // Everything that differed has been updated since the check.
+        "All up to date".to_owned()
     } else {
         let mut s = format!("{} up to date", count(UpdateState::UpToDate));
         if available > 0 {

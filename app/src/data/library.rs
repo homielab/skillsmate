@@ -632,7 +632,13 @@ fn scan(env: &Env) -> LibraryState {
         status.push_str(&format!(" · {} could not be read", summary.problems));
     }
 
-    let mut health = health::check(&report, env.home(), display_name);
+    let mut health = health::check_listed(&report, env.home(), display_name, |agent, skill| {
+        if agent == groups::CLAUDE_CODE {
+            listed.state(skill)
+        } else {
+            Override::On
+        }
+    });
     // An overlap is settled once Claude Code no longer shows one of the
     // descriptions (by name only, or off), as chosen from Compare.
     health.drop_overlaps(|name| {
@@ -956,8 +962,11 @@ mod tests {
         std::fs::create_dir_all(file.parent().expect("parent")).expect("settings dir");
         std::fs::write(&file, r#"{"skillOverrides": {"react-speed": "name-only"}}"#)
             .expect("settings");
+        let before = lib.health.startup_by_agent[0].1;
         let lib = scan(&env);
         assert!(lib.health.findings.iter().all(|f| f.other.is_none()));
+        // Its description no longer counts towards every session.
+        assert!(lib.health.startup_by_agent[0].1 < before);
     }
 
     fn row(key: &str, managed: bool, visible: bool, update: &str) -> SkillRow {

@@ -513,8 +513,15 @@ impl Render for DetailPage {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(div().flex_1().child(a.name.clone()))
-                            .child(small(a.how.clone(), cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().ellipsis().child(a.name.clone()))
+                                    .child(small(a.how.clone(), cx).ellipsis()),
+                            )
                             .when(a.removable, |el| {
                                 el.child(
                                     button(("agent-remove", n), "Remove")

@@ -379,10 +379,18 @@ impl InstalledPage {
         };
         let p = pal(cx);
         let busy = self.store.read(cx).dialog.is_some();
-        let problem = |text: &Option<String>| {
-            text.clone()
-                .map(|t| div().text_color(p.danger).child(t).into_any_element())
+        // Nothing typed yet is a hint, not a mistake.
+        let problem = |text: &Option<String>, empty: bool| {
+            text.clone().map(|t| {
+                if empty {
+                    small(t, cx).into_any_element()
+                } else {
+                    div().text_color(p.danger).child(t).into_any_element()
+                }
+            })
         };
+        let no_name = f.name.read(cx).value().is_empty();
+        let no_description = f.description.read(cx).value().is_empty();
         let field = |label: &str| strong(label.to_owned());
         section(
             "New skill",
@@ -398,7 +406,7 @@ impl InstalledPage {
                 .child(field("Name"))
                 .child(small("Lowercase letters, numbers and hyphens", cx))
                 .child(Input::new(&f.name))
-                .children(problem(&f.check.name_problem)),
+                .children(problem(&f.check.name_problem, no_name)),
         )
         .child(
             div()
@@ -408,7 +416,7 @@ impl InstalledPage {
                 .child(field("Description"))
                 .child(small("Agents read this to decide when to use the skill", cx))
                 .child(Textarea::new(&f.description).h(px(72.)))
-                .children(problem(&f.check.description_problem))
+                .children(problem(&f.check.description_problem, no_description))
                 .children(f.check.tips.iter().map(|t| small(t.clone(), cx))),
         )
         .child(

@@ -1736,7 +1736,12 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
     let skill = blocking(move || manage::undo(&env, &id))
         .await?
         .map_err(|e| format!("Couldn't undo: {e}"))?;
-    state.lock().updates.results.remove(&skill);
+    let mut st = state.lock();
+    st.updates.results.remove(&skill);
+    if st.updates.results.is_empty() {
+        // The old version may be back: "all up to date" needs a new check.
+        st.updates.checked = 0;
+    }
     Ok(format!("Restored {skill}"))
 }
 
