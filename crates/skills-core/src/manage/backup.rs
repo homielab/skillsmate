@@ -71,6 +71,7 @@ pub struct Outcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackupInfo {
     pub id: String,
+    /// What it did. A batch of one skill says what it did to that skill.
     pub action: String,
     pub skill: String,
     pub created_at: String,
@@ -216,7 +217,11 @@ pub fn list_backups(env: &Env) -> Vec<BackupInfo> {
         .map(|(id, dir, m)| BackupInfo {
             restorable: restorable(&m),
             id,
-            action: m.action,
+            action: match m.parts.as_slice() {
+                [part] if is_plain_name(part) => read_manifest(&dir.join("parts").join(part))
+                    .map_or(m.action, |part| part.action),
+                _ => m.action,
+            },
             skill: m.skill,
             created_at: m.created_at,
             size_bytes: crate::stats::dir_size(&dir),

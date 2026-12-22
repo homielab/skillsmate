@@ -267,7 +267,7 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::actions::{confirm_pending, undo};
+    use crate::data::actions::{confirm_last, undo};
     use skills_core::Env;
 
     #[test]
@@ -321,13 +321,19 @@ mod tests {
             assert!(!confirm.agents.is_empty());
             assert!(!saved.exists(), "nothing is written before confirming");
 
-            confirm_pending(&state, 0, Vec::new())
-                .await
-                .expect("install");
+            confirm_last(&state).await.expect("install");
             assert!(saved.join("alpha/scripts/run.sh").is_file());
             assert!(!saved.join("beta").exists());
             // A local skill: not in the lockfile.
             assert!(!home.path().join(".agents/.skill-lock.json").exists());
+            // One skill: Backups names it and what happened to it.
+            let backups = crate::data::backups::load(&state).await.expect("backups");
+            let [row] = backups.rows.as_slice() else {
+                panic!("one backup, got {}", backups.rows.len());
+            };
+            let installed = crate::data::backups::action_label("install");
+            assert_eq!(row.skill, "alpha");
+            assert!(row.detail.starts_with(installed), "{}", row.detail);
 
             undo(&state).await.expect("undo");
             assert!(!saved.join("alpha").exists());

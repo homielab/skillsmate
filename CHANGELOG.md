@@ -15,6 +15,10 @@
 - "not checked" and "not on skills.sh" on Health count only skills that are still installed.
 - Overview keeps its "updates available" line after the list refreshes.
 - On Windows, the app file's properties show SkillsMate as the product name.
+- A confirmation that is open is never replaced by another one that finishes loading later; the late one is dropped with a message.
+- Installing a skill you already have says that it replaces your copy, which goes to Backups.
+- Backups names a single skill installed with Install from… by its name and "Installed", not "Several skills at once".
+- Undo can be tried again after it fails, and undoing several skills at once changes nothing when one of them can't be undone.
 
 ## [0.5.1] - 2026-12-22
 

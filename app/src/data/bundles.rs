@@ -206,7 +206,7 @@ pub async fn prepare_switch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::actions::{confirm_pending, undo};
+    use crate::data::actions::{confirm_last, undo};
     use crate::data::testkit::{self, LOCAL, MANAGED};
 
     #[test]
@@ -229,7 +229,7 @@ mod tests {
                 .await
                 .expect("confirm");
             assert!(confirm.undo && !confirm.message.contains("gone"));
-            confirm_pending(&state, 0, Vec::new()).await.expect("off");
+            confirm_last(&state).await.expect("off");
             assert!(!on(&view(&state).await.expect("view")));
             // Only this project's own settings changed.
             let env = testkit::env(&home);
@@ -241,9 +241,7 @@ mod tests {
 
             let gone = prepare_delete(&state, "Docs".into()).await.expect("ask");
             assert!(!gone.undo);
-            confirm_pending(&state, 0, Vec::new())
-                .await
-                .expect("delete");
+            confirm_last(&state).await.expect("delete");
             assert!(view(&state).await.expect("view").groups.is_empty());
         });
     }

@@ -4,6 +4,7 @@
 //! and remembers what was asked), then runs on `confirm_pending`. Every change
 //! is backed up, so `undo` can restore it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use skills_core::agents::{canonical_skills_dir, detected_agents, Agent};
@@ -95,13 +96,20 @@ pub struct FromItem {
 
 #[derive(Default)]
 pub struct ActionState {
-    pub pending: Option<Pending>,
+    /// The actions asked about and not answered yet, by their dialog's
+    /// ticket. Each dialog runs or drops its own, so a prepare that finishes
+    /// late can't change what an open dialog confirms.
+    pub prepared: HashMap<u64, Pending>,
+    tickets: u64,
     /// Backup of the last completed action, for Undo.
     pub last_backup: Option<String>,
 }
 
 /// A confirmation dialog.
 pub struct Confirm {
+    /// Names the action this dialog asks about, for `confirm_pending` and
+    /// `cancel_pending`.
+    pub ticket: u64,
     pub title: String,
     pub message: String,
     /// Label of the confirm button.
@@ -183,8 +191,15 @@ pub(crate) fn ask(
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_)
     );
     let creates = matches!(pending, Pending::Create { .. });
-    state.lock().actions.pending = Some(pending);
+    let ticket = {
+        let mut st = state.lock();
+        st.actions.tickets += 1;
+        let ticket = st.actions.tickets;
+        st.actions.prepared.insert(ticket, pending);
+        ticket
+    };
     Confirm {
+        ticket,
         creates,
         title,
         message,
@@ -480,8 +495,9 @@ fn confirm_install(
         confirm.diff = rows;
         Ok(confirm)
     } else {
+        let replaces = replaces_note(state, &meta.name, &name, &targets);
         let message = format!(
-            "From {source}, {}. {who}{scripts_note}{risks_note}",
+            "From {source}, {}. {who}{replaces}{scripts_note}{risks_note}",
             plural(files.len(), "file", "files")
         );
         let choices = if targets.len() > 1 {
@@ -507,6 +523,40 @@ fn confirm_install(
         confirm.places = choices;
         confirm.agents = agents;
         Ok(confirm)
+    }
+}
+
+/// What to say when `key` is already installed where an install can go:
+/// installing over a copy replaces it. "" when it is nowhere yet.
+fn replaces_note(state: &AppState, key: &str, name: &str, targets: &[Option<PathBuf>]) -> String {
+    let st = state.lock();
+    let lib = &st.library;
+    let in_project = |dir: &Path| {
+        let skills = lib.projects.groups.iter().flat_map(|g| &g.skills);
+        skills
+            .filter_map(|s| s.project.as_ref())
+            .any(|p| p.key == key && Path::new(&p.dir) == dir)
+    };
+    let taken: Vec<String> = targets
+        .iter()
+        .filter(|t| match t {
+            None => lib.skills.iter().any(|s| s.meta.name == key),
+            Some(dir) => in_project(dir),
+        })
+        .map(|t| match t {
+            None => "globally".to_owned(),
+            Some(dir) => format!("in {}", folder_name(dir)),
+        })
+        .collect();
+    match (taken.as_slice(), targets.len()) {
+        ([], _) => String::new(),
+        (_, 1) => format!(
+            "\n\nReplaces the installed {name}; the current copy goes to Backups."
+        ),
+        _ => format!(
+            "\n\n{name} is already installed {}. Installing it there replaces that copy, which goes to Backups.",
+            taken.join(", ")
+        ),
     }
 }
 
@@ -1451,8 +1501,8 @@ pub async fn prepare_trim(state: &AppState, scope: String) -> Result<Confirm, St
 
 // ---------------------------------------------------------------- confirm
 
-pub async fn cancel_pending(state: &AppState) -> Result<(), String> {
-    state.lock().actions.pending = None;
+pub async fn cancel_pending(state: &AppState, ticket: u64) -> Result<(), String> {
+    state.lock().actions.prepared.remove(&ticket);
     Ok(())
 }
 
@@ -1463,13 +1513,14 @@ pub async fn cancel_pending(state: &AppState) -> Result<(), String> {
 /// `skip` holds the ids of the agents the user left out of `Confirm::agents`.
 pub async fn confirm_pending(
     state: &AppState,
+    ticket: u64,
     place: usize,
     skip: Vec<String>,
 ) -> Result<String, String> {
     let env = state.env()?;
     let (pending, skill) = {
         let mut st = state.lock();
-        let Some(pending) = st.actions.pending.take() else {
+        let Some(pending) = st.actions.prepared.remove(&ticket) else {
             return Err("There's nothing to confirm.".into());
         };
         let skill = match &pending {
@@ -1759,10 +1810,16 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
                 "install" | "update" | "remove" | "restore" | "undo" | "create" | "edit" | "batch"
             )
         });
-        manage::undo(&env, &id).map(|skill| (skill, content))
+        manage::undo(&env, &id)
+            .map(|skill| (skill, content))
+            .map_err(|e| (e, id))
     })
     .await?
-    .map_err(|e| format!("Couldn't undo: {e}"))?;
+    .map_err(|(e, id)| {
+        // Still there to try again once the cause is gone.
+        state.lock().actions.last_backup.get_or_insert(id);
+        format!("Couldn't undo: {e}")
+    })?;
     if content {
         state.lock().updates.changed_since(&skill);
     }
@@ -1785,6 +1842,28 @@ fn join_names(names: &[&str]) -> String {
         [first @ .., last] if first.len() < 4 => format!("{} and {last}", first.join(", ")),
         _ => format!("{} and {} more", names[..3].join(", "), names.len() - 3),
     }
+}
+
+/// Tests answer the dialog asked last, the way the window's one dialog does;
+/// whatever was asked before it is dropped.
+#[cfg(test)]
+pub(crate) async fn confirm_last(state: &AppState) -> Result<String, String> {
+    let ticket = last_ticket(state);
+    confirm_pending(state, ticket, 0, Vec::new()).await
+}
+
+#[cfg(test)]
+pub(crate) async fn cancel_last(state: &AppState) -> Result<(), String> {
+    let ticket = last_ticket(state);
+    cancel_pending(state, ticket).await
+}
+
+#[cfg(test)]
+fn last_ticket(state: &AppState) -> u64 {
+    let mut st = state.lock();
+    let last = st.actions.prepared.keys().copied().max().unwrap_or(0);
+    st.actions.prepared.retain(|ticket, _| *ticket == last);
+    last
 }
 
 #[cfg(test)]
@@ -1832,7 +1911,97 @@ mod tests {
 
     /// A pending action runs once, and not at all after Cancel.
     async fn nothing_pending(state: &AppState) -> bool {
-        confirm_pending(state, 0, Vec::new()).await.is_err()
+        confirm_last(state).await.is_err()
+    }
+
+    #[test]
+    fn a_dialog_runs_its_own_action_whatever_was_prepared_since() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let skills = testkit::claude_skills(&home);
+        testkit::run(async {
+            let open = prepare_remove(&state, MANAGED[0].into())
+                .await
+                .expect("confirm");
+            // Another prepare finishes while that dialog is open, and is
+            // dropped the way the window drops it.
+            let late = prepare_remove(&state, MANAGED[1].into())
+                .await
+                .expect("confirm");
+            assert_ne!(open.ticket, late.ticket);
+            cancel_pending(&state, late.ticket).await.expect("drop");
+
+            confirm_pending(&state, open.ticket, 0, Vec::new())
+                .await
+                .expect("remove");
+            assert!(skills.join(MANAGED[0]).symlink_metadata().is_err());
+            assert!(skills.join(MANAGED[1]).symlink_metadata().is_ok());
+            // Each runs once, and a dropped one not at all.
+            for ticket in [open.ticket, late.ticket] {
+                let again = confirm_pending(&state, ticket, 0, Vec::new()).await;
+                assert!(again.is_err());
+            }
+            assert!(skills.join(MANAGED[1]).symlink_metadata().is_ok());
+        });
+    }
+
+    #[test]
+    fn installing_over_a_skill_says_it_replaces_it() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let env = testkit::env(&home);
+        let project = testkit::project(&home);
+        let files = |name: &str| {
+            let mut files = FileMap::new();
+            let md = testkit::skill_md(name, &testkit::describe(name));
+            files.insert("SKILL.md".into(), md.into_bytes());
+            files
+        };
+        let ask = |name: &str, targets: Vec<Option<PathBuf>>| {
+            let source = testkit::SOURCE.to_owned();
+            confirm_install(&state, &env, source, files(name), None, targets).expect("confirm")
+        };
+        let fresh = ask("brand-new", vec![None]);
+        let over = ask(MANAGED[0], vec![None]);
+        let added = over.message.len() - fresh.message.len();
+        assert!(added > MANAGED[0].len(), "{}", over.message);
+        assert_eq!(
+            over.message.matches(MANAGED[0]).count(),
+            1,
+            "{}",
+            over.message
+        );
+
+        // With places to choose from, it says where the copy is.
+        let note = |key: &str| replaces_note(&state, key, key, &[None, Some(project.clone())]);
+        assert!(note("brand-new").is_empty());
+        let in_project = note(testkit::PROJECT_SKILL);
+        assert!(in_project.contains(&folder_name(&project)), "{in_project}");
+        assert_ne!(note(MANAGED[0]), in_project);
+    }
+
+    #[test]
+    fn a_failed_undo_can_be_tried_again() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let folder = home.path().join(".agents/skills").join(MANAGED[0]);
+        testkit::run(async {
+            prepare_remove(&state, MANAGED[0].into())
+                .await
+                .expect("confirm");
+            confirm_last(&state).await.expect("remove");
+            assert!(!folder.exists());
+
+            // Something took the skill's place meanwhile.
+            std::fs::create_dir_all(folder.join("other")).expect("mkdir");
+            assert!(undo(&state).await.is_err());
+            assert!(folder.join("other").is_dir() && !folder.join("SKILL.md").exists());
+
+            std::fs::remove_dir_all(&folder).expect("clear");
+            undo(&state).await.expect("undo");
+            assert!(folder.join("SKILL.md").is_file());
+            assert!(undo(&state).await.is_err(), "nothing left to undo");
+        });
     }
 
     #[test]
@@ -1860,16 +2029,14 @@ mod tests {
             assert!(link.exists(), "nothing changes before confirming");
 
             // Cancel: asking again is needed.
-            cancel_pending(&state).await.expect("cancel");
+            cancel_last(&state).await.expect("cancel");
             assert!(nothing_pending(&state).await);
             assert!(link.exists());
 
             prepare_remove(&state, MANAGED[0].into())
                 .await
                 .expect("confirm");
-            let done = confirm_pending(&state, 0, Vec::new())
-                .await
-                .expect("remove");
+            let done = confirm_last(&state).await.expect("remove");
             assert!(!done.is_empty());
             assert!(link.symlink_metadata().is_err());
             assert!(nothing_pending(&state).await);
@@ -1898,9 +2065,7 @@ mod tests {
             assert!(!confirm.message.contains("gone"));
             assert!(confirm.destructive && confirm.undo);
 
-            confirm_pending(&state, 0, Vec::new())
-                .await
-                .expect("remove");
+            confirm_last(&state).await.expect("remove");
             assert!(skills.join(MANAGED[0]).symlink_metadata().is_err());
             assert!(!skills.join(LOCAL).exists());
             assert!(skills.join(MANAGED[1]).exists());
@@ -1932,14 +2097,14 @@ mod tests {
             let one = prepare_fix(&state, index).await.expect("confirm");
             assert!(one.message.contains(BROKEN), "{}", one.message);
             assert!(one.undo);
-            cancel_pending(&state).await.expect("cancel");
+            cancel_last(&state).await.expect("cancel");
 
             let all = prepare_fix_all_links(&state).await.expect("confirm");
             assert!(all.title.contains('1'), "{}", all.title);
             assert!(all.message.contains(BROKEN), "{}", all.message);
             assert!(link.symlink_metadata().is_ok());
 
-            confirm_pending(&state, 0, Vec::new()).await.expect("fix");
+            confirm_last(&state).await.expect("fix");
             assert!(link.symlink_metadata().is_err());
             undo(&state).await.expect("undo");
             assert!(link.symlink_metadata().is_ok());
@@ -1995,7 +2160,7 @@ mod tests {
 
         ask(GLOBAL_SCOPE, "name-only").expect("confirm");
         assert_eq!(std::fs::read_to_string(&file).expect("settings"), before);
-        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        testkit::run(confirm_last(&state)).expect("save");
         let saved = std::fs::read_to_string(&file).expect("settings");
         assert!(saved.contains(MANAGED[0]) && saved.contains("enabledPlugins"));
         testkit::run(undo(&state)).expect("undo");
@@ -2013,7 +2178,7 @@ mod tests {
         let keys = vec![MANAGED[0].to_owned(), LOCAL.to_owned(), "gone".to_owned()];
         let confirm = testkit::run(prepare_visibility_many(&state, keys, false)).expect("confirm");
         assert!(confirm.title.contains('2'), "{}", confirm.title);
-        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        testkit::run(confirm_last(&state)).expect("save");
         let saved = std::fs::read_to_string(&file).expect("settings");
         assert!(saved.contains(MANAGED[0]) && saved.contains(LOCAL));
         assert!(!saved.contains("gone"));
@@ -2049,7 +2214,7 @@ mod tests {
         }
         assert!(!confirm.destructive && confirm.undo);
 
-        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        testkit::run(confirm_last(&state)).expect("save");
         let file = overrides_file(&testkit::env(&home), None);
         let saved = std::fs::read_to_string(&file).expect("settings");
         assert!(unused.iter().all(|name| saved.contains(name)));

@@ -515,6 +515,30 @@ impl Store {
 
     // ---------------------------------------------------------- actions
 
+    /// Opens the dialog for a prepared change. With a dialog already open,
+    /// the new one is dropped instead: swapping them would put another
+    /// action under a button the user is about to press.
+    fn ask(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            let ticket = confirm.ticket;
+            self.spawn(
+                cx,
+                move |s| async move { actions::cancel_pending(&s, ticket).await },
+                |_, _, _| {},
+            );
+            self.error(
+                format!(
+                    "Answer the open question first. \"{}\" was not started.",
+                    confirm.title
+                ),
+                cx,
+            );
+            return;
+        }
+        self.dialog = Some(Rc::new(confirm));
+        cx.notify();
+    }
+
     /// Asks the data layer to prepare a change, then asks the user to
     /// confirm it. `None` means there was nothing to ask.
     pub fn act<F, Fut>(&mut self, cx: &mut Context<Self>, prepare: F)
@@ -523,7 +547,7 @@ impl Store {
         Fut: Future<Output = Result<Option<Confirm>, String>> + Send + 'static,
     {
         self.spawn(cx, prepare, |this, result, cx| match result {
-            Ok(Some(confirm)) => this.dialog = Some(Rc::new(confirm)),
+            Ok(Some(confirm)) => this.ask(confirm, cx),
             Ok(None) => {}
             Err(e) => this.error(e, cx),
         });
@@ -539,7 +563,7 @@ impl Store {
                 this.installing = None;
                 this.show(None, cx);
                 match result {
-                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Ok(confirm) => this.ask(confirm, cx),
                     Err(e) => this.error(e, cx),
                 }
             },
@@ -554,7 +578,7 @@ impl Store {
             |this, result, cx| match result {
                 Ok((confirm, library)) => {
                     this.set_library(library);
-                    this.dialog = Some(Rc::new(confirm));
+                    this.ask(confirm, cx);
                     cx.notify();
                 }
                 Err(e) => this.error(e, cx),
@@ -635,7 +659,7 @@ impl Store {
             |this, result, cx| {
                 this.show(None, cx);
                 match result {
-                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Ok(confirm) => this.ask(confirm, cx),
                     Err(e) => this.error(e, cx),
                 }
             },
@@ -734,7 +758,7 @@ impl Store {
                     |this, result, cx| {
                         this.show(None, cx);
                         match result {
-                            Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                            Ok(confirm) => this.ask(confirm, cx),
                             Err(e) => this.error(e, cx),
                         }
                     },
@@ -754,7 +778,7 @@ impl Store {
             |this, result, cx| {
                 this.show(None, cx);
                 match result {
-                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Ok(confirm) => this.ask(confirm, cx),
                     Err(e) => this.error(e, cx),
                 }
             },
@@ -770,7 +794,7 @@ impl Store {
             |this, result, cx| {
                 this.show(None, cx);
                 match result {
-                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Ok(confirm) => this.ask(confirm, cx),
                     Err(e) => this.error(e, cx),
                 }
             },
@@ -819,9 +843,10 @@ impl Store {
         self.busy(confirm.busy.clone(), cx);
         let undo = confirm.undo;
         let creates = confirm.creates;
+        let ticket = confirm.ticket;
         self.spawn(
             cx,
-            move |s| async move { actions::confirm_pending(&s, place, skip).await },
+            move |s| async move { actions::confirm_pending(&s, ticket, place, skip).await },
             move |this, result, cx| {
                 match result {
                     Ok(text) => {
@@ -845,13 +870,16 @@ impl Store {
     }
 
     pub fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialog = None;
+        let Some(confirm) = self.dialog.take() else {
+            return;
+        };
+        let ticket = confirm.ticket;
         self.place = 0;
         self.skipped.clear();
         cx.notify();
         self.spawn(
             cx,
-            |s| async move { actions::cancel_pending(&s).await },
+            move |s| async move { actions::cancel_pending(&s, ticket).await },
             |_, _, _| {},
         );
     }
@@ -864,7 +892,19 @@ impl Store {
             |this, result, cx| {
                 match result {
                     Ok(text) => this.notify(text, cx),
-                    Err(e) => this.error(e, cx),
+                    // A failed undo keeps its backup: offer it again.
+                    Err(e) => {
+                        let undo = this.state.lock().actions.last_backup.is_some();
+                        this.show(
+                            Some(Toast {
+                                text: e.into(),
+                                error: true,
+                                undo,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                    }
                 }
                 this.refresh(cx);
             },

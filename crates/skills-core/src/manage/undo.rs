@@ -2,7 +2,7 @@
 
 use crate::env::Env;
 use crate::error::{Error, Result};
-use crate::lock::{GlobalLockEntry, LocalLockEntry};
+use crate::lock::{read_global, read_local, GlobalLockEntry, LocalLockEntry};
 use std::path::Path;
 
 use super::backup::{backups_dir, prune_backups, read_manifest, Backup, Item, Manifest};
@@ -28,6 +28,39 @@ pub fn undo(env: &Env, backup_id: &str) -> Result<String> {
     let skill = undo_dir(env, &backups_dir(env).join(backup_id), true)?;
     prune_backups(env);
     Ok(skill)
+}
+
+/// Whether the backup of one operation in `dir` can be undone as things are
+/// now. Changes nothing, so a batch can look at every part before it starts.
+pub(super) fn check_undo(env: &Env, dir: &Path) -> Result<()> {
+    let m = read_manifest(dir)?;
+    let project = m.project.as_deref();
+    if let Some(p) = project {
+        ensure_known_project(env, p)?;
+    }
+    if m.action == BATCH_ACTION || m.action == SETTINGS_ACTION {
+        return Ok(());
+    }
+    ensure_manifest(env, dir, &m)?;
+    // An edit of a linked skill is put back inside the folder that is there.
+    if m.action != "edit" {
+        for item in &m.items {
+            let there = item.original.symlink_metadata().is_ok();
+            if there && !m.created.contains(&item.original) {
+                return Err(Error::Parse(format!(
+                    "can't restore {}: something is already there",
+                    item.original.display()
+                )));
+            }
+        }
+    }
+    if m.lock_touched {
+        match project {
+            Some(p) => drop(read_local(p)?),
+            None => drop(read_global(env)?),
+        }
+    }
+    Ok(())
 }
 
 /// `keep` = save the folders this removes in a new backup; `false` for the
