@@ -328,6 +328,12 @@ fn is_enabled(claude: &Path, scope: &PluginScope, id: &str) -> bool {
 /// Whether the user's `settings.json` names the plugin and says `false`.
 /// Synced plugins load without an entry there; that `false` stops one is
 /// assumed from how installed plugins behave, not seen.
+///
+/// Only that file is read, like a user-scope install in `is_enabled`: a
+/// project's `.claude/settings.json` or `settings.local.json` would turn it
+/// off for that project alone, which `Plugin::installs` can't say (enabled
+/// everywhere, or in named projects), and nobody has seen Claude Code do it
+/// for a synced plugin.
 fn is_turned_off(claude: &Path, id: &str) -> bool {
     read_capped(&claude.join("settings.json"))
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())

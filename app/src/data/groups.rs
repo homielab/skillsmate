@@ -460,30 +460,67 @@ enum Loaded {
     Disabled,
 }
 
-fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
-    let mut groups: Vec<(Loaded, usize, SkillGroup)> = installed
+/// A loaded plugin's skills listed under its name in at least one session.
+type Counted = (Loaded, usize, usize, SkillGroup);
+
+/// For each plugin, the plugin that takes the listing of its skill names:
+/// Claude Code lists a `plugin:skill` name once, so of two loaded plugins
+/// with one name the later one's same-named skills never show (the order of
+/// `add_plugin_skills`: plugins enabled everywhere first, then by id).
+fn hidden_by(installed: &[Plugin]) -> Vec<Option<&Plugin>> {
+    let on = |p: &Plugin| p.enabled_everywhere() || !p.enabled_projects().is_empty();
+    installed
         .iter()
-        .filter(|p| !p.skills.is_empty() || !p.problems.is_empty())
-        .map(|p| plugin_group(env, p, used))
+        .enumerate()
+        .map(|(i, plugin)| {
+            if !on(plugin) {
+                return None;
+            }
+            let same = |other: &&Plugin| other.name == plugin.name && on(other);
+            let earlier = || installed[..i].iter().filter(same);
+            let everywhere = |other: &&Plugin| other.enabled_everywhere();
+            if plugin.enabled_everywhere() {
+                return earlier().find(everywhere);
+            }
+            // Loaded in some projects only: hidden when each of them loads
+            // another plugin of that name first.
+            let anywhere = installed.iter().filter(same).find(everywhere);
+            anywhere.or_else(|| {
+                let mut first = None;
+                let covered = plugin.enabled_projects().into_iter().all(|dir| {
+                    let found = earlier().find(|o| o.enabled_projects().contains(&dir));
+                    first = first.or(found);
+                    found.is_some()
+                });
+                first.filter(|_| covered)
+            })
+        })
+        .collect()
+}
+
+fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
+    let hidden_by = hidden_by(installed);
+    let mut groups: Vec<Counted> = installed
+        .iter()
+        .zip(hidden_by)
+        .filter(|(p, _)| !p.skills.is_empty() || !p.problems.is_empty())
+        .map(|(p, hidden_by)| plugin_group(env, p, hidden_by, used))
         .collect();
     // Loaded plugins first, the most expensive on top.
-    groups.sort_by(|(a_state, a_tokens, a), (b_state, b_tokens, b)| {
+    groups.sort_by(|(a_state, a_tokens, _, a), (b_state, b_tokens, _, b)| {
         a_state
             .cmp(b_state)
             .then_with(|| b_tokens.cmp(a_tokens))
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
 
-    let of = |state: Loaded| -> Vec<&(Loaded, usize, SkillGroup)> {
-        groups.iter().filter(|(s, ..)| *s == state).collect()
-    };
-    let count = |list: &[&(Loaded, usize, SkillGroup)]| -> usize {
-        list.iter().map(|(_, _, g)| g.skills.len()).sum()
-    };
+    let of =
+        |state: Loaded| -> Vec<&Counted> { groups.iter().filter(|(s, ..)| *s == state).collect() };
+    let count = |list: &[&Counted]| -> usize { list.iter().map(|(_, _, n, _)| n).sum() };
     let loaded = of(Loaded::Enabled);
     let disabled = of(Loaded::Disabled).len();
     let skills = count(&loaded);
-    let tokens: usize = loaded.iter().map(|(_, t, _)| t).sum();
+    let tokens: usize = loaded.iter().map(|(_, t, ..)| t).sum();
 
     let mut status = Vec::new();
     if groups.is_empty() {
@@ -506,21 +543,34 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
         status.push(format!("{disabled} disabled"));
     }
     GroupList {
-        groups: groups.into_iter().map(|(_, _, g)| g).collect(),
+        groups: groups.into_iter().map(|(.., g)| g).collect(),
         status: status.join(" · "),
         badge: skills,
     }
 }
 
-fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, SkillGroup) {
+/// `hidden_by`: the loaded plugin of the same name that comes first, whose
+/// skills are listed instead of this one's same-named skills.
+fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &Used) -> Counted {
     let mut total = 0;
+    let mut listed = 0;
     let skills: Vec<GroupSkill> = plugin
         .skills
         .iter()
         .map(|s| {
+            let hidden = hidden_by
+                .is_some_and(|other| other.skills.iter().any(|o| o.meta.name == s.meta.name));
+            if hidden {
+                // Not in any session's listing, so it costs nothing there.
+                let note = "Not listed: another plugin with this name comes first".to_owned();
+                let (_, mut row) = skill_row(&s.meta, note);
+                row.tokens = String::new();
+                return row;
+            }
             let usage = used.note(&format!("{}:{}", plugin.name, s.meta.name));
             let (tokens, row) = skill_row(&s.meta, usage);
             total += tokens;
+            listed += 1;
             row
         })
         .collect();
@@ -528,7 +578,19 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, Skil
     let everywhere = plugin.enabled_everywhere();
     let in_projects = plugin.enabled_projects();
     let on = everywhere || !in_projects.is_empty();
-    let count = plural(skills.len(), "skill", "skills");
+    let mut count = plural(skills.len(), "skill", "skills");
+    if let Some(other) = hidden_by.filter(|_| listed < skills.len()) {
+        // Both plugins stay shown; this one says why it counts for less.
+        let which = if other.marketplace.is_empty() {
+            "another plugin".to_owned()
+        } else {
+            format!("the one from {}", other.marketplace)
+        };
+        count.push_str(&format!(
+            ", {} not listed (Claude Code lists a name once, and {which} comes first)",
+            skills.len() - listed
+        ));
+    }
     let state = if on {
         Loaded::Enabled
     } else {
@@ -612,7 +674,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, Skil
         bulk: String::new(),
         trim: Vec::new(),
     };
-    (state, total, group)
+    (state, total, listed, group)
 }
 
 // ------------------------------------------------------------- visibility
@@ -1113,6 +1175,23 @@ mod tests {
         let once = names(&home);
         assert_eq!(once.len(), both.len() - 1);
         assert_eq!(once.iter().filter(|n| *n == "notes:recall").count(), 1);
+        // The Plugins page counts what Visibility lists; both are shown, and
+        // the one left out says so.
+        let g = groups(&home, &Usage::default());
+        let from_plugins = |g: &Groups| -> usize {
+            let names = g.listing.groups[0].skills.iter();
+            names.filter(|s| s.name.contains(':')).count()
+        };
+        assert_eq!(g.plugins.badge, from_plugins(&g));
+        let twins: Vec<&SkillGroup> = g
+            .plugins
+            .groups
+            .iter()
+            .filter(|p| p.title == "notes")
+            .collect();
+        assert_eq!(twins.len(), 2);
+        let said = |p: &&&SkillGroup| p.summary.contains("not listed");
+        assert_eq!(twins.iter().filter(said).count(), 1);
 
         // Turned off in settings.json: not loaded, so not listed.
         testkit::write(
