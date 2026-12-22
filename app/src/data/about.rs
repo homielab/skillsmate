@@ -3,7 +3,7 @@
 //!
 //! What a row opens depends on where the build comes from: the Mac App Store
 //! build has no update check and no donate link, and its More apps row opens
-//! the App Store.
+//! the App Store; the Microsoft Store build has no update check.
 
 use skills_core::app_update::is_newer;
 use skills_core::settings::{now_unix, Settings};
@@ -13,6 +13,9 @@ use crate::data::state::{blocking, AppState};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP: &str = "SkillsMate";
 const STORE: bool = cfg!(feature = "app-store");
+const MS_STORE: bool = cfg!(feature = "ms-store");
+/// False in the builds a store updates.
+const SELF_UPDATE: bool = !STORE && !MS_STORE;
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 const HOMEPAGE: &str = "https://homielab.com";
 const APPLE_DEVELOPER: &str = "https://apps.apple.com/developer/tran-cong-minh/id1453488374";
@@ -46,7 +49,7 @@ pub struct Row {
 pub fn rows() -> Vec<Row> {
     let row = |act, title, note| Row { act, title, note };
     let mut rows = Vec::new();
-    if !STORE {
+    if SELF_UPDATE {
         rows.push(row(
             Act::CheckUpdate,
             "Check for updates",
@@ -140,6 +143,8 @@ pub fn share_text() -> String {
 fn system_lines() -> String {
     let build = if STORE {
         "Mac App Store"
+    } else if MS_STORE {
+        "Microsoft Store"
     } else {
         "GitHub release"
     };
@@ -281,7 +286,7 @@ pub async fn start_app_check(state: &AppState) -> Result<AppCheck, String> {
     blocking(move || {
         let mut settings = Settings::load(&env);
         let now = now_unix();
-        let mut due = !STORE && settings.app_update_check_due(now);
+        let mut due = SELF_UPDATE && settings.app_update_check_due(now);
         if due {
             settings.last_app_update_check = Some(now);
             // A check the app can't record would repeat at every start.
@@ -354,6 +359,9 @@ mod tests {
         let mail = url(Act::Feedback).expect("mail");
         assert!(mail.contains(FEEDBACK) && !mail.contains(' ') && !mail.contains('\n'));
         assert_eq!(rows().iter().any(|r| r.act == Act::Donate), !STORE);
-        assert_eq!(rows().iter().any(|r| r.act == Act::CheckUpdate), !STORE);
+        assert_eq!(
+            rows().iter().any(|r| r.act == Act::CheckUpdate),
+            SELF_UPDATE
+        );
     }
 }

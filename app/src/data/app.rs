@@ -11,7 +11,8 @@ use crate::data::state::{blocking, AppState};
 pub struct Bootstrap {
     pub version: &'static str,
     pub mac: bool,
-    /// False in the Mac App Store build, which the App Store updates.
+    /// False in the Mac App Store and Microsoft Store builds, which their
+    /// store updates.
     pub can_check_app_update: bool,
     /// False when the network client couldn't start.
     pub online: bool,
@@ -57,9 +58,10 @@ pub fn grant_access(state: &AppState) -> Result<(), String> {
 }
 
 /// The GitHub repo SkillsMate releases are published to, from Cargo.toml.
-/// `None` in the Mac App Store build, which the App Store updates.
+/// `None` in the Mac App Store and Microsoft Store builds, which their store
+/// updates.
 fn release_repo() -> Option<String> {
-    if cfg!(feature = "app-store") {
+    if cfg!(any(feature = "app-store", feature = "ms-store")) {
         return None;
     }
     github_repo(env!("CARGO_PKG_REPOSITORY"))

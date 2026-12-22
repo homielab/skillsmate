@@ -67,9 +67,19 @@ SkillsMate must install skills exactly where the [`skills` CLI](https://github.c
 
 1. Bump `version` in the root `Cargo.toml`. For a release with something to announce (not a patch), add its 3 to 5 plain lines to `app/whats-new.md`: About shows them, and they are the store's release notes. Commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow tests, builds the Linux `.deb` and AppImage, the macOS `.dmg` and the Windows installer, and publishes them with checksums. It then uploads the published `.deb` to the Launchpad PPA (`ppa:homielab/skillsmate`) as a signed source package for each Ubuntu series in `.github/workflows/ppa.yml` (`packaging/build-source.sh`, `debian/`). Launchpad can't build the app itself (no network, older Rust), so the package carries the released binary.
+3. The Release workflow tests, builds the Linux `.deb` and AppImage, the macOS `.dmg` and the Windows installer, and publishes them with checksums. It also builds the Microsoft Store package (below), which is not published. It then uploads the published `.deb` to the Launchpad PPA (`ppa:homielab/skillsmate`) as a signed source package for each Ubuntu series in `.github/workflows/ppa.yml` (`packaging/build-source.sh`, `debian/`). Launchpad can't build the app itself (no network, older Rust), so the package carries the released binary.
 
 To build the packages for your own platform: `packaging/macos/build-app.sh && packaging/macos/package-dmg.sh` on macOS (unsigned without `APPLE_SIGNING_IDENTITY`; output in `target/macos/`), `cargo packager --release -f deb,appimage` on Linux, `cargo packager --release -f nsis` on Windows (output in `target/release/`).
+
+### Microsoft Store
+
+The Store build (`--features ms-store`) has no update check, because the Store updates it, and keeps its data in `~/.skillsmate`: Windows hides what a Store app creates under AppData in a folder of its own and deletes it with the app, backups included.
+
+`packaging/windows/build-msix.ps1` builds `target/msix/SkillsMate_<version>_x64.msix` on Windows (needs the Windows SDK for `makeappx`). The Release workflow runs it and keeps the package with the run as the `windows-store` artifact; it isn't part of the GitHub release, since an unsigned package can't be installed. Upload it to the app's submission in Partner Center: the Store signs it.
+
+The package's identity in `packaging/windows/AppxManifest.xml` is the one Partner Center shows under Product identity; the Store refuses any other.
+
+To try the package on a Windows computer, run `packaging/windows/build-msix.ps1 -Install` as administrator: it installs a copy signed with a certificate made on the spot, checks that the app starts, and removes the copy and the certificate again. To keep it installed, turn on Developer Mode, extract the `.msix` (it is a zip) and run `Add-AppxPackage -Register AppxManifest.xml` in the extracted folder.
 
 ### Mac App Store
 

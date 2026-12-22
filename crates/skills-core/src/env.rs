@@ -58,6 +58,16 @@ impl Env {
         }
     }
 
+    /// The same environment with SkillsMate's data in `dir`, unless
+    /// `SKILLSMATE_DATA_DIR` names a folder.
+    #[must_use]
+    pub fn or_data_dir(mut self, dir: PathBuf) -> Self {
+        if self.path_var("SKILLSMATE_DATA_DIR").is_none() {
+            self.data_dir = dir;
+        }
+        self
+    }
+
     /// SkillsMate's own data folder (backups, baselines). Overridable with
     /// `SKILLSMATE_DATA_DIR`.
     pub fn data_dir(&self) -> &Path {
@@ -159,6 +169,18 @@ mod tests {
             [("XDG_CONFIG_HOME".into(), "rel".into())],
         );
         assert_eq!(env.config_home(), Path::new("/h").join(".config"));
+    }
+
+    #[test]
+    fn or_data_dir_yields_to_the_variable() {
+        let home = PathBuf::from(abs("h"));
+        let dir = home.join(".skillsmate");
+        let env = Env::new(home.clone(), []).or_data_dir(dir.clone());
+        assert_eq!(env.data_dir(), dir);
+
+        let chosen = abs("chosen");
+        let env = Env::new(home, [("SKILLSMATE_DATA_DIR".into(), chosen.clone())]).or_data_dir(dir);
+        assert_eq!(env.data_dir(), Path::new(&chosen));
     }
 
     #[test]

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Microsoft Store package. build-msix.ps1 fills in {VERSION}. The
+     identity is the one Partner Center shows for the app under Product
+     identity: the Store refuses any other. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity Name="HomieLab.SkillsMate" Version="{VERSION}" Publisher="CN=4E40BE3A-9956-4FC1-BB58-DDA3DBAAAD1D" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>SkillsMate</DisplayName>
+    <PublisherDisplayName>HomieLab</PublisherDisplayName>
+    <Description>Manage skills.sh skills for your coding agents</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+  <Applications>
+    <Application Id="SkillsMate" Executable="skillsmate.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="SkillsMate"
+        Description="Manage skills.sh skills for your coding agents"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+</Package>

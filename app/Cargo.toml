@@ -30,13 +30,16 @@ winresource = "0.1"
 [features]
 # Mac App Store build: sandboxed home folder access, no self-update check.
 app-store = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit"]
+# Microsoft Store build (packaging/windows/build-msix.ps1): no self-update
+# check, and its data in `~/.skillsmate`.
+ms-store = []
 
 [lints]
 workspace = true
 
 # Linux and Windows packages, built with cargo-packager
 # (`cargo packager --release -f deb,appimage` / `-f nsis`). macOS has its own
-# scripts in packaging/macos.
+# scripts in packaging/macos, the Microsoft Store package in packaging/windows.
 [package.metadata.packager]
 product-name = "SkillsMate"
 identifier = "com.homielab.SkillsMate"

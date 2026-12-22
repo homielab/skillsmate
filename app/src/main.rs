@@ -28,7 +28,7 @@ fn main() {
 /// to their home folder first.
 #[cfg(not(all(target_os = "macos", feature = "app-store")))]
 fn initial_env() -> Option<Env> {
-    match Env::from_system() {
+    match system_env() {
         Ok(env) => Some(env),
         Err(e) => {
             eprintln!("skillsmate: {e}");
@@ -44,7 +44,22 @@ pub(crate) fn access_home() -> String {
 
 #[cfg(not(all(target_os = "macos", feature = "app-store")))]
 pub(crate) fn choose_home() -> Result<Env, String> {
-    Env::from_system().map_err(|e| format!("Couldn't find your home folder: {e}"))
+    system_env().map_err(|e| format!("Couldn't find your home folder: {e}"))
+}
+
+#[cfg(not(any(feature = "app-store", feature = "ms-store")))]
+fn system_env() -> skills_core::Result<Env> {
+    Env::from_system()
+}
+
+/// Microsoft Store build: Windows keeps what a Store app creates under
+/// AppData in a folder only that app sees and deletes it with the app, so
+/// backups go to `~/.skillsmate`, which stays.
+#[cfg(all(feature = "ms-store", not(feature = "app-store")))]
+fn system_env() -> skills_core::Result<Env> {
+    let env = Env::from_system()?;
+    let dir = env.home().join(".skillsmate");
+    Ok(env.or_data_dir(dir))
 }
 
 /// Sandboxed build: restores the home folder access granted earlier.
