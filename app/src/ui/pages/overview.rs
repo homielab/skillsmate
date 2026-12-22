@@ -10,8 +10,9 @@ use crate::ui::widgets::*;
 pub struct OverviewPage {
     store: Entity<Store>,
     scroll: ScrollHandle,
-    /// Popular official skills for the welcome, loaded only while no skill
-    /// is installed.
+    /// The user asked for suggestions; nothing is loaded before that.
+    suggest: bool,
+    /// Popular official skills for the welcome.
     starters: Option<Result<CardList, String>>,
     starters_task: Option<Task<()>>,
     revision: usize,
@@ -34,16 +35,15 @@ impl OverviewPage {
             }),
         ];
         let revision = store.read(cx).revision;
-        let mut this = Self {
+        Self {
             store,
             scroll: ScrollHandle::new(),
+            suggest: false,
             starters: None,
             starters_task: None,
             revision,
             _subs: subs,
-        };
-        this.load_starters(cx);
-        this
+        }
     }
 
     fn load_starters(&mut self, cx: &mut Context<Self>) {
@@ -53,7 +53,7 @@ impl OverviewPage {
             .library
             .as_ref()
             .is_some_and(|l| l.overview.welcome.is_some());
-        if !empty || self.starters.is_some() || self.starters_task.is_some() {
+        if !self.suggest || !empty || self.starters.is_some() || self.starters_task.is_some() {
             return;
         }
         self.starters_task = Some(load(
@@ -67,13 +67,39 @@ impl OverviewPage {
         ));
     }
 
-    fn welcome(&self, cx: &App) -> Option<AnyElement> {
+    /// Loads the suggestions, or tries again after a failure.
+    fn show_suggestions(&mut self, cx: &mut Context<Self>) {
+        self.suggest = true;
+        self.starters = None;
+        self.load_starters(cx);
+        cx.notify();
+    }
+
+    fn welcome(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let s = self.store.read(cx);
         let w = s.library.as_ref()?.overview.welcome.clone()?;
         let store = &self.store;
+        let ask = |note: String, label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(GAP))
+                .child(muted(note, cx).flex_1().min_w_0())
+                .child(
+                    button("show-suggestions", label)
+                        .primary()
+                        .on_click(listen(cx, |this, _, cx| this.show_suggestions(cx))),
+                )
+                .into_any_element()
+        };
         let picks = match &self.starters {
+            None if !self.suggest => ask(
+                "See a few popular official skills to start with. This loads a list from skills.sh."
+                    .into(),
+                "Show suggestions",
+            ),
             None => skeleton(3, cx).into_any_element(),
-            Some(Err(e)) => muted(e.clone(), cx).into_any_element(),
+            Some(Err(e)) => ask(e.clone(), "Try again"),
             Some(Ok(list)) if list.rows.is_empty() => {
                 muted("No popular skills to suggest right now.", cx).into_any_element()
             }
@@ -102,7 +128,9 @@ impl OverviewPage {
                 .child(body(w.text, cx))
                 .child(strong(w.agents))
                 .when_some(w.no_agent, |el, note| el.child(muted(note, cx)))
-                .child(small("Popular official skills", cx))
+                .when(self.suggest, |el| {
+                    el.child(small("Popular official skills", cx))
+                })
                 .child(picks)
                 .into_any_element(),
         )

@@ -333,7 +333,7 @@ fn welcome(env: &Env, detected: &[Agent]) -> Welcome {
         )
     });
     Welcome {
-        text: "Skills teach your coding agents new workflows and know-how. Install a popular one below, or browse skills.sh in Discover.".into(),
+        text: "Skills teach your coding agents new workflows and know-how. Start with a popular one, or browse skills.sh in Discover.".into(),
         agents,
         no_agent,
     }
