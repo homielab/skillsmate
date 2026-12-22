@@ -1562,6 +1562,42 @@ Phiên bản
 Version {} is available
 Đã có phiên bản {}
 
+SkillsMate {} is available
+Đã có SkillsMate {}
+
+Install and restart
+Cài và khởi động lại
+
+Downloading…
+Đang tải…
+
+Restart to update
+Khởi động lại để cập nhật
+
+Installing…
+Đang cài…
+
+Skip this version
+Bỏ qua phiên bản này
+
+Later
+Để sau
+
+See update
+Xem bản cập nhật
+
+Download a new version in the background. It is installed when you say so.
+Tự tải phiên bản mới trong nền. Chỉ cài khi bạn đồng ý.
+
+Couldn't download the update: {}
+Không tải được bản cập nhật: {}
+
+Couldn't install the update: {}
+Không cài được bản cập nhật: {}
+
+the file isn't on the release page
+file không nằm trên trang release
+
 View
 Xem
 

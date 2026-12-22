@@ -1,5 +1,7 @@
 //! SkillsMate's own settings, kept in `<data dir>/settings.json`.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,8 @@ use crate::lock::write_atomic;
 const FILE: &str = "settings.json";
 /// The update check at start runs at most this often.
 const CHECK_EVERY_SECS: u64 = 86_400;
+/// One change of the saved settings at a time ([`Settings::update`]).
+static CHANGING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,6 +32,13 @@ pub struct Settings {
     pub last_seen_whats_new: Option<String>,
     /// The app's language (`en`, `vi`). `None` follows the system.
     pub language: Option<String>,
+    /// The newer version of the app the user chose not to be told about.
+    pub skipped_app_version: Option<String>,
+    /// Download a newer version of the app as soon as the check finds one.
+    pub app_update_auto_download: bool,
+    /// What a newer version of the app saved here, kept as it is.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -38,6 +49,33 @@ impl Settings {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// Whether a settings file is there that can't be read. Its choices are
+    /// unknown, so nothing they would have turned off may run.
+    pub fn unreadable(env: &Env) -> bool {
+        std::fs::read_to_string(env.data_dir().join(FILE))
+            .is_ok_and(|text| serde_json::from_str::<Self>(&text).is_err())
+    }
+
+    /// Changes the saved settings: loads them, lets `change` edit them and
+    /// saves when something changed. One caller at a time, so two changes at
+    /// start can't undo each other. A file that can't be read is kept as
+    /// `settings.json.bad` before it is replaced.
+    pub fn update<T>(env: &Env, change: impl FnOnce(&mut Self) -> T) -> Result<T> {
+        let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        if Self::unreadable(env) {
+            let path = env.data_dir().join(FILE);
+            std::fs::rename(&path, path.with_extension("json.bad"))
+                .map_err(|e| Error::io(&path, e))?;
+        }
+        let mut settings = Self::load(env);
+        let before = settings.clone();
+        let out = change(&mut settings);
+        if settings != before {
+            settings.save(env)?;
+        }
+        Ok(out)
     }
 
     pub fn save(&self, env: &Env) -> Result<()> {
@@ -128,6 +166,41 @@ mod tests {
         assert_eq!(Settings::load(&env), Settings::default());
         // Unknown and missing fields are fine: an older or newer version's file.
         std::fs::write(env.data_dir().join(FILE), r#"{"later": 1}"#).expect("write");
-        assert_eq!(Settings::load(&env), Settings::default());
+        let mut read = Settings::load(&env);
+        assert!(
+            read.other.remove("later").is_some(),
+            "kept for that version"
+        );
+        assert_eq!(read, Settings::default());
+    }
+
+    #[test]
+    fn changes_keep_what_others_saved_and_what_they_do_not_know() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let env = Env::new(home.path().into(), []);
+        // Nothing changed, nothing written.
+        Settings::update(&env, |_| ()).expect("update");
+        assert!(!env.data_dir().join(FILE).exists());
+
+        Settings::update(&env, |s| s.last_update_check = Some(1)).expect("update");
+        Settings::update(&env, |s| s.language = Some("vi".into())).expect("update");
+        let saved = Settings::load(&env);
+        assert_eq!(saved.last_update_check, Some(1));
+        assert_eq!(saved.language.as_deref(), Some("vi"));
+
+        // A newer version's field survives a change made by this one.
+        let path = env.data_dir().join(FILE);
+        std::fs::write(&path, r#"{"later": 1, "language": "vi"}"#).expect("write");
+        Settings::update(&env, |s| s.app_update_check_off = true).expect("update");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(text.contains("later") && text.contains("vi"));
+
+        // A file that can't be read is set aside, not written over.
+        std::fs::write(&path, "not json").expect("write");
+        assert!(Settings::unreadable(&env));
+        Settings::update(&env, |s| s.language = Some("en".into())).expect("update");
+        assert!(!Settings::unreadable(&env));
+        let kept = std::fs::read_to_string(path.with_extension("json.bad")).expect("kept");
+        assert_eq!(kept, "not json");
     }
 }

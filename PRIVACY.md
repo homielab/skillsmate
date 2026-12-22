@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: December 22, 2026
+Last updated: December 23, 2026
 
 SkillsMate is made by HomieLab.com. This policy covers the SkillsMate app for macOS, Linux and Windows.
 
@@ -23,7 +23,7 @@ SkillsMate contacts these services only when you use the feature that needs them
 - **skills.sh** (search, Discover, Official, Topics, the starter skills Overview suggests when you press Show suggestions, previewing, installing and updating skills): your search terms, and the names and sources of skills you preview, install or update. A preview also asks skills.sh for that skill's security audits.
 - **skills.sh audits and update checks** (only when you click Check): the names and sources of your installed skills. Update on a skill that no check covered yet, or that you edited since its check, compares that one skill first, which sends its name and source and nothing about your other skills.
 - **skills.sh update check at start** (off by default; only after you tick "Check when SkillsMate starts" on Health, and at most once a day): the names and sources of your installed skills, the same as when you click Check. Untick it to stop.
-- **GitHub**: when you use Install from… with a repo, requests for that repo's file list and the files of the skills you pick; in the downloadable versions, when SkillsMate starts, at most once a day, and when you check for app updates yourself, a request for the latest SkillsMate release. You can turn off the check at start on About. The Mac App Store and Microsoft Store versions never make this request.
+- **GitHub**: when you use Install from… with a repo, requests for that repo's file list and the files of the skills you pick; in the downloadable versions, when SkillsMate starts, at most once a day, and when you check for app updates yourself, a request for the latest SkillsMate release, and for its short notes when there is a newer one. You can turn off the check at start on About. Installing a new version from About downloads it from that GitHub release, when you click Install or, if you turned on downloading in the background, as soon as the check finds one. The Mac App Store and Microsoft Store versions never make this request.
 
 These requests include no personal identifiers. The services may log your IP address as part of normal web traffic; see their own privacy policies.
 

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use crate::data::about::{self, Act};
 use crate::i18n::{Choice, Lang};
 use crate::ui::icons::Ic;
-use crate::ui::store::Store;
+use crate::ui::store::{Store, UpdateStep};
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
 
@@ -79,11 +79,18 @@ impl AboutPage {
             Ic::Sparkles,
             t!("What's New"),
             "",
-            vec![button("changelog", t!("All releases"))
-                .icon(Ic::ExternalLink)
-                .small()
-                .on_click(on_store(store, |s, cx| s.open_changelog(cx)))
-                .into_any_element()],
+            // A store build doesn't point at downloads outside its store.
+            s.boot
+                .can_check_app_update
+                .then(|| {
+                    button("changelog", t!("All releases"))
+                        .icon(Ic::ExternalLink)
+                        .small()
+                        .on_click(on_store(store, |s, cx| s.open_changelog(cx)))
+                        .into_any_element()
+                })
+                .into_iter()
+                .collect(),
             cx,
         )
         .mb(px(GAP))
@@ -103,6 +110,55 @@ impl AboutPage {
                 }))
         }));
 
+        // A newer version: what it brings, and the three answers.
+        let update = (!s.app_update.version.is_empty()).then(|| {
+            let url = s.app_update.url.clone();
+            let get = if !s.can_install {
+                button("update-download", t!("Download"))
+                    .icon(Ic::Download)
+                    .on_click(on_store(store, move |s, cx| s.open_url(&url, cx)))
+            } else {
+                let (label, busy) = match s.update_step {
+                    UpdateStep::Idle => (t!("Install and restart"), false),
+                    UpdateStep::Downloading => (t!("Downloading…"), true),
+                    UpdateStep::Ready => (t!("Restart to update"), false),
+                    UpdateStep::Installing => (t!("Installing…"), true),
+                };
+                button("update-install", label)
+                    .icon(Ic::CircleArrowUp)
+                    .busy(busy)
+                    .on_click(on_store(store, |s, cx| s.install_app_update(cx)))
+            };
+            icon_section(
+                Ic::CircleArrowUp,
+                t!("SkillsMate {} is available", s.app_update.version),
+                "",
+                vec![
+                    button("update-later", t!("Later"))
+                        .quiet()
+                        .small()
+                        .on_click(on_store(store, |s, cx| s.later_app_update(cx)))
+                        .into_any_element(),
+                    button("update-skip", t!("Skip this version"))
+                        .quiet()
+                        .small()
+                        .on_click(on_store(store, |s, cx| s.skip_app_update(cx)))
+                        .into_any_element(),
+                    get.primary().small().into_any_element(),
+                ],
+                cx,
+            )
+            .mb(px(GAP))
+            .children(s.app_update.notes.iter().map(|note| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(muted("•", cx).flex_none())
+                    .child(body(note.clone(), cx).flex_1().min_w_0())
+            }))
+        });
+
         let rows: Vec<AnyElement> = about::rows()
             .into_iter()
             .enumerate()
@@ -111,8 +167,6 @@ impl AboutPage {
                 let checking = act == Act::CheckUpdate && s.checking_app;
                 let status = (act == Act::CheckUpdate && !s.app_update.status.is_empty())
                     .then(|| s.app_update.status.clone());
-                let download = (act == Act::CheckUpdate && !s.app_update.url.is_empty())
-                    .then(|| s.app_update.url.clone());
                 div()
                     .id(("about-row", i))
                     .flex()
@@ -137,15 +191,6 @@ impl AboutPage {
                             .child(small(status.unwrap_or_else(|| row.note.to_owned()), cx)),
                     )
                     .when(checking, |el| el.child(spinner(cx)))
-                    .when_some(download, |el, url| {
-                        el.child(
-                            button("about-download", t!("Download"))
-                                .icon(Ic::Download)
-                                .primary()
-                                .small()
-                                .on_click(on_store(store, move |s, cx| s.open_url(&url, cx))),
-                        )
-                    })
                     .child(chevron(false, cx))
                     .into_any_element()
             })
@@ -163,6 +208,20 @@ impl AboutPage {
             .mt(px(GAP))
             .cursor_pointer()
             .on_click(move |_, _, cx| store.update(cx, |s, cx| s.set_app_check(!on, cx)))
+        });
+
+        let auto_download = (s.boot.can_check_app_update && s.can_install).then(|| {
+            let on = s.auto_download;
+            let store = store.clone();
+            tick(
+                on,
+                t!("Download a new version in the background. It is installed when you say so."),
+                cx,
+            )
+            .id("app-auto-download")
+            .mt(px(GAP))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| store.update(cx, |s, cx| s.set_auto_download(!on, cx)))
         });
 
         let language = {
@@ -200,10 +259,12 @@ impl AboutPage {
                 cx,
             ))
             .child(app)
+            .children(update)
             .when(!s.whats_new.releases.is_empty(), |el| el.child(news))
             .child(list_card(rows, cx))
             .child(language)
             .children(auto)
+            .children(auto_download)
     }
 }
 

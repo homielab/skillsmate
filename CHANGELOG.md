@@ -5,6 +5,7 @@
 ### Added
 - SkillsMate now speaks Vietnamese. It follows your system language, and About has a Language choice.
 - About (under Setup): the version, what is new in it, and links to check for updates, star the project, send feedback, share, donate and see more HomieLab apps. After an update that brings something new, About carries a "New" mark until you open it.
+- A new SkillsMate installs from inside the app: About shows what the new version brings, with Install and restart, Skip this version and Later. For the macOS .dmg, the Linux AppImage and the Windows installer; the download is checked against SkillsMate's signature before it is installed. A .deb, a Scoop install and the store versions are updated the way they were installed. About can also download new versions in the background (off unless you turn it on).
 - The check for a new SkillsMate at start runs at most once a day and can be turned off on About (downloaded builds; the App Store updates its own).
 - Skill details has an Open folder button at the top.
 - Windows: SkillsMate is built for the Microsoft Store too. That version installs without the SmartScreen warning, is updated by the Store, and keeps its backups in `.skillsmate` in your home folder.
@@ -21,6 +22,7 @@
 - Icons across the app: every page in the sidebar, the buttons, the numbers at the top of a page, section titles and empty lists.
 
 ### Fixed
+- Settings are no longer lost: two things saved at the same moment at start could undo each other (a new setup then showed What's New, or a daily check ran twice), and a settings file that can't be read is kept as `settings.json.bad` instead of being written over. A newer version's settings survive a save by an older one.
 - Dates follow your computer's time zone: Backups, Installed, Overview and skill details no longer show yesterday's date and "yesterday" for something done just after midnight.
 - Update keeps a skill where the `skills` CLI put it: one installed as a copy for a single agent (`skills add -a <agent>`) is updated in that agent's folder, and is no longer moved to `.agents/skills` where other agents would load it too. One installed as copies (`skills add --copy`) has every copy updated, the one in `.agents/skills` too. Its backup is listed as an update, and what the CLI recorded about it in the lockfile stays.
 - Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it. Undoing many skills at once no longer pushes older backups out, and a folder that can't be fully removed is still saved whole.

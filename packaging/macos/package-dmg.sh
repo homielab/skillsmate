@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Signs target/macos/SkillsMate.app with a Developer ID, notarizes it, and
 # wraps it in target/macos/SkillsMate_<version>_universal.dmg, notarized too.
+# Beside it goes SkillsMate_<version>_universal.app.tar.gz, the same app as
+# the file the app updates itself from.
 # Without APPLE_SIGNING_IDENTITY it signs ad hoc and skips notarization.
 #
 # Usage: packaging/macos/build-app.sh && packaging/macos/package-dmg.sh
@@ -38,6 +40,11 @@ else
     codesign --force --sign - "$APP"
 fi
 
+# The update file: the .app as it will run (signed, with its notarization
+# ticket), in a tar the app unpacks over its own copy.
+UPDATE="$OUT/SkillsMate_${VERSION}_universal.app.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$UPDATE" -C "$OUT" SkillsMate.app
+
 STAGE="$OUT/dmg"
 rm -r "$STAGE" 2>/dev/null || true
 rm "$DMG" 2>/dev/null || true
@@ -53,4 +60,4 @@ if [ -n "$IDENTITY" ]; then
     xcrun stapler staple "$DMG"
     spctl -a -vv -t open --context context:primary-signature "$DMG"
 fi
-echo "Built $DMG"
+echo "Built $DMG and $UPDATE"

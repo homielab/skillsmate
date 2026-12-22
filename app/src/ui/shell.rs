@@ -281,13 +281,12 @@ impl Shell {
             foot = foot.child(t!("Online features are unavailable."));
         }
         if boot.can_check_app_update {
-            let b = if !s.app_update.url.is_empty() {
-                let url = s.app_update.url.clone();
-                button("app-download", t!("Download"))
-                    .icon(Ic::Download)
+            let b = if !s.app_update.version.is_empty() {
+                button("app-update", t!("See update"))
+                    .icon(Ic::CircleArrowUp)
                     .primary()
                     .small()
-                    .on_click(on_store(&self.store, move |s, cx| s.open_url(&url, cx)))
+                    .on_click(on_store(&self.store, |s, cx| s.go(Page::About, cx)))
             } else {
                 button(
                     "app-check",

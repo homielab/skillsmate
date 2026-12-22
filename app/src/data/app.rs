@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use skills_core::app_update::{github_repo, is_newer, latest_release};
+use skills_core::app_update::{github_repo, is_newer, latest_release, release_notes};
 use skills_core::settings::{now_unix, Settings};
 
 use crate::data::state::{blocking, AppState};
@@ -73,6 +73,10 @@ pub struct AppUpdate {
     pub status: String,
     /// The release page of a newer version, "" when there's none.
     pub url: String,
+    /// The newer version, "" when there's none.
+    pub version: String,
+    /// What it brings, a few lines in the app's language; may be empty.
+    pub notes: Vec<String>,
 }
 
 /// Checks GitHub for a newer SkillsMate. Says nothing unless `manual` or a
@@ -84,16 +88,26 @@ pub async fn check_app_update(manual: bool) -> Result<AppUpdate, String> {
         } else {
             String::new()
         },
-        url: String::new(),
+        ..AppUpdate::default()
     };
     let Some(repo) = release_repo() else {
         return Ok(say(t!("Update checks aren't set up for this build.")));
     };
     Ok(match latest_release(&repo).await {
-        Ok(Some(r)) if is_newer(&r.version, env!("CARGO_PKG_VERSION")) => AppUpdate {
-            status: t!("Version {} is available", r.version),
-            url: r.url,
-        },
+        Ok(Some(r)) if is_newer(&r.version, env!("CARGO_PKG_VERSION")) => {
+            // The notes are a help, not a need: without them the version
+            // still shows.
+            let notes = release_notes(&repo, &r.version).await.unwrap_or_default();
+            AppUpdate {
+                status: t!("Version {} is available", r.version),
+                url: r.url,
+                notes: match crate::i18n::lang() {
+                    crate::i18n::Lang::Vi if !notes.vi.is_empty() => notes.vi,
+                    _ => notes.en,
+                },
+                version: r.version,
+            }
+        }
         Ok(_) => say(t!("You're on the latest version")),
         Err(_) => say(t!("Couldn't check for updates")),
     })
@@ -114,24 +128,23 @@ pub struct AutoCheck {
 pub async fn start_auto_check(state: &AppState) -> Result<AutoCheck, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
         let now = now_unix();
-        let due = settings.update_check_due(now);
-        if due {
-            settings.last_update_check = Some(now);
-            // Not saved, not run: a check the app can't record would repeat
-            // at every start.
-            if settings.save(&env).is_err() {
-                return AutoCheck {
-                    on: true,
-                    due: false,
-                };
+        Settings::update(&env, |settings| {
+            let due = settings.update_check_due(now);
+            if due {
+                settings.last_update_check = Some(now);
             }
-        }
-        AutoCheck {
-            on: settings.check_updates_at_start,
-            due,
-        }
+            AutoCheck {
+                on: settings.check_updates_at_start,
+                due,
+            }
+        })
+        // Not saved, not run: a check the app can't record would repeat at
+        // every start.
+        .unwrap_or(AutoCheck {
+            on: true,
+            due: false,
+        })
     })
     .await
 }
@@ -140,10 +153,7 @@ pub async fn start_auto_check(state: &AppState) -> Result<AutoCheck, String> {
 pub async fn set_auto_check(state: &AppState, on: bool) -> Result<bool, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
-        settings.check_updates_at_start = on;
-        settings
-            .save(&env)
+        Settings::update(&env, |s| s.check_updates_at_start = on)
             .map(|()| on)
             .map_err(|e| t!("Couldn't save the setting: {}", e))
     })

@@ -17,6 +17,7 @@ use crate::data::app::{self, AppUpdate, Bootstrap};
 use crate::data::audits::{self, AuditsView};
 use crate::data::health;
 use crate::data::library::{self, LibraryView, SkillLinks};
+use crate::data::self_update::{self, Downloaded, Restart};
 use crate::data::skillset;
 use crate::data::source::{self, SourceList};
 use crate::data::state::{plural, AppState};
@@ -107,6 +108,16 @@ pub struct Toast {
     pub error: bool,
 }
 
+/// Where installing a new version of the app stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateStep {
+    Idle,
+    Downloading,
+    /// Downloaded and checked; installing it restarts the app.
+    Ready,
+    Installing,
+}
+
 pub struct Store {
     pub state: Arc<AppState>,
     pub boot: Bootstrap,
@@ -161,6 +172,18 @@ pub struct Store {
 
     pub app_update: AppUpdate,
     pub checking_app: bool,
+    /// This copy can install a new version itself.
+    pub can_install: bool,
+    /// Where installing the new version stands.
+    pub update_step: UpdateStep,
+    /// The new version, downloaded and checked, until it is installed.
+    downloaded: Option<Downloaded>,
+    /// New versions are downloaded as soon as they are found.
+    pub auto_download: bool,
+    /// The version the check at start says nothing about.
+    skipped_version: Option<String>,
+    /// The user asked to install while the download was still running.
+    install_when_ready: bool,
     /// The app checks for its own new version at start.
     pub app_check: bool,
     pub whats_new: WhatsNew,
@@ -203,6 +226,12 @@ impl Store {
             looking: false,
             app_update: AppUpdate::default(),
             checking_app: false,
+            can_install: self_update::can_install(),
+            update_step: UpdateStep::Idle,
+            downloaded: None,
+            auto_download: false,
+            skipped_version: None,
+            install_when_ready: false,
             app_check: true,
             whats_new: WhatsNew::default(),
             language: Choice::System,
@@ -961,19 +990,141 @@ impl Store {
         self.spawn(
             cx,
             move |_| async move { app::check_app_update(manual).await },
-            move |this, result, _| {
+            move |this, result, cx| {
                 this.checking_app = false;
                 match result {
-                    Ok(u) if !u.status.is_empty() || !u.url.is_empty() => this.app_update = u,
+                    // A version the user skipped only shows when they ask.
+                    Ok(u) if !manual && this.skipped(&u.version) => {}
+                    Ok(u) if !u.status.is_empty() || !u.url.is_empty() => {
+                        let found = !u.version.is_empty();
+                        this.app_update = u;
+                        if found && this.auto_download {
+                            this.download_app_update(false, cx);
+                        }
+                    }
                     Ok(_) => {}
                     Err(_) if manual => {
                         this.app_update = AppUpdate {
                             status: t!("Couldn't check for updates").into(),
-                            url: String::new(),
+                            ..AppUpdate::default()
                         }
                     }
                     Err(_) => {}
                 }
+            },
+        );
+    }
+
+    fn skipped(&self, version: &str) -> bool {
+        !version.is_empty() && self.skipped_version.as_deref() == Some(version)
+    }
+
+    /// Installs the new version and starts it. Downloads it first unless
+    /// that is done.
+    pub fn install_app_update(&mut self, cx: &mut Context<Self>) {
+        if !self.can_install || matches!(self.update_step, UpdateStep::Installing) {
+            return;
+        }
+        let Some(downloaded) = self.downloaded.take() else {
+            self.download_app_update(true, cx);
+            return;
+        };
+        self.update_step = UpdateStep::Installing;
+        cx.notify();
+        self.spawn(
+            cx,
+            move |_| async move { self_update::install(downloaded).await },
+            |this, result, cx| match result {
+                Ok(restart) => {
+                    if let Restart::File(file) = restart {
+                        cx.set_restart_path(file);
+                    }
+                    cx.restart();
+                }
+                Err(e) => {
+                    this.update_step = UpdateStep::Idle;
+                    this.error(e, cx);
+                }
+            },
+        );
+    }
+
+    /// Downloads the new version; `then_install` goes on to install it.
+    fn download_app_update(&mut self, then_install: bool, cx: &mut Context<Self>) {
+        if !self.can_install || self.update_step != UpdateStep::Idle {
+            // A download in the background is running: install when it ends.
+            self.install_when_ready |= then_install;
+            return;
+        }
+        self.update_step = UpdateStep::Downloading;
+        self.install_when_ready = then_install;
+        cx.notify();
+        self.spawn(
+            cx,
+            |_| async move { self_update::download().await },
+            |this, result, cx| match result {
+                Ok(downloaded) => {
+                    this.downloaded = Some(downloaded);
+                    this.update_step = UpdateStep::Ready;
+                    if std::mem::take(&mut this.install_when_ready) {
+                        this.install_app_update(cx);
+                    }
+                }
+                Err(e) => {
+                    this.update_step = UpdateStep::Idle;
+                    // Only someone who asked hears that it failed.
+                    if std::mem::take(&mut this.install_when_ready) {
+                        this.error(e, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    /// "Skip this version": the check at start stops telling about it.
+    pub fn skip_app_update(&mut self, cx: &mut Context<Self>) {
+        let version = std::mem::take(&mut self.app_update).version;
+        self.forget_app_update();
+        if version.is_empty() {
+            return;
+        }
+        self.spawn(
+            cx,
+            move |s| async move { about::skip_version(&s, version).await },
+            |this, result, cx| match result {
+                Ok(version) => this.skipped_version = Some(version),
+                Err(e) => this.error(e, cx),
+            },
+        );
+    }
+
+    /// "Later": nothing more about it until the next check.
+    pub fn later_app_update(&mut self, cx: &mut Context<Self>) {
+        self.forget_app_update();
+        cx.notify();
+    }
+
+    fn forget_app_update(&mut self) {
+        self.app_update = AppUpdate::default();
+        self.downloaded = None;
+        self.install_when_ready = false;
+        if self.update_step == UpdateStep::Ready {
+            self.update_step = UpdateStep::Idle;
+        }
+    }
+
+    pub fn set_auto_download(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            move |s| async move { about::set_auto_download(&s, on).await },
+            |this, result, cx| match result {
+                Ok(on) => {
+                    this.auto_download = on;
+                    if on && !this.app_update.version.is_empty() {
+                        this.download_app_update(false, cx);
+                    }
+                }
+                Err(e) => this.error(e, cx),
             },
         );
     }
@@ -995,6 +1146,8 @@ impl Store {
             |this, result, cx| {
                 let check = result.unwrap_or_default();
                 this.app_check = check.on;
+                this.auto_download = check.auto_download;
+                this.skipped_version = check.skipped;
                 if check.due && this.boot.can_check_app_update {
                     this.check_app(false, cx);
                 }
@@ -1024,7 +1177,7 @@ impl Store {
         }
         i18n::set_lang(lang);
         super::app_menus(cx);
-        self.app_update = AppUpdate::default();
+        self.forget_app_update();
         self.toast = None;
         self.load_whats_new(cx);
         self.refresh(cx);

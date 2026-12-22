@@ -13,6 +13,7 @@ pub mod groups;
 pub mod health;
 pub mod library;
 pub mod preview;
+pub mod self_update;
 pub mod skillset;
 pub mod source;
 pub mod state;

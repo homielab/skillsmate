@@ -25,6 +25,9 @@ pub const FEEDBACK: &str = "skillsmate@homielab.com";
 /// The app's number on the App Store, which the Rate row of that build opens.
 /// `None` hides the row.
 const APP_STORE_ID: Option<&str> = Some("6833176697");
+/// The last version without What's New: someone who used the app before it
+/// kept track has seen everything up to here.
+const BEFORE_WHATS_NEW: &str = "0.5.1";
 const NOTES: &str = include_str!("../../whats-new.md");
 const NOTES_VI: &str = include_str!("../../whats-new.vi.md");
 
@@ -254,17 +257,19 @@ fn pick(all: Vec<Release>, current: &str, seen: &str) -> WhatsNew {
 pub async fn whats_new(state: &AppState) -> Result<WhatsNew, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
-        let seen = match settings.last_seen_whats_new.clone() {
-            Some(seen) => seen,
-            // Used before this version kept track: everything listed is new.
-            None if env.data_dir().join("usage.json").exists() => "0".to_owned(),
-            None => {
-                settings.last_seen_whats_new = Some(VERSION.to_owned());
-                let _ = settings.save(&env);
-                VERSION.to_owned()
+        // Used before this version kept track: what came after 0.5 is new.
+        let used = env.data_dir().join("usage.json").exists();
+        let seen = Settings::update(&env, |settings| {
+            match settings.last_seen_whats_new.clone() {
+                Some(seen) => seen,
+                None if used => BEFORE_WHATS_NEW.to_owned(),
+                None => {
+                    settings.last_seen_whats_new = Some(VERSION.to_owned());
+                    VERSION.to_owned()
+                }
             }
-        };
+        })
+        .unwrap_or_else(|_| VERSION.to_owned());
         pick(releases(notes()), VERSION, &seen)
     })
     .await
@@ -274,23 +279,26 @@ pub async fn whats_new(state: &AppState) -> Result<WhatsNew, String> {
 pub async fn mark_seen(state: &AppState) -> Result<(), String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
-        if settings.last_seen_whats_new.as_deref() != Some(VERSION) {
+        let _ = Settings::update(&env, |settings| {
             settings.last_seen_whats_new = Some(VERSION.to_owned());
-            let _ = settings.save(&env);
-        }
+        });
     })
     .await
 }
 
 // ------------------------------------------------- update check at start
 
-/// The check for a new version of the app at start.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The check for a new version of the app at start, and what the user chose
+/// about new versions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppCheck {
     pub on: bool,
     /// It should run now.
     pub due: bool,
+    /// New versions are downloaded as soon as they are found.
+    pub auto_download: bool,
+    /// The version not to tell about at start.
+    pub skipped: Option<String>,
 }
 
 /// Called once at start: whether to ask GitHub for a newer version now (at
@@ -298,18 +306,31 @@ pub struct AppCheck {
 pub async fn start_app_check(state: &AppState) -> Result<AppCheck, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
+        // The file can't be read, so the check may have been turned off.
+        if Settings::unreadable(&env) {
+            return AppCheck {
+                on: true,
+                ..AppCheck::default()
+            };
+        }
         let now = now_unix();
-        let mut due = SELF_UPDATE && settings.app_update_check_due(now);
-        if due {
-            settings.last_app_update_check = Some(now);
-            // A check the app can't record would repeat at every start.
-            due = settings.save(&env).is_ok();
-        }
-        AppCheck {
-            on: !settings.app_update_check_off,
-            due,
-        }
+        Settings::update(&env, |settings| {
+            let due = SELF_UPDATE && settings.app_update_check_due(now);
+            if due {
+                settings.last_app_update_check = Some(now);
+            }
+            AppCheck {
+                on: !settings.app_update_check_off,
+                due,
+                auto_download: settings.app_update_auto_download,
+                skipped: settings.skipped_app_version.clone(),
+            }
+        })
+        // A check the app can't record would repeat at every start.
+        .unwrap_or(AppCheck {
+            on: true,
+            ..AppCheck::default()
+        })
     })
     .await
 }
@@ -318,11 +339,31 @@ pub async fn start_app_check(state: &AppState) -> Result<AppCheck, String> {
 pub async fn set_app_check(state: &AppState, on: bool) -> Result<bool, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
-        settings.app_update_check_off = !on;
-        settings
-            .save(&env)
+        Settings::update(&env, |s| s.app_update_check_off = !on)
             .map(|()| on)
+            .map_err(|e| t!("Couldn't save the setting: {}", e))
+    })
+    .await?
+}
+
+/// Turns downloading new versions in the background on or off. Returns the
+/// saved choice.
+pub async fn set_auto_download(state: &AppState, on: bool) -> Result<bool, String> {
+    let env = state.env()?;
+    blocking(move || {
+        Settings::update(&env, |s| s.app_update_auto_download = on)
+            .map(|()| on)
+            .map_err(|e| t!("Couldn't save the setting: {}", e))
+    })
+    .await?
+}
+
+/// The check at start stops telling about `version`. Returns it once saved.
+pub async fn skip_version(state: &AppState, version: String) -> Result<String, String> {
+    let env = state.env()?;
+    blocking(move || {
+        Settings::update(&env, |s| s.skipped_app_version = Some(version.clone()))
+            .map(|()| version)
             .map_err(|e| t!("Couldn't save the setting: {}", e))
     })
     .await?
@@ -340,10 +381,7 @@ pub async fn language(state: &AppState) -> Result<Choice, String> {
 pub async fn set_language(state: &AppState, choice: Choice) -> Result<Choice, String> {
     let env = state.env()?;
     blocking(move || {
-        let mut settings = Settings::load(&env);
-        settings.language = choice.to_setting();
-        settings
-            .save(&env)
+        Settings::update(&env, |s| s.language = choice.to_setting())
             .map(|()| choice)
             .map_err(|e| t!("Couldn't save the setting: {}", e))
     })

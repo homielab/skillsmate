@@ -14,6 +14,8 @@ tokio.workspace = true
 gpui-kit.workspace = true
 # The system's language (already built: gpui uses it).
 sys-locale = "0.3"
+# Installs a newer version from inside the app (feature `self-update`).
+cargo-packager-updater = { version = "0.2.3", optional = true }
 
 [dev-dependencies]
 skills-core = { workspace = true, features = ["fixture"] }
@@ -32,6 +34,9 @@ winresource = "0.1"
 [features]
 # Mac App Store build: sandboxed home folder access, no self-update check.
 app-store = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit"]
+# The builds people download from GitHub (dmg, AppImage, Windows installer):
+# a newer version installs from inside the app. Never with a store feature.
+self-update = ["dep:cargo-packager-updater"]
 # Microsoft Store build (packaging/windows/build-msix.ps1): no self-update
 # check, and its data in `~/.skillsmate`.
 ms-store = []
@@ -50,7 +55,7 @@ copyright = "Copyright © 2026 HomieLab.com"
 category = "DeveloperTool"
 description = "Manage skills.sh skills for your coding agents"
 long-description = "A fast desktop app for the skills.sh ecosystem. Browse and search skills, see what is installed for each coding agent (Claude Code, Codex, Cursor and many more), and manage skills without the terminal."
-before-packaging-command = "cargo build --release --locked -p skillsmate"
+before-packaging-command = "cargo build --release --locked -p skillsmate --features self-update"
 icons = [
     "../packaging/icons/skillsmate-32.png",
     "../packaging/icons/skillsmate-128.png",

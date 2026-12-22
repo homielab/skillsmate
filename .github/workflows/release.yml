@@ -34,7 +34,9 @@ jobs:
               target/release/SkillsMate_*.AppImage
           - name: macos
             os: macos-latest
-            files: target/macos/*.dmg
+            files: |
+              target/macos/*.dmg
+              target/macos/*.app.tar.gz
           - name: windows
             os: windows-latest
             files: target/release/SkillsMate_*-setup.exe
@@ -199,7 +201,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           [ "${SIGN:-}" = 1 ] || unset APPLE_SIGNING_IDENTITY
-          packaging/macos/build-app.sh && packaging/macos/package-dmg.sh
+          packaging/macos/build-app.sh --features self-update && packaging/macos/package-dmg.sh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -222,6 +224,34 @@ jobs:
       - name: Checksums
         run: cd dist && find . -type f -exec mv {} . \; && sha256sum SkillsMate* > SHA256SUMS && cat SHA256SUMS
 
+      # The file the app updates itself from, with a signature for each
+      # system's download (packaging/update-manifest.sh). A tag never goes out
+      # without it: the copies people have would stop finding updates.
+      - uses: actions/checkout@v7
+        with:
+          path: repo
+          sparse-checkout: |
+            packaging/update-manifest.sh
+            app/whats-new.md
+            app/whats-new.vi.md
+            Cargo.toml
+      - name: Sign the update files
+        env:
+          UPDATE_SIGN_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGN_KEY" ]; then
+            if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+              echo "::error::No UPDATE_SIGN_KEY secret: a release must carry signed update files"
+              exit 1
+            fi
+            echo "::warning::No UPDATE_SIGN_KEY secret: no update file in this trial run"
+            exit 0
+          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' repo/Cargo.toml | head -n1)"
+          repo/packaging/update-manifest.sh dist "$version"
+          cat dist/latest.json
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -229,6 +259,7 @@ jobs:
           files: |
             dist/SkillsMate*
             dist/SHA256SUMS
+            dist/latest.json
           generate_release_notes: true
 
   # GitHub cancels a job it found no machine for within 15 minutes (macOS, at
@@ -269,4 +300,6 @@ jobs:
     uses: ./.github/workflows/ppa.yml
     with:
       tag: ${{ github.ref_name }}
-    secrets: inherit
+    secrets:
+      PPA_GPG_PRIVATE_KEY: ${{ secrets.PPA_GPG_PRIVATE_KEY }}
+      PPA_GPG_PASSPHRASE: ${{ secrets.PPA_GPG_PASSPHRASE }}

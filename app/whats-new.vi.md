@@ -4,9 +4,9 @@
 ## 0.6.0
 - Projects giờ là một danh sách gọn: bấm vào project để xem skill của nó.
 - Overview cho biết skill của bạn tốn bao nhiêu token mỗi lần mở session.
-- Skill nào cũng hiện thư mục của nó, và trang chi tiết có nút Mở thư mục.
-- Chọn tất cả và Bỏ chọn tất cả ở mọi danh sách có ô tick.
 - Plugin bạn thêm trên claude.ai giờ hiện trong mục Plugins.
+- SkillsMate đã có tiếng Việt: chọn ngôn ngữ trong trang About.
+- Trang About mới: có gì mới, góp ý và cập nhật ở cùng một chỗ.
 
 ## 0.5.0
 - Xem trước skill rồi mới cài: hướng dẫn, các file, số token và cảnh báo bảo mật.

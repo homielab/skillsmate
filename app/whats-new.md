@@ -6,9 +6,9 @@
 ## 0.6.0
 - Projects is a short list now: click a project to see its skills.
 - Overview shows what your skills cost at the start of every session.
-- Every skill shows its folder, and its page has an Open folder button.
-- Select all and Deselect all on every list you tick.
 - Plugins you added on claude.ai show up under Plugins.
+- SkillsMate is in Vietnamese too: pick the language on About.
+- A new About page: what's new, feedback and updates in one place.
 
 ## 0.5.0
 - Preview a skill before you install it: its instructions, files, token cost and security findings.
