@@ -56,6 +56,9 @@ pub enum Variant {
     Primary,
     Danger,
     Ghost,
+    /// Ghost in muted text, for an action that shouldn't draw the eye in a
+    /// long list.
+    Quiet,
 }
 
 #[derive(gpui_kit::IntoElement)]
@@ -94,6 +97,10 @@ impl Button {
         self.variant = Variant::Ghost;
         self
     }
+    pub fn quiet(mut self) -> Self {
+        self.variant = Variant::Quiet;
+        self
+    }
     pub fn variant(mut self, variant: Variant) -> Self {
         self.variant = variant;
         self
@@ -124,6 +131,7 @@ impl RenderOnce for Button {
             Variant::Primary => (p.accent, p.accent_text, p.accent, p.accent.opacity(0.88)),
             Variant::Danger => (p.card, p.danger, p.border, p.hover),
             Variant::Ghost => (transparent_black(), p.text, transparent_black(), p.hover),
+            Variant::Quiet => (transparent_black(), p.muted, transparent_black(), p.hover),
             Variant::Default => (p.card, p.text, p.border, p.hover),
         };
         let mut el = div()
@@ -185,6 +193,17 @@ pub fn link_button(
             cx.stop_propagation();
             on_click(window, cx)
         })
+}
+
+/// The arrow of something that opens: right when closed, down when open.
+pub fn chevron(open: bool, cx: &App) -> Icon {
+    Icon::new(if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
+    .with_size(CSize::Small)
+    .text_color(pal(cx).muted)
 }
 
 // ----------------------------------------------------------- status mark
@@ -476,7 +495,14 @@ pub fn stat_tile(
         .gap_0p5()
         .px(px(16.))
         .py(px(14.))
-        .child(small(label, cx).ellipsis())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(small(label, cx).ellipsis().flex_1().min_w_0())
+                .when(on_click.is_some(), |el| el.child(chevron(false, cx))),
+        )
         .child(
             div()
                 .text_size(px(22.))
@@ -504,12 +530,14 @@ pub fn tiles(children: Vec<AnyElement>) -> Div {
 }
 
 /// Two columns that wrap to one on narrow windows.
-pub fn columns(children: Vec<AnyElement>) -> Div {
-    div().flex().flex_wrap().gap(px(GAP)).mb(px(GAP)).children(
-        children
-            .into_iter()
-            .map(|c| div().flex().flex_col().flex_1().min_w(px(320.)).child(c)),
-    )
+/// The cards of a row are as tall as the tallest.
+pub fn columns(children: Vec<Div>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(GAP))
+        .mb(px(GAP))
+        .children(children.into_iter().map(|c| c.flex_1().min_w(px(320.))))
 }
 
 /// Ranked horizontal bars: one hue, largest first, values beside the label.

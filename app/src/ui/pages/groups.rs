@@ -12,7 +12,7 @@ use super::observe;
 use crate::data::actions;
 use crate::data::groups::{GroupList, GroupSkill, SkillGroup};
 use crate::ui::store::Store;
-use crate::ui::theme::{pal, GAP, PAD};
+use crate::ui::theme::{pal, GAP, PAD, RADIUS};
 use crate::ui::widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,8 @@ struct Texts {
     placeholder: &'static str,
     empty_title: &'static str,
     empty_message: &'static str,
-    /// Groups show their skills only when asked.
+    /// Groups show their skills only when asked, once there are more than
+    /// a few of them.
     folded: bool,
 }
 
@@ -39,7 +40,7 @@ impl Kind {
                 placeholder: "Filter projects and skills",
                 empty_title: "No project skills",
                 empty_message: "Skills inside a project folder, such as .claude/skills or .agents/skills, show up here once you have opened that project in Claude Code or Codex.",
-                folded: false,
+                folded: true,
             },
             Kind::Plugins => Texts {
                 title: "Plugins",
@@ -139,26 +140,14 @@ impl GroupsPage {
                     .into_any_element(),
             );
         }
-        if folded && !g.skills.is_empty() {
-            actions_row.push(
-                button(
-                    ("toggle", index),
-                    if open {
-                        "Hide skills".to_owned()
-                    } else {
-                        format!("Show {} skills", g.skills.len())
-                    },
-                )
-                .on_click(toggle)
-                .into_any_element(),
-            );
-        }
-
-        let head = div()
+        // The whole head opens and closes the group.
+        let can_fold = !g.skills.is_empty();
+        let text = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
             .gap_0p5()
-            .p(px(16.))
             .child(
                 div()
                     .flex()
@@ -181,6 +170,9 @@ impl GroupsPage {
             )
             .child(small(g.place.clone(), cx).font_family(mono(cx)).ellipsis())
             .child(div().text_size(px(12.)).child(g.summary.clone()))
+            .when(!g.agents.is_empty(), |el| {
+                el.child(small(g.agents.clone(), cx).ellipsis())
+            })
             .children(g.problems.iter().map(|pr| {
                 div()
                     .text_size(px(12.))
@@ -190,8 +182,23 @@ impl GroupsPage {
             .when(!actions_row.is_empty(), |el| {
                 el.child(div().flex().gap_2().mt_2().children(actions_row))
             });
+        let skills = open && can_fold;
+        let head = div()
+            .id(("group-head", index))
+            .flex()
+            .items_start()
+            .gap_2()
+            .p(px(16.))
+            .rounded_t(px(RADIUS - 1.))
+            .when(!skills, |el| el.rounded_b(px(RADIUS - 1.)))
+            .when(can_fold, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(p.subtle))
+                    .on_click(move |_, window, cx| toggle(window, cx))
+                    .child(div().flex_none().pt(px(5.)).child(chevron(open, cx)))
+            })
+            .child(text);
 
-        let skills = open && !g.skills.is_empty();
         card(cx)
             .flex()
             .flex_col()
@@ -252,33 +259,30 @@ impl GroupsPage {
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_none()
-                    .items_end()
-                    .gap_1()
+                    .items_center()
+                    .gap_2()
                     .child(small(s.tokens.clone(), cx))
                     .when_some(s.project.clone(), |el, ps| {
-                        let mut row = div().flex().gap_1();
-                        if ps.updatable {
-                            let (dir, key) = (ps.dir.clone(), ps.key.clone());
-                            row = row.child(
+                        let (dir, key) = (ps.dir.clone(), ps.key.clone());
+                        // Removing asks first, so it needn't shout from
+                        // every row.
+                        el.when(ps.updatable, |el| {
+                            el.child(
                                 button(SharedString::from(format!("pupd-{group}-{i}")), "Update")
                                     .small()
                                     .on_click(on_store(&self.store, move |s, cx| {
                                         s.update_project_skill(dir.clone(), key.clone(), cx)
                                     })),
-                            );
-                        }
-                        let (dir, key) = (ps.dir, ps.key);
-                        el.child(
-                            row.child(
-                                button(SharedString::from(format!("prm-{group}-{i}")), "Remove…")
-                                    .small()
-                                    .danger()
-                                    .on_click(on_store(&self.store, move |s, cx| {
-                                        s.remove_project_skill(dir.clone(), key.clone(), cx)
-                                    })),
-                            ),
+                            )
+                        })
+                        .child(
+                            button(SharedString::from(format!("prm-{group}-{i}")), "Remove…")
+                                .small()
+                                .quiet()
+                                .on_click(on_store(&self.store, move |s, cx| {
+                                    s.remove_project_skill(ps.dir.clone(), ps.key.clone(), cx)
+                                })),
                         )
                     })
                     .when_some(s.control.as_ref(), |el, control| {
@@ -417,7 +421,8 @@ impl Render for GroupsPage {
             ));
         }
         // A filter shows what it matched, so its groups start open.
-        let folded = texts.folded && needle.is_empty();
+        let folded =
+            texts.folded && needle.is_empty() && (self.kind != Kind::Projects || shown.len() > 3);
         let groups: Vec<AnyElement> = shown
             .iter()
             .enumerate()

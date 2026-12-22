@@ -201,11 +201,11 @@ impl Render for OverviewPage {
             )
             .into_any_element(),
             stat_tile(
-                "t-disk",
-                "Disk used",
-                o.disk.clone(),
-                o.disk_note.clone(),
-                None,
+                "t-startup",
+                "Loaded at session start",
+                o.startup.clone(),
+                o.startup_note.clone(),
+                Some(on_store(store, |s, cx| s.go(Page::Visibility, cx))),
                 cx,
             )
             .into_any_element(),
@@ -303,22 +303,18 @@ impl Render for OverviewPage {
                 "No detected agent can see your skills yet.",
                 cx,
             ));
-        let per_source = section("Top sources", o.per_source_note.clone(), vec![], cx).child(
-            bar_list(&o.per_source, "No skills tracked by skills.sh yet.", cx),
-        );
+        let per_source = section("Sources", o.per_source_note.clone(), vec![], cx).child(bar_list(
+            &o.per_source,
+            "No skills installed yet.",
+            cx,
+        ));
 
         if let Some(welcome) = self.welcome(cx) {
             // Nothing is installed, so the charts would be empty.
             return page.child(welcome).child(tiles).child(attention);
         }
         page.child(tiles)
-            .child(columns(vec![
-                attention.into_any_element(),
-                recent.into_any_element(),
-            ]))
-            .child(columns(vec![
-                per_agent.into_any_element(),
-                per_source.into_any_element(),
-            ]))
+            .child(columns(vec![attention, recent]))
+            .child(columns(vec![per_agent, per_source]))
     }
 }

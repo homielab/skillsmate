@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui_kit::component::{Icon, IconName, Sizable, Size as CSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -16,6 +17,25 @@ use super::{
     TogglePalette,
 };
 use crate::data::state::AppState;
+
+/// The sidebar's icon for a page.
+fn page_icon(page: Page) -> IconName {
+    match page {
+        Page::Overview => IconName::LayoutDashboard,
+        Page::Installed => IconName::CircleCheck,
+        Page::Projects => IconName::Folder,
+        Page::Plugins => IconName::MemoryStick,
+        Page::Visibility => IconName::Eye,
+        Page::Health => IconName::Heart,
+        Page::Audits => IconName::Inspector,
+        Page::Discover => IconName::Globe,
+        Page::Official => IconName::Star,
+        Page::Topics => IconName::BookOpen,
+        Page::Agents => IconName::Bot,
+        Page::Groups => IconName::GalleryVerticalEnd,
+        Page::Backups => IconName::HardDrive,
+    }
+}
 
 pub struct Shell {
     store: Entity<Store>,
@@ -220,9 +240,22 @@ impl Shell {
                             .when(current == Some(page), |el| {
                                 el.font_weight(FontWeight::MEDIUM)
                             })
+                            .child(
+                                Icon::new(page_icon(page))
+                                    .with_size(CSize::Size(px(15.)))
+                                    .text_color(if on { p.text } else { p.muted }),
+                            )
                             .child(div().flex_1().ellipsis().child(*label))
                             .when(!badge.is_empty(), |el| {
-                                el.child(div().text_size(px(11.)).text_color(p.muted).child(badge))
+                                el.child(
+                                    div()
+                                        .px(px(6.))
+                                        .rounded_full()
+                                        .bg(p.subtle)
+                                        .text_size(px(11.))
+                                        .text_color(p.muted)
+                                        .child(badge),
+                                )
                             })
                             .on_click(move |_, _, cx| store.update(cx, |s, cx| s.go(page, cx)))
                     }))

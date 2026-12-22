@@ -5,6 +5,12 @@
 ### Added
 - Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from.
 
+### Changed
+- Projects opens as a short list of projects once there are more than three: click one to see its skills. The agents that load a project's skills are named once on the project, and Remove no longer shows in red on every row.
+- Overview shows what your global skills cost at every session start in place of the disk size, puts agents that see the same number of skills on one bar, and counts local skills among the sources.
+- Installed shows use in a few words ("used 4×, last 5 days ago") so it is no longer cut off, and Install from… is the button that stands out.
+- The sidebar has an icon for each page.
+
 ### Fixed
 - Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it.
 - Undo, Restore and moving a skill to another disk keep the links inside a skill's folder, and stop instead of leaving out a file they can't read.

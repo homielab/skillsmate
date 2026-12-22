@@ -86,7 +86,7 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
                 kind: if failed > 0 { 2 } else { 1 },
             },
         );
-        attention.retain(|a| a.text != "No problems found.");
+        attention.retain(|a| a.text != crate::data::library::NO_PROBLEMS);
     } else if passed > 0 {
         attention.push(Attention {
             text: format!(

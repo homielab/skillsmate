@@ -68,6 +68,9 @@ pub struct SkillGroup {
     /// The pill reports something to fix.
     pub warn: bool,
     pub summary: String,
+    /// "Loaded by …" when every skill here has the same agents, so the rows
+    /// don't each repeat them; "" otherwise.
+    pub agents: String,
     pub skills: Vec<GroupSkill>,
     pub problems: Vec<String>,
     /// Where a change to this group's skills is saved: "global", a project
@@ -322,8 +325,8 @@ fn projects(env: &Env, known: usize, scanned: &[ProjectSkills], used: &Used) -> 
     } else {
         format!(
             "{} in {with_skills} of {}",
-            plural(skills, "project skill", "project skills"),
-            plural(known, "known project", "known projects")
+            plural(skills, "skill", "skills"),
+            plural(known, "project", "projects")
         )
     };
     GroupList {
@@ -357,12 +360,24 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
         Ok(skills_core::lock::LockState::Loaded(lock)) => Some(lock),
         _ => None,
     };
+    // The same agents on every skill are said once, on the project.
+    let agents: Vec<String> = report.skills.iter().map(agent_names).collect();
+    let shared = agents
+        .first()
+        .filter(|first| agents.len() > 1 && agents.iter().all(|a| a == *first))
+        .cloned();
     let skills: Vec<GroupSkill> = report
         .skills
         .iter()
-        .map(|s| {
+        .zip(&agents)
+        .map(|(s, agents)| {
             let usage = used.note_for(s);
-            let (tokens, mut row) = skill_row(&s.meta, join_note(&[&agent_names(s), &usage]));
+            let agents = if shared.is_some() {
+                ""
+            } else {
+                agents.as_str()
+            };
+            let (tokens, mut row) = skill_row(&s.meta, join_note(&[agents, &usage]));
             total += tokens;
             let updatable = lock
                 .as_ref()
@@ -408,6 +423,18 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
         off: false,
         warn: false,
         summary,
+        agents: match shared {
+            Some(a)
+                if report
+                    .skills
+                    .iter()
+                    .any(|s| s.installs.iter().any(|i| i.agent != "universal")) =>
+            {
+                format!("Loaded by {a}")
+            }
+            Some(a) => a,
+            None => String::new(),
+        },
         skills,
         problems,
         scope: String::new(),
@@ -573,6 +600,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, Skil
         off: state == Loaded::Disabled,
         warn: state == Loaded::Disabled,
         summary,
+        agents: String::new(),
         skills,
         problems: plugin
             .problems
@@ -893,6 +921,7 @@ fn listing_group(
         off: false,
         warn: is_over,
         summary,
+        agents: String::new(),
         skills,
         problems,
         scope,

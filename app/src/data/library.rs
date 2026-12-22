@@ -25,6 +25,11 @@ use crate::data::state::{blocking, plural, AppState, State};
 
 const MAX_AGENT_BARS: usize = 8;
 const MAX_SOURCE_BARS: usize = 6;
+/// The Overview's line when no local check found anything. Online audits
+/// run only when asked, so it doesn't speak for them.
+pub const NO_PROBLEMS: &str = "No problems found by the local checks.";
+/// The bar of skills that didn't come from skills.sh.
+const LOCAL_SOURCE: &str = "Local (not from skills.sh)";
 
 /// What the app keeps from the last scan.
 #[derive(Default)]
@@ -67,6 +72,8 @@ pub struct SkillRow {
     pub visible: bool,
     /// How often Claude Code and Codex used it; "" when unknown or not theirs.
     pub usage: String,
+    /// The same in a few words, for a list row.
+    pub usage_short: String,
     /// No use seen lately, and Claude Code still lists its description.
     pub unused: bool,
     /// Claude Code has it, so its listing can be changed.
@@ -258,8 +265,9 @@ pub struct Overview {
     pub skills_note: String,
     pub agents: String,
     pub agents_note: String,
-    pub disk: String,
-    pub disk_note: String,
+    /// What every session starts with: the names and descriptions.
+    pub startup: String,
+    pub startup_note: String,
     pub updated: String,
     pub updated_note: String,
     pub per_agent: Vec<Bar>,
@@ -564,7 +572,7 @@ fn scan(env: &Env) -> LibraryState {
 
     let listed = ListingSettings::read(env, None);
 
-    let rows = report
+    let rows: Vec<SkillRow> = report
         .skills
         .iter()
         .zip(&facts)
@@ -575,26 +583,25 @@ fn scan(env: &Env) -> LibraryState {
                 .updated_at
                 .as_deref()
                 .and_then(|d| relative_date(d, today))
-                .map(|r| format!("updated {r}"))
-                .unwrap_or_else(|| "not tracked".into());
+                .map(|r| format!(" · updated {r}"))
+                .unwrap_or_default();
+            let (claude, codex) = groups::usage_agents(skill);
             SkillRow {
                 key: skill.meta.name.clone(),
                 name: skill.meta.display_name(),
                 description: skill.meta.description.clone(),
                 agents,
                 source: f.source.clone().unwrap_or_else(|| "Local".into()),
-                meta: format!("{} · {updated}", format_bytes(f.size_bytes)),
+                meta: format!("{}{updated}", format_bytes(f.size_bytes)),
                 update: String::new(),
                 managed: f.source.is_some(),
                 visible,
-                usage: {
-                    let (claude, codex) = groups::usage_agents(skill);
-                    groups::usage_note(&usage, &skill.meta.name, today, claude, codex)
-                },
+                usage: groups::usage_note(&usage, &skill.meta.name, today, claude, codex),
+                usage_short: usage_short(&usage, &skill.meta.name, today, claude, codex),
                 // Already turned down in Claude Code: nothing left to clean.
                 unused: listed.state(&skill.meta.name) == Override::On
                     && groups::unused_lately(&usage, skill, installed_day(skill, f), today),
-                claude: groups::usage_agents(skill).0,
+                claude,
                 startup_tokens: startup_tokens(&skill.meta),
             }
         })
@@ -690,15 +697,14 @@ fn scan(env: &Env) -> LibraryState {
         plugins,
         listing,
     } = groups::scan(env, &report.skills, &usage, today);
-    let mut overview = overview(&summary, today, lock_note);
+    let startup = rows.iter().map(|r| r.startup_tokens).sum();
+    let mut overview = overview(&summary, today, lock_note, startup);
     if summary.total == 0 {
         overview.welcome = Some(welcome(env, &detected));
     }
     health_attention(&mut overview.attention, &health);
     if listing.badge() > 0 {
-        overview
-            .attention
-            .retain(|a| a.text != "No problems found.");
+        overview.attention.retain(|a| a.text != NO_PROBLEMS);
         overview.attention.insert(
             0,
             Attention {
@@ -743,7 +749,7 @@ fn health_attention(attention: &mut Vec<Attention>, health: &HealthReport) {
     if parts.is_empty() {
         return;
     }
-    attention.retain(|a| a.text != "No problems found.");
+    attention.retain(|a| a.text != NO_PROBLEMS);
     attention.insert(
         0,
         Attention {
@@ -757,7 +763,62 @@ pub fn display_name(id: &str) -> &'static str {
     Agent::by_id(id).map_or("Unknown agent", Agent::display_name)
 }
 
-fn overview(s: &Summary, today: i64, lock_note: Option<Attention>) -> Overview {
+/// "used 4×, last 6 weeks ago" or "never used": `groups::usage_note` without
+/// the agents, which the skill's page names.
+fn usage_short(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool) -> String {
+    let mut seen = Vec::new();
+    if claude && usage.has_history() {
+        seen.push(usage.skills.get(name));
+    }
+    if codex && usage.has_codex_history() {
+        seen.push(usage.codex.get(name));
+    }
+    if seen.is_empty() {
+        return String::new();
+    }
+    let used: Vec<_> = seen.into_iter().flatten().filter(|u| u.count > 0).collect();
+    let total: u64 = used.iter().map(|u| u.count).sum();
+    if total == 0 {
+        return "never used".to_owned();
+    }
+    let last = used.iter().filter_map(|u| u.last.as_deref()).max();
+    match last.and_then(|d| relative_date(d, today)) {
+        Some(when) => format!("used {total}×, last {when}"),
+        None => format!("used {total}×"),
+    }
+}
+
+/// One bar per number of skills: agents that see the same number share it,
+/// so twenty agents reading one folder aren't twenty equal bars.
+fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
+    let max = per_agent.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
+    let mut groups: Vec<(usize, Vec<&'static str>)> = Vec::new();
+    for (id, n) in per_agent {
+        match groups.iter_mut().find(|(count, _)| count == n) {
+            Some((_, names)) => names.push(display_name(id)),
+            None => groups.push((*n, vec![display_name(id)])),
+        }
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.0));
+    groups
+        .into_iter()
+        .take(MAX_AGENT_BARS)
+        .map(|(n, mut names)| {
+            names.sort_unstable_by_key(|a| a.to_lowercase());
+            let label = match names.len() {
+                0..=3 => names.join(", "),
+                many => format!("{} and {} more", names[..2].join(", "), many - 2),
+            };
+            Bar {
+                label,
+                value: plural(n, "skill", "skills"),
+                fraction: n as f32 / max as f32,
+            }
+        })
+        .collect()
+}
+
+fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usize) -> Overview {
     let skills_note = if s.total == 0 {
         "Nothing installed yet".to_owned()
     } else {
@@ -770,36 +831,34 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>) -> Overview {
     let (updated, updated_note) =
         updated.unwrap_or_else(|| ("—".into(), "No tracked updates".into()));
 
-    let agent_max = s.per_agent.first().map_or(1, |(_, n)| *n).max(1);
-    let per_agent = s
-        .per_agent
-        .iter()
-        .take(MAX_AGENT_BARS)
-        .map(|(id, n)| Bar {
-            label: display_name(id).to_owned(),
-            value: plural(*n, "skill", "skills"),
-            fraction: *n as f32 / agent_max as f32,
-        })
-        .collect();
-    let per_agent_note = match s.per_agent.len() {
-        n if n > MAX_AGENT_BARS => format!("top {MAX_AGENT_BARS} of {n} agents"),
-        n => plural(n, "agent", "agents"),
-    };
+    let per_agent = agent_bars(&s.per_agent);
+    let per_agent_note = plural(s.per_agent.len(), "agent", "agents");
 
-    let source_max = s.per_source.first().map_or(1, |c| c.count).max(1);
-    let per_source = s
+    // Local skills are a source too: without them the bars would describe
+    // only part of the library.
+    let mut sources: Vec<(String, usize)> = s
         .per_source
         .iter()
+        .map(|c| (c.label.clone(), c.count))
+        .collect();
+    if s.unmanaged > 0 {
+        sources.push((LOCAL_SOURCE.to_owned(), s.unmanaged));
+        sources.sort_by_key(|s| std::cmp::Reverse(s.1));
+    }
+    let source_max = sources.first().map_or(1, |(_, n)| *n).max(1);
+    let per_source = sources
+        .iter()
         .take(MAX_SOURCE_BARS)
-        .map(|c| Bar {
-            label: c.label.clone(),
-            value: plural(c.count, "skill", "skills"),
-            fraction: c.count as f32 / source_max as f32,
+        .map(|(label, n)| Bar {
+            label: label.clone(),
+            value: plural(*n, "skill", "skills"),
+            fraction: *n as f32 / source_max as f32,
         })
         .collect();
     let per_source_note = match s.per_source.len() {
-        n if n > MAX_SOURCE_BARS => format!("top {MAX_SOURCE_BARS} of {n} sources"),
-        n => plural(n, "source", "sources"),
+        n if sources.len() > MAX_SOURCE_BARS => format!("top {MAX_SOURCE_BARS} · {n} on skills.sh"),
+        0 => String::new(),
+        n => format!("{n} on skills.sh"),
     };
 
     let recent = s
@@ -817,10 +876,11 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>) -> Overview {
         skills_note,
         agents: s.agents_in_use.to_string(),
         agents_note: format!("of {} detected", s.detected_agents),
-        disk: format_bytes(s.disk_bytes),
-        disk_note: format!(
-            "{} · symlinks not counted",
-            plural(s.folders, "folder", "folders")
+        startup: format!("~{} tokens", round_k(startup)),
+        startup_note: format!(
+            "{} · {} on disk",
+            plural(s.total, "description", "descriptions"),
+            format_bytes(s.disk_bytes)
         ),
         updated,
         updated_note,
@@ -862,7 +922,7 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
         rows.push(note);
     }
     if !rows.iter().any(|r| r.kind == 1 || r.kind == 2) {
-        rows.insert(0, row("No problems found.".into(), 0));
+        rows.insert(0, row(NO_PROBLEMS.into(), 0));
     }
     if s.unmanaged > 0 {
         rows.push(row(
@@ -884,6 +944,40 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn agents_with_the_same_number_of_skills_share_a_bar() {
+        let bars = agent_bars(&[("codex", 9), ("claude-code", 8), ("cursor", 8)]);
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0].label, display_name("codex"));
+        assert!((bars[0].fraction - 1.0).abs() < f32::EPSILON);
+        for id in ["claude-code", "cursor"] {
+            assert!(
+                bars[1].label.contains(display_name(id)),
+                "{}",
+                bars[1].label
+            );
+        }
+        assert!(bars[1].fraction < 1.0);
+    }
+
+    #[test]
+    fn short_usage_counts_every_agent_that_has_the_skill() {
+        use skills_core::usage::SkillUse;
+        let mut usage = Usage::default();
+        assert!(usage_short(&usage, "pdf", 0, true, true).is_empty());
+        usage.since = Some("2026-01-01T00:00:00Z".into());
+        usage.codex_since = usage.since.clone();
+        let never = usage_short(&usage, "pdf", 0, true, true);
+        assert!(!never.is_empty());
+        for (map, count) in [(&mut usage.skills, 3), (&mut usage.codex, 4)] {
+            map.insert("pdf".into(), SkillUse { count, last: None });
+        }
+        let both = usage_short(&usage, "pdf", 0, true, true);
+        assert!(both.contains('7') && both != never, "{both}");
+        // Codex doesn't have it, so its uses don't count.
+        assert!(usage_short(&usage, "pdf", 0, true, false).contains('3'));
+    }
 
     #[test]
     fn links_point_at_the_skill_and_only_managed_skills_get_a_command() {
@@ -1019,6 +1113,7 @@ mod tests {
             managed,
             visible,
             usage: String::new(),
+            usage_short: String::new(),
             unused: false,
             claude: true,
             startup_tokens: 10,
@@ -1121,7 +1216,7 @@ mod tests {
         let agent = o
             .per_agent
             .iter()
-            .find(|b| b.label == display_name("claude-code"))
+            .find(|b| b.label.contains(display_name("claude-code")))
             .expect("a bar for Claude Code");
         assert_eq!(agent.value, plural(total, "skill", "skills"));
         assert_eq!(o.recent.len(), MANAGED.len());

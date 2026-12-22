@@ -528,8 +528,13 @@ impl InstalledPage {
             .justify_center()
             .rounded(px(4.))
             .border_1()
-            .border_color(if checked { p.text } else { p.border })
+            .border_color(if checked {
+                p.text
+            } else {
+                p.muted.opacity(0.6)
+            })
             .when(checked, |el| el.bg(p.text).text_color(p.card))
+            .when(!checked, |el| el.hover(move |s| s.border_color(p.text)))
             .text_size(px(11.))
             .cursor_pointer()
             .on_click(move |ev: &ClickEvent, _, cx| {
@@ -608,11 +613,11 @@ impl InstalledPage {
                     .gap_0p5()
                     .child(small(row.source.clone(), cx).ellipsis().max_w_full())
                     .child(small(row.meta.clone(), cx))
-                    .when(!row.usage.is_empty(), |el| {
-                        el.child(small(row.usage.clone(), cx).ellipsis().max_w_full())
+                    .when(!row.usage_short.is_empty(), |el| {
+                        el.child(small(row.usage_short.clone(), cx).ellipsis().max_w_full())
                     }),
             )
-            .child(muted("›", cx).flex_none().text_size(px(18.)))
+            .child(chevron(false, cx))
             .into_any_element()
     }
 }
@@ -686,7 +691,30 @@ impl InstalledPage {
             .as_ref()
             .map(|l| l.update_all.clone())
             .unwrap_or_default();
-        if !update_all.is_empty() {
+        let has_updates = !update_all.is_empty();
+        // The rare ones stay quiet, so adding a skill is what stands out.
+        out.push(
+            button("import-set", "Import…")
+                .ghost()
+                .disabled(s.loading)
+                .on_click(on_store(&store, |s, cx| s.import_set(cx)))
+                .into_any_element(),
+        );
+        out.push(
+            button("export-set", "Export…")
+                .ghost()
+                .disabled(s.loading)
+                .on_click(on_store(&store, |s, cx| s.export_set(cx)))
+                .into_any_element(),
+        );
+        out.push(
+            button("refresh", "Refresh")
+                .ghost()
+                .disabled(s.loading)
+                .on_click(on_store(&store, |s, cx| s.refresh(cx)))
+                .into_any_element(),
+        );
+        if has_updates {
             out.push(
                 button("update-all", update_all)
                     .primary()
@@ -703,26 +731,13 @@ impl InstalledPage {
         );
         out.push(
             button("install-from", "Install from…")
+                .variant(if has_updates {
+                    Variant::Default
+                } else {
+                    Variant::Primary
+                })
                 .disabled(self.add.is_some())
                 .on_click(on_store(&store, |s, cx| s.install_from(cx)))
-                .into_any_element(),
-        );
-        out.push(
-            button("import-set", "Import…")
-                .disabled(s.loading)
-                .on_click(on_store(&store, |s, cx| s.import_set(cx)))
-                .into_any_element(),
-        );
-        out.push(
-            button("export-set", "Export…")
-                .disabled(s.loading)
-                .on_click(on_store(&store, |s, cx| s.export_set(cx)))
-                .into_any_element(),
-        );
-        out.push(
-            button("refresh", "Refresh")
-                .disabled(s.loading)
-                .on_click(on_store(&store, |s, cx| s.refresh(cx)))
                 .into_any_element(),
         );
         out
