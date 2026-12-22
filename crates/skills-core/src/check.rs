@@ -233,6 +233,20 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_nested_too_deep_to_read_is_not_passed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            "a/SKILL.md",
+            "---\nname: a\ndescription: d\n---\n",
+        );
+        write(dir.path(), &format!("a/{}run.sh", "d/".repeat(13)), "echo");
+        let report = check(dir.path(), vec![]).expect("check");
+        assert_eq!((report.skills.len(), report.unread.len()), (0, 1));
+        assert_eq!(report.exit_code(), 2);
+    }
+
+    #[test]
     fn a_skill_too_large_to_read_is_not_passed() {
         let dir = tempfile::tempdir().expect("tempdir");
         write(

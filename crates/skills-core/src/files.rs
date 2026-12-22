@@ -40,9 +40,17 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut FileMap, total: &mut u6
             continue;
         };
         if meta.is_dir() {
-            if depth < MAX_DEPTH && !EXCLUDED_DIRS.contains(&name.as_str()) {
-                walk(root, &path, depth + 1, out, total)?;
+            if EXCLUDED_DIRS.contains(&name.as_str()) {
+                continue;
             }
+            // Not skipped: what sits deeper would go unread and unchecked.
+            if depth >= MAX_DEPTH {
+                return Err(Error::Parse(format!(
+                    "skill folder {} is nested deeper than the limit",
+                    root.display()
+                )));
+            }
+            walk(root, &path, depth + 1, out, total)?;
         } else if meta.is_file() && !EXCLUDED_FILES.contains(&name.as_str()) {
             *total += meta.len();
             if out.len() >= MAX_FILES || *total > MAX_TOTAL_BYTES {
@@ -395,6 +403,17 @@ mod tests {
             vec!["SKILL.md", "scripts/run.sh"]
         );
         assert_eq!(script_files(&files), vec!["scripts/run.sh"]);
+    }
+
+    #[test]
+    fn a_folder_nested_past_the_limit_is_an_error_not_a_gap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let at_limit = dir.path().join(["d"; MAX_DEPTH].join("/"));
+        std::fs::create_dir_all(&at_limit).expect("mkdir");
+        std::fs::write(at_limit.join("run.sh"), "echo").expect("write");
+        assert_eq!(read_skill_files(dir.path()).expect("read").len(), 1);
+        std::fs::create_dir_all(at_limit.join("d")).expect("mkdir");
+        assert!(read_skill_files(dir.path()).is_err());
     }
 
     #[test]
