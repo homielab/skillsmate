@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::files::read_skill_files;
+use crate::files::{read_excluded_files, read_skill_files};
 use crate::par;
 use crate::sanitize::sanitize_display;
-use crate::security::{scan, Level, Risk, Rule};
+use crate::security::{scan_with, Level, Risk, Rule};
 use crate::skill_md::{self, SKILL_FILE};
 
 const SKIP_DIRS: [&str; 3] = ["node_modules", ".git", "__pycache__"];
@@ -121,12 +121,12 @@ pub fn check(root: &Path, allowed: Vec<Rule>) -> Result<Report> {
         allowed,
     };
     let results = par::map(&dirs, |dir| {
-        read_skill_files(dir).map(|files| {
-            let meta = files
-                .get(SKILL_FILE)
-                .and_then(|md| skill_md::parse(&String::from_utf8_lossy(md)).ok());
-            scan(&files, meta.as_ref())
-        })
+        let files = read_skill_files(dir)?;
+        let rest = read_excluded_files(dir)?;
+        let meta = files
+            .get(SKILL_FILE)
+            .and_then(|md| skill_md::parse(&String::from_utf8_lossy(md)).ok());
+        Ok::<_, crate::Error>(scan_with(&files, &rest, meta.as_ref()))
     });
     for (dir, result) in dirs.iter().zip(results) {
         match result {

@@ -92,7 +92,7 @@ pub fn parse(text: &str) -> std::result::Result<SkillMeta, String> {
             .and_then(scalar_string),
         license: map.get("license").and_then(scalar_string),
         compatibility: map.get("compatibility").and_then(scalar_string),
-        allowed_tools: map.get("allowed-tools").and_then(scalar_string),
+        allowed_tools: map.get("allowed-tools").and_then(scalar_or_list),
         when_to_use: map.get("when_to_use").and_then(scalar_string),
         model_invocation_disabled: map
             .get("disable-model-invocation")
@@ -112,6 +112,15 @@ fn scalar_string(v: &Value) -> Option<String> {
     };
     let s = sanitize_display(&s);
     (!s.is_empty()).then_some(s)
+}
+
+/// A scalar, or a YAML list of them as one comma-separated string.
+fn scalar_or_list(v: &Value) -> Option<String> {
+    let Value::Sequence(items) = v else {
+        return scalar_string(v);
+    };
+    let items: Vec<String> = items.iter().filter_map(scalar_string).collect();
+    (!items.is_empty()).then(|| items.join(", "))
 }
 
 fn required_string(map: &Mapping, key: &str) -> std::result::Result<String, String> {

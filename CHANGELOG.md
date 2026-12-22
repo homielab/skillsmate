@@ -18,6 +18,10 @@
 - A confirmation that is open is never replaced by another one that finishes loading later; the late one is dropped with a message.
 - Installing a skill you already have says that it replaces your copy, which goes to Backups.
 - Backups names a single skill installed with Install from… by its name and "Installed", not "Several skills at once".
+- The security check reads UTF-16 files (what Windows PowerShell writes), and the `.git`, `__pycache__` and `metadata.json` files in an installed skill's folder.
+- The security check catches more ways to download and run code: `iex (irm …)`, `. <(curl …)`, and a pipe into `env -i bash` or `env X=1 bash`.
+- "Tells the agent to keep something from you" is checked in every text file, not only Markdown, and a soft hyphen, joiner or variation selector can't split a phrase to hide it.
+- `allowed-tools` written as a list is checked like the one-line form.
 - Undo can be tried again after it fails, and undoing several skills at once changes nothing when one of them can't be undone.
 
 ## [0.5.1] - 2026-12-22

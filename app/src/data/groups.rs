@@ -3,7 +3,7 @@
 //! belong to, and what Claude Code lists of all of them in a session.
 //! Read-only.
 
-use skills_core::files::read_skill_files;
+use skills_core::files::{read_excluded_files, read_skill_files};
 use skills_core::health::{pretty_path, round_k, startup_tokens};
 use skills_core::listing::{
     likely_dropped, simulate, Candidate, Listing, ListingSettings, Override, Shown,
@@ -249,8 +249,9 @@ pub fn unused_lately(
 
 /// One line per serious risk in a skill's folder, for a group's problems.
 fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
-    let files = match read_skill_files(dir) {
-        Ok(files) => files,
+    let read = read_skill_files(dir).and_then(|files| Ok((files, read_excluded_files(dir)?)));
+    let (files, rest) = match read {
+        Ok(read) => read,
         // Not checked isn't clean.
         Err(_) => {
             return vec![format!(
@@ -259,7 +260,7 @@ fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
             )]
         }
     };
-    security::scan(&files, Some(meta))
+    security::scan_with(&files, &rest, Some(meta))
         .into_iter()
         .filter(|r| r.rule.level() == Level::High)
         .map(|r| {
