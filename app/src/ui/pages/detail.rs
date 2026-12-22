@@ -348,6 +348,15 @@ impl DetailPage {
                     .into_any_element(),
             );
         }
+        {
+            let links = Rc::new(d.links.clone());
+            actions_row.push(
+                button("open-folder", "Open folder")
+                    .icon(Ic::FolderOpen)
+                    .on_click(on_store(&store, move |s, cx| s.reveal_skill(&links, cx)))
+                    .into_any_element(),
+            );
+        }
         if self.editor.is_none() {
             actions_row.push(
                 button("edit", "Edit SKILL.md")

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Skill details has an Open folder button at the top.
 - Every list of skills shows each skill's folder: Installed, Projects, Plugins and Visibility.
 - Select all and Deselect all on every list you tick: Installed (beside the filters, for what they show), the skills found by Install from… and the skills of a group.
 - Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from. Claude Code loads them in every project, so Visibility counts them in the listing and its budget.
