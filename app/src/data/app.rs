@@ -2,8 +2,9 @@
 //! check, and which links may be opened.
 
 use skills_core::app_update::{github_repo, is_newer, latest_release};
+use skills_core::settings::{now_unix, Settings};
 
-use crate::data::state::AppState;
+use crate::data::state::{blocking, AppState};
 
 pub struct Bootstrap {
     pub version: &'static str,
@@ -94,6 +95,57 @@ pub async fn check_app_update(manual: bool) -> Result<AppUpdate, String> {
     })
 }
 
+/// The check for skill updates at start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AutoCheck {
+    /// The user turned it on.
+    pub on: bool,
+    /// It should run now.
+    pub due: bool,
+}
+
+/// Called once at start: says whether to check skills.sh for skill updates
+/// now, and when so remembers that today's check ran. Off unless the user
+/// turned it on, since the check sends the names of their skills.
+pub async fn start_auto_check(state: &AppState) -> Result<AutoCheck, String> {
+    let env = state.env()?;
+    blocking(move || {
+        let mut settings = Settings::load(&env);
+        let now = now_unix();
+        let due = settings.update_check_due(now);
+        if due {
+            settings.last_update_check = Some(now);
+            // Not saved, not run: a check the app can't record would repeat
+            // at every start.
+            if settings.save(&env).is_err() {
+                return AutoCheck {
+                    on: true,
+                    due: false,
+                };
+            }
+        }
+        AutoCheck {
+            on: settings.check_updates_at_start,
+            due,
+        }
+    })
+    .await
+}
+
+/// Turns the check at start on or off. Returns the saved choice.
+pub async fn set_auto_check(state: &AppState, on: bool) -> Result<bool, String> {
+    let env = state.env()?;
+    blocking(move || {
+        let mut settings = Settings::load(&env);
+        settings.check_updates_at_start = on;
+        settings
+            .save(&env)
+            .map(|()| on)
+            .map_err(|e| format!("Couldn't save the setting: {e}"))
+    })
+    .await?
+}
+
 /// Checks a link before it is opened in the default browser. Only skills.sh
 /// pages and this app's GitHub releases are allowed, since URLs are built
 /// from network data.
@@ -107,4 +159,40 @@ pub fn checked_url(url: &str) -> Result<&str, String> {
         return Err("SkillsMate only opens skills.sh and its own release pages.".into());
     }
     Ok(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::testkit;
+
+    #[test]
+    fn check_at_start_is_off_until_turned_on_then_runs_once_a_day() {
+        let home = testkit::empty_home();
+        let env = testkit::env(&home);
+        let state = AppState::new(Some(testkit::env(&home)));
+        testkit::run(async {
+            // A new setup: nothing to run, nothing written.
+            let first = start_auto_check(&state).await.expect("start");
+            assert_eq!(first, AutoCheck::default());
+            assert!(!env.data_dir().join("settings.json").exists());
+
+            assert!(set_auto_check(&state, true).await.expect("on"));
+            let due = start_auto_check(&state).await.expect("start");
+            assert!(due.on && due.due);
+            // The next start the same day: on, but not again.
+            let again = start_auto_check(&state).await.expect("start");
+            assert!(again.on && !again.due);
+
+            // A day later it runs again.
+            let mut settings = Settings::load(&env);
+            settings.last_update_check = settings.last_update_check.map(|t| t - 86_400);
+            settings.save(&env).expect("save");
+            assert!(start_auto_check(&state).await.expect("start").due);
+
+            assert!(!set_auto_check(&state, false).await.expect("off"));
+            let off = start_auto_check(&state).await.expect("start");
+            assert_eq!(off, AutoCheck::default());
+        });
+    }
 }

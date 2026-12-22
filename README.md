@@ -37,7 +37,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **App updates:** shows the version and checks GitHub releases for a newer SkillsMate.
 - Light and dark mode follow the system; set `SKILLSMATE_THEME=dark` or `light` to override.
 
-Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. Installing from a GitHub repo contacts GitHub only when you ask for that repo. SkillsMate sends no telemetry.
+Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. If you want updates found for you, tick "Check when SkillsMate starts" under Updates on Health: it is off by default and checks at most once a day, then Health and Overview show how many skills have an update. Installing from a GitHub repo contacts GitHub only when you ask for that repo. SkillsMate sends no telemetry.
 
 ## Install
 

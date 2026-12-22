@@ -354,6 +354,18 @@ impl Render for HealthPage {
                 cx,
             )
             .into_any_element()
+        })
+        .child({
+            let on = store.read(cx).auto_check;
+            let store = store.clone();
+            tick(
+                on,
+                "Check when SkillsMate starts, at most once a day. Sends the names of your skills.sh skills to skills.sh.",
+                cx,
+            )
+            .id("auto-check")
+            .cursor_pointer()
+            .on_click(move |_, _, cx| store.update(cx, |s, cx| s.set_auto_check(!on, cx)))
         });
 
         let counts = [

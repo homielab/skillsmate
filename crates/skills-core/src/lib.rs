@@ -36,6 +36,7 @@ pub mod sanitize;
 pub mod scan;
 pub mod search;
 pub mod security;
+pub mod settings;
 pub mod skill_md;
 pub mod skillset;
 pub mod source;

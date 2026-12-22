@@ -188,6 +188,29 @@ pub fn link_button(
 
 // ----------------------------------------------------------- status mark
 
+/// A check box with its label. The caller makes it clickable.
+pub fn tick(on: bool, label: impl Into<SharedString>, cx: &App) -> Div {
+    let p = pal(cx);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(14.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if on { p.text } else { p.border })
+                .text_size(px(10.))
+                .when(on, |el| el.child("✓")),
+        )
+        .child(small(label, cx))
+}
+
 /// Round status marker: 0 fine, 1 warning, 2 problem, 3 neutral, 4 tip. Only
 /// problems get colour; the text beside it always carries the meaning.
 pub fn status_mark(kind: u8, cx: &App) -> Div {

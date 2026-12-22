@@ -14,6 +14,7 @@
 - Sort out overlapping skills from Health: compare the two side by side with their description, size, token cost, usage and source, then list one by name only or turn it off in Claude Code, or remove it. Every choice can be undone.
 - Choose which agents get a skill: tick them when you install or create one, and add or remove an agent later from the skill's details. Updates keep your choice, and every change can be undone.
 - Install skills that aren't on skills.sh: from Installed or ⌘K, enter a public GitHub repo (`owner/repo` or a link, also to a branch or folder) or pick a folder on your computer, tick the skills you want, read what the security scan found, then install. One Undo removes them.
+- Check for skill updates when SkillsMate starts: tick it under Updates on Health. It is off by default, since it sends the names of your skills to skills.sh, and runs at most once a day. Health and Overview then show how many skills have an update.
 - A Backups page lists every backup with its date, skill, change and size. Restore any of them, not only the last change, and undo the restore; delete one, or delete all older than 7, 30 or 90 days.
 
 ### Changed

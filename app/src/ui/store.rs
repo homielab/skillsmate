@@ -99,6 +99,10 @@ pub struct Store {
     /// Grows every time the library changes; pages re-read what depends on it.
     pub revision: usize,
     pub checking_updates: bool,
+    /// Skill updates are checked at start (the user turned it on).
+    pub auto_check: bool,
+    /// That check waits for the first scan.
+    auto_check_due: bool,
     pub audits: Option<Rc<AuditsView>>,
     pub checking_audits: bool,
     /// `source/slug` of the skill being downloaded for install, if any.
@@ -144,6 +148,8 @@ impl Store {
             loading: false,
             revision: 0,
             checking_updates: false,
+            auto_check: false,
+            auto_check_due: false,
             audits: None,
             checking_audits: false,
             installing: None,
@@ -266,6 +272,9 @@ impl Store {
                     }
                     Err(e) => this.error(e, cx),
                 }
+                if std::mem::take(&mut this.auto_check_due) && this.library.is_some() {
+                    this.run_update_check(true, cx);
+                }
                 // Use counts arrive later: the first scan reads every transcript.
                 this.spawn(
                     cx,
@@ -314,22 +323,64 @@ impl Store {
     }
 
     pub fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.run_update_check(false, cx);
+    }
+
+    /// `quiet`: the check at start, which only shows what it finds.
+    fn run_update_check(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        if self.checking_updates {
+            return;
+        }
         self.checking_updates = true;
         cx.notify();
         self.spawn(
             cx,
             |s| async move { health::check_updates(&s).await },
-            |this, result, cx| {
+            move |this, result, cx| {
                 this.checking_updates = false;
                 match result {
                     Ok(r) => {
                         this.set_library(r.library);
-                        if let Some(note) = r.note {
+                        if let Some(note) = r.note.filter(|_| !quiet) {
                             this.notify(note, cx);
                         }
                     }
+                    Err(_) if quiet => {}
                     Err(e) => this.error(e, cx),
                 }
+            },
+        );
+    }
+
+    /// At start: checks skills.sh for skill updates when the user turned
+    /// that on and today's check hasn't run, once the first scan is in.
+    pub fn start_auto_check(&mut self, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            |s| async move { app::start_auto_check(&s).await },
+            |this, result, cx| {
+                let auto = result.unwrap_or_default();
+                this.auto_check = auto.on;
+                if !auto.due {
+                    return;
+                }
+                if this.library.is_some() && !this.loading {
+                    this.run_update_check(true, cx);
+                } else {
+                    this.auto_check_due = true;
+                }
+            },
+        );
+    }
+
+    /// Turns the check for skill updates at start on or off.
+    pub fn set_auto_check(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            move |s| async move { app::set_auto_check(&s, on).await },
+            |this, result, cx| match result {
+                Ok(on) => this.auto_check = on,
+                Err(e) => this.error(e, cx),
             },
         );
     }

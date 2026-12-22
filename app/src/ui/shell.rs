@@ -74,6 +74,7 @@ impl Shell {
             s.boot = crate::data::app::bootstrap(&s.state);
             s.refresh(cx);
             s.watch(cx);
+            s.start_auto_check(cx);
             if s.boot.can_check_app_update {
                 s.check_app(false, cx);
             }
