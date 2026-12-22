@@ -177,7 +177,7 @@ impl Render for BackupsPage {
             muted("Delete older than", cx).into_any_element(),
             chips("backup-age", days, ages, on_age, cx).into_any_element(),
         ]))
-        .child(
+        .child(scrolled_part(
             div()
                 .id("backups-list")
                 .flex_1()
@@ -185,6 +185,7 @@ impl Render for BackupsPage {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(list_card(rows, cx)),
-        )
+            &self.scroll,
+        ))
     }
 }

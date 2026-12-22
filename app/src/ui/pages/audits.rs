@@ -136,7 +136,7 @@ impl Render for AuditsPage {
                     .into_any_element()
             })
             .collect();
-        page.child(
+        page.child(scrolled_part(
             div()
                 .id("audits-list")
                 .flex_1()
@@ -144,6 +144,7 @@ impl Render for AuditsPage {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(list_card(rows, cx)),
-        )
+            &self.scroll,
+        ))
     }
 }

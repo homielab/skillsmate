@@ -199,7 +199,7 @@ impl Render for OfficialPage {
                         })),
                 )
         });
-        page.child(
+        page.child(scrolled_part(
             div()
                 .id("official-grid")
                 .flex_1()
@@ -213,6 +213,7 @@ impl Render for OfficialPage {
                         .gap(px(GAP))
                         .children(tiles),
                 ),
-        )
+            &self.scroll,
+        ))
     }
 }

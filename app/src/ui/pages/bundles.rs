@@ -279,7 +279,14 @@ impl BundlesPage {
 }
 
 impl Render for BundlesPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scroll = self.scroll.clone();
+        scrolled(self.page(window, cx), &scroll)
+    }
+}
+
+impl BundlesPage {
+    fn page(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let view = self.view.clone();
         let can_add = self.form.is_none() && view.as_ref().is_some_and(|v| !v.skills.is_empty());
         let header = page_header(

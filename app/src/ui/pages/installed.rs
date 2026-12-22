@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -892,16 +893,22 @@ impl Render for InstalledPage {
         let selected = Rc::new(self.selected.clone());
         let this = cx.entity().downgrade();
         page.child(
-            card(cx).flex_1().min_h_0().overflow_hidden().child(
-                list(self.list.clone(), move |ix, _, cx| {
-                    rows.get(ix)
-                        .map(|row| {
-                            Self::row(ix, row, selected.contains(&row.key), &this, &store, cx)
-                        })
-                        .unwrap_or_else(|| div().into_any_element())
-                })
-                .size_full(),
-            ),
+            card(cx)
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .vertical_scrollbar(&self.list)
+                .child(
+                    list(self.list.clone(), move |ix, _, cx| {
+                        rows.get(ix)
+                            .map(|row| {
+                                Self::row(ix, row, selected.contains(&row.key), &this, &store, cx)
+                            })
+                            .unwrap_or_else(|| div().into_any_element())
+                    })
+                    .size_full(),
+                ),
         )
     }
 }

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::{ScrollableElement, ScrollbarHandle};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable, Size as CSize};
 use gpui_kit::prelude::*;
@@ -939,6 +940,31 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
                 }),
         )
         .into_any_element()
+}
+
+/// A whole page that scrolls with `handle` (see `page_scroll`), under a
+/// scrollbar: without one nothing says that a long page goes on.
+pub fn scrolled<H: ScrollbarHandle + Clone>(page: impl IntoElement, handle: &H) -> Div {
+    div()
+        .relative()
+        .size_full()
+        .child(page)
+        .vertical_scrollbar(handle)
+}
+
+/// The scrolling part of a page that keeps its header in place, under a
+/// scrollbar. It reaches into the page's right padding, so the bar sits at the
+/// window's edge and not over the cards.
+pub fn scrolled_part<H: ScrollbarHandle + Clone>(area: Stateful<Div>, handle: &H) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .mr(px(-PAD))
+        .child(area.pr(px(PAD)))
+        .vertical_scrollbar(handle)
 }
 
 /// Scrolling page body with page padding.

@@ -130,6 +130,8 @@ pub fn apply(window: &mut Window, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_size = px(TEXT);
     theme.radius = px(7.);
+    // Always there, so a long page shows that it goes on.
+    theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
     theme.background = palette.card;
     theme.primary = palette.accent;
     theme.ring = palette.accent;

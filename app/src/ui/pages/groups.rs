@@ -442,7 +442,7 @@ impl Render for GroupsPage {
             .enumerate()
             .map(|(i, g)| self.group(i, g, folded, cx))
             .collect();
-        page.child(
+        page.child(scrolled_part(
             div()
                 .id("groups")
                 .flex_1()
@@ -450,6 +450,7 @@ impl Render for GroupsPage {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .children(groups),
-        )
+            &self.scroll,
+        ))
     }
 }

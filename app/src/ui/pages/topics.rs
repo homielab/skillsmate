@@ -170,7 +170,7 @@ impl TopicsPage {
         page.when(!topic.description.is_empty(), |el| {
             el.child(muted(topic.description.clone(), cx).mb(px(GAP)))
         })
-        .child(
+        .child(scrolled_part(
             div()
                 .id("topic-cards")
                 .flex_1()
@@ -178,7 +178,8 @@ impl TopicsPage {
                 .overflow_y_scroll()
                 .track_scroll(&self.topic_scroll)
                 .child(list_card(rows, cx)),
-        )
+            &self.topic_scroll,
+        ))
     }
 }
 
@@ -268,7 +269,7 @@ impl Render for TopicsPage {
                         .text_ellipsis(),
                 )
         });
-        page.child(
+        page.child(scrolled_part(
             div()
                 .id("topics-grid")
                 .flex_1()
@@ -282,6 +283,7 @@ impl Render for TopicsPage {
                         .gap(px(GAP))
                         .children(tiles),
                 ),
-        )
+            &self.scroll,
+        ))
     }
 }

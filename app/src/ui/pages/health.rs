@@ -204,7 +204,14 @@ impl HealthPage {
 }
 
 impl Render for HealthPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scroll = self.scroll.clone();
+        scrolled(self.page(window, cx), &scroll)
+    }
+}
+
+impl HealthPage {
+    fn page(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.store.read(cx);
         let store = &self.store;
         let page = page_scroll("health").track_scroll(&self.scroll);

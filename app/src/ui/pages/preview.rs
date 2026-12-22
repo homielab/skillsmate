@@ -196,7 +196,14 @@ impl PreviewPage {
 }
 
 impl Render for PreviewPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scroll = self.scroll.clone();
+        scrolled(self.page(window, cx), &scroll)
+    }
+}
+
+impl PreviewPage {
+    fn page(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let store = self.store.clone();
         let back = Back {
             label: self.back.into(),

@@ -9,6 +9,7 @@
 - Projects opens as a short list of projects once there are more than three: click one to see its skills. The agents that load a project's skills are named once on the project, and Remove no longer shows in red on every row.
 - Overview shows what your global skills cost at every session start in place of the disk size, puts agents that see the same number of skills on one bar, and counts local skills among the sources.
 - Installed shows use in a few words ("used 4×, last 5 days ago") so it is no longer cut off, and Install from… is the button that stands out.
+- Every page and list that scrolls shows a scrollbar, so a long SKILL.md or list no longer looks as if it ends at the window's edge.
 - Icons across the app: every page in the sidebar, the buttons, the numbers at the top of a page, section titles and empty lists.
 
 ### Fixed

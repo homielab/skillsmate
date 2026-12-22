@@ -146,14 +146,17 @@ impl DiscoverPage {
             .collect();
         vec![
             list_title(title, list.status.clone(), cx).into_any_element(),
-            div()
-                .id("cards")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(list_card(rows, cx))
-                .into_any_element(),
+            scrolled_part(
+                div()
+                    .id("cards")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(list_card(rows, cx)),
+                &self.scroll,
+            )
+            .into_any_element(),
         ]
     }
 }
