@@ -84,6 +84,13 @@ mod updater {
         bytes: Vec<u8>,
     }
 
+    impl Downloaded {
+        /// The version this file installs.
+        pub fn version(&self) -> &str {
+            &self.update.version
+        }
+    }
+
     /// Where the update file is and where its downloads may come from.
     /// A debug build can be pointed at a test server.
     fn source() -> Result<(Url, String, String), String> {
@@ -161,6 +168,12 @@ mod updater {
 
     /// Never made in this build.
     pub struct Downloaded;
+
+    impl Downloaded {
+        pub fn version(&self) -> &str {
+            ""
+        }
+    }
 
     pub async fn download() -> Result<Downloaded, String> {
         Err(t!("Update checks aren't set up for this build.").to_owned())

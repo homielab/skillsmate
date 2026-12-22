@@ -1025,7 +1025,20 @@ impl Store {
         if !self.can_install || matches!(self.update_step, UpdateStep::Installing) {
             return;
         }
-        let Some(downloaded) = self.downloaded.take() else {
+        // The restart would cut a running skill change in half; its own
+        // message stays up, and the button works again when it is done.
+        if self.toast.as_ref().is_some_and(|t| t.busy) {
+            return;
+        }
+        // A file fetched for an older offer is not the version shown.
+        let ready = self
+            .downloaded
+            .take()
+            .filter(|d| d.version() == self.app_update.version);
+        let Some(downloaded) = ready else {
+            if self.update_step == UpdateStep::Ready {
+                self.update_step = UpdateStep::Idle;
+            }
             self.download_app_update(true, cx);
             return;
         };
@@ -1063,8 +1076,8 @@ impl Store {
             cx,
             |_| async move { self_update::download().await },
             |this, result, cx| match result {
-                // "Later" or "Skip" came first: nothing is kept.
-                Ok(_) if this.app_update.version.is_empty() => {
+                // "Later", "Skip" or a newer offer came first: not kept.
+                Ok(d) if d.version() != this.app_update.version => {
                     this.update_step = UpdateStep::Idle;
                     this.install_when_ready = false;
                 }
