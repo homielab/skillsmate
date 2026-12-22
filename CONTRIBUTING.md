@@ -39,7 +39,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI runs the same checks on Linux, macOS and Windows. For UI changes, add a screenshot to the pull request.
+CI runs the same checks on Linux for every push to main; a release runs the tests on Linux, macOS and Windows. For UI changes, add a screenshot to the pull request.
 
 ## Keeping in step with the skills CLI
 
