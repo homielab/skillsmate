@@ -63,3 +63,22 @@ async fn live_download() {
         .expect("snapshot");
     assert!(files.contains_key("SKILL.md"));
 }
+
+/// Search puts official repos first by matching these two lists.
+#[tokio::test]
+#[ignore = "network"]
+async fn live_search_sources_match_the_official_list() {
+    let official = DirectoryClient::new()
+        .expect("client")
+        .official()
+        .await
+        .expect("official");
+    let hits = skills_core::search::SearchClient::new()
+        .expect("client")
+        .search("react", None)
+        .await
+        .expect("search");
+    let known = hits.iter().filter(|h| official.has_repo(&h.source)).count();
+    println!("{known} of {} results are official", hits.len());
+    assert!(known > 0);
+}
