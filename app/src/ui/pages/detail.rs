@@ -464,32 +464,7 @@ impl Render for DetailPage {
                     .flex_col()
                     .gap_2()
                     .child(small(format!("On skills.sh: {}", d.update_summary), cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .rounded(px(8.))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(p.separator)
-                            .font_family(mono(cx))
-                            .text_size(px(12.))
-                            .children(d.diff.iter().map(|row| {
-                                let (prefix, bg, weight) = match row.kind {
-                                    0 => ("", p.subtle, FontWeight::SEMIBOLD),
-                                    1 => ("+ ", p.add, FontWeight::NORMAL),
-                                    2 => ("− ", p.del, FontWeight::NORMAL),
-                                    4 => ("", transparent_black(), FontWeight::NORMAL),
-                                    _ => ("  ", transparent_black(), FontWeight::NORMAL),
-                                };
-                                div()
-                                    .px_2()
-                                    .bg(bg)
-                                    .font_weight(weight)
-                                    .when(row.kind == 4, |el| el.text_color(p.muted))
-                                    .child(format!("{prefix}{}", row.text))
-                            })),
-                    )
+                    .child(diff_view(&d.diff, cx))
                     .into_any_element(),
                 Tab::Files => div()
                     .flex()

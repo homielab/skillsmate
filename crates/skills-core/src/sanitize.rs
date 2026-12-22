@@ -50,6 +50,26 @@ pub fn sanitize_display(text: &str) -> String {
     out.trim().to_owned()
 }
 
+/// One line of a file, safe to show as it is: indentation stays, tabs become
+/// spaces, characters that hide or reorder text become "�", and it is cut at
+/// `max` characters.
+pub fn visible_line(line: &str, max: usize) -> String {
+    let mut out = String::new();
+    for (n, c) in line.chars().enumerate() {
+        if n == max {
+            out.push('…');
+            break;
+        }
+        match c {
+            '\t' => out.push_str("    "),
+            '\u{200B}' | '\u{2060}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}' => out.push('�'),
+            c if c.is_control() || is_bidi_control(c) => out.push('�'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
@@ -68,6 +88,13 @@ pub fn is_within(base: &Path, path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shown_line_keeps_its_indent_and_reveals_hidden_characters() {
+        assert_eq!(visible_line("\tif x:", 80), "    if x:");
+        assert_eq!(visible_line("a\u{200B}b\u{202E}c\u{1b}", 80), "a�b�c�");
+        assert_eq!(visible_line("abcdef", 3), "abc…");
+    }
 
     #[test]
     fn sanitize_name_matches_cli() {

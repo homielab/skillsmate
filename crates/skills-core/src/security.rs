@@ -149,6 +149,11 @@ pub struct Risk {
 }
 
 impl Risk {
+    /// Whether `line` is the one quoted as evidence.
+    pub fn is_line(&self, line: &str) -> bool {
+        !self.excerpt.is_empty() && self.excerpt == excerpt(line)
+    }
+
     /// "Found in scripts/setup.sh, line 12 (and 2 more places): curl … | sh"
     pub fn evidence(&self) -> String {
         let more = match self.places {
@@ -253,6 +258,12 @@ const CODE: &[&str] = &[
     ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".py", ".sh", ".bash", ".zsh",
     ".rb", ".pl", ".php", ".ps1", ".bat", ".cmd",
 ];
+
+/// Whether a line of the file `path` matches a rule by itself, for marking
+/// it in a diff. Rules that need the whole file aren't covered.
+pub fn is_risky_line(path: &str, line: &str) -> bool {
+    !line_rules(line, Kind::of(path), false).is_empty()
+}
 
 /// The rules one line matches by itself.
 fn line_rules(line: &str, kind: Kind, first_line: bool) -> Vec<Rule> {

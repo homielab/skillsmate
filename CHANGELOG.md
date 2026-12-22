@@ -4,6 +4,7 @@
 
 ### Added
 - The security scan now catches hidden code that unpacks itself, skills that order your agent to run something at install, and bundled `node_modules` folders.
+- See every changed line before you confirm an update, with the risky ones marked.
 - Check a repo's skills in CI with `skillsmate-check`: it runs the local security scan without a window or network and fails on serious findings.
 - Install a skill into one of your projects instead of globally, and update or remove project skills from the Projects page, with a backup and Undo for every change.
 - Update all skills with a new version on skills.sh in one step, or select several skills on Installed (shift-click for a range) to update or remove them together. One Undo restores the whole batch, and a skill that fails doesn't stop the others.

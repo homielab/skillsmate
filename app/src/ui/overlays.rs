@@ -160,7 +160,7 @@ pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> 
             .child(
                 div()
                     .id("dialog")
-                    .w(px(440.))
+                    .w(px(if confirm.diff.is_empty() { 440. } else { 760. }))
                     .max_w(relative(0.9))
                     .flex()
                     .flex_col()
@@ -181,11 +181,20 @@ pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> 
                     .child(
                         div()
                             .id("dialog-message")
-                            .max_h(px(380.))
+                            .max_h(px(if confirm.diff.is_empty() { 380. } else { 200. }))
                             .overflow_y_scroll()
                             .text_color(p.body)
                             .child(confirm.message.clone()),
                     )
+                    .when(!confirm.diff.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .id("dialog-diff")
+                                .max_h(px(320.))
+                                .overflow_y_scroll()
+                                .child(diff_view(&confirm.diff, cx)),
+                        )
+                    })
                     .when(!confirm.places.is_empty(), |el| {
                         let chosen = store.read(cx).place;
                         el.child(

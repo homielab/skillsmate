@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::store::Store;
 use super::theme::{pal, GAP, PAD, RADIUS, TITLEBAR};
+use crate::data::detail::DiffRow;
 use crate::data::explore::SkillCard;
 use crate::data::library::{Bar, SkillLinks};
 
@@ -716,6 +717,39 @@ pub fn toolbar(children: Vec<AnyElement>) -> Div {
         .gap(px(GAP))
         .mb(px(GAP))
         .children(children)
+}
+
+// ------------------------------------------------------------------ diff
+
+/// The lines of a diff. An added line the security scan flags gets a mark.
+pub fn diff_view(rows: &[DiffRow], cx: &App) -> Div {
+    let p = pal(cx);
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(p.separator)
+        .font_family(mono(cx))
+        .text_size(px(12.))
+        .children(rows.iter().map(|row| {
+            let (prefix, bg, weight) = match row.kind {
+                _ if row.risky => ("+ ", p.warn.opacity(0.35), FontWeight::SEMIBOLD),
+                0 => ("", p.subtle, FontWeight::SEMIBOLD),
+                1 => ("+ ", p.add, FontWeight::NORMAL),
+                2 => ("− ", p.del, FontWeight::NORMAL),
+                4 => ("", transparent_black(), FontWeight::NORMAL),
+                _ => ("  ", transparent_black(), FontWeight::NORMAL),
+            };
+            let mark = if row.risky { "  ‹ read this" } else { "" };
+            div()
+                .px_2()
+                .bg(bg)
+                .font_weight(weight)
+                .when(row.kind == 4, |el| el.text_color(p.muted))
+                .child(format!("{prefix}{}{mark}", row.text))
+        }))
 }
 
 // ------------------------------------------------------------ skill card

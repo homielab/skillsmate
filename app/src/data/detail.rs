@@ -1,10 +1,12 @@
 //! The skill detail view.
 
 use skills_core::directory::{to_skill_slug, SITE_BASE};
-use skills_core::files::{read_skill_files, DiffLineKind};
+use skills_core::files::{read_skill_files, DiffLineKind, FileDiff};
 use skills_core::health::{pretty_path, round_k, SkillProfile};
 use skills_core::markdown::{blocks, BlockKind};
+use skills_core::sanitize::visible_line;
 use skills_core::scan::{InstalledSkill, LinkKind};
+use skills_core::security::{is_risky_line, Risk};
 use skills_core::stats::{format_bytes, relative_date, today, SkillFacts};
 use skills_core::Scope;
 
@@ -42,10 +44,45 @@ pub struct AgentUse {
     pub removable: bool,
 }
 
+#[derive(Debug, Clone)]
 pub struct DiffRow {
     /// 0 file header, 1 added, 2 removed, 3 context, 4 note
     pub kind: u8,
     pub text: String,
+    /// An added line the local security scan flags.
+    pub risky: bool,
+}
+
+/// The longest line shown of a file or a diff.
+pub const MAX_LINE_CHARS: usize = 400;
+
+/// A diff as rows to show. `found` is what the scan says about the new
+/// version, for the rules that look at a whole file.
+pub fn diff_rows(diff: &FileDiff, found: &[Risk]) -> Vec<DiffRow> {
+    let mut path = "";
+    diff.lines
+        .iter()
+        .map(|l| {
+            if l.kind == DiffLineKind::File {
+                // "scripts/run.sh (modified)"
+                path = l.text.rsplit_once(" (").map_or("", |(p, _)| p);
+            }
+            let risky = l.kind == DiffLineKind::Added
+                && (is_risky_line(path, &l.text)
+                    || found.iter().any(|r| r.file == path && r.is_line(&l.text)));
+            DiffRow {
+                kind: match l.kind {
+                    DiffLineKind::File => 0,
+                    DiffLineKind::Added => 1,
+                    DiffLineKind::Removed => 2,
+                    DiffLineKind::Context => 3,
+                    DiffLineKind::Note => 4,
+                },
+                text: visible_line(&l.text, MAX_LINE_CHARS),
+                risky,
+            }
+        })
+        .collect()
 }
 
 pub struct MdBlock {
@@ -118,21 +155,7 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
             } else {
                 u.diff.summary()
             },
-            diff: u
-                .diff
-                .lines
-                .iter()
-                .map(|l| DiffRow {
-                    kind: match l.kind {
-                        DiffLineKind::File => 0,
-                        DiffLineKind::Added => 1,
-                        DiffLineKind::Removed => 2,
-                        DiffLineKind::Context => 3,
-                        DiffLineKind::Note => 4,
-                    },
-                    text: l.text.clone(),
-                })
-                .collect(),
+            diff: diff_rows(&u.diff, &[]),
         });
         Input {
             env: env.clone(),
