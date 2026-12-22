@@ -34,6 +34,7 @@ fn page_icon(page: Page) -> Ic {
         Page::Agents => Ic::Bot,
         Page::Groups => Ic::Layers,
         Page::Backups => Ic::Archive,
+        Page::About => Ic::Info,
     }
 }
 
@@ -97,9 +98,7 @@ impl Shell {
             s.refresh(cx);
             s.watch(cx);
             s.start_auto_check(cx);
-            if s.boot.can_check_app_update {
-                s.check_app(false, cx);
-            }
+            s.start_about(cx);
             // Debug builds: `SKILLSMATE_OPEN=<page>` or `skill:<name>` opens
             // it at start, for checking a page without clicking to it.
             #[cfg(debug_assertions)]

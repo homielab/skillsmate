@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- About (under Setup): the version, what is new in it, and links to check for updates, star the project, send feedback, share, donate and see more HomieLab apps. After an update that brings something new, About carries a "New" mark until you open it.
+- The check for a new SkillsMate at start runs at most once a day and can be turned off on About (downloaded builds; the App Store updates its own).
 - Skill details has an Open folder button at the top.
 - Every list of skills shows each skill's folder: Installed, Projects, Plugins and Visibility.
 - Select all and Deselect all on every list you tick: Installed (beside the filters, for what they show), the skills found by Install from… and the skills of a group.

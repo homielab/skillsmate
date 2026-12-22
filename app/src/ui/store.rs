@@ -11,6 +11,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::data::about::{self, Act, WhatsNew};
 use crate::data::actions::{self, Confirm};
 use crate::data::app::{self, AppUpdate, Bootstrap};
 use crate::data::audits::{self, AuditsView};
@@ -41,6 +42,7 @@ pub enum Page {
     Agents,
     Groups,
     Backups,
+    About,
 }
 
 pub const NAV: &[(&str, &[(Page, &str)])] = &[
@@ -70,6 +72,7 @@ pub const NAV: &[(&str, &[(Page, &str)])] = &[
             (Page::Agents, "Agents"),
             (Page::Groups, "Groups"),
             (Page::Backups, "Backups"),
+            (Page::About, "About"),
         ],
     ),
 ];
@@ -157,6 +160,9 @@ pub struct Store {
 
     pub app_update: AppUpdate,
     pub checking_app: bool,
+    /// The app checks for its own new version at start.
+    pub app_check: bool,
+    pub whats_new: WhatsNew,
 }
 
 impl Store {
@@ -194,6 +200,8 @@ impl Store {
             looking: false,
             app_update: AppUpdate::default(),
             checking_app: false,
+            app_check: true,
+            whats_new: WhatsNew::default(),
         }
     }
 
@@ -439,6 +447,9 @@ impl Store {
         self.preview = None;
         self.editing = false;
         self.page = page;
+        if page == Page::About {
+            self.see_whats_new(cx);
+        }
         cx.notify();
     }
 
@@ -966,8 +977,95 @@ impl Store {
         );
     }
 
+    // ------------------------------------------------------------ about
+
+    /// At start: what is new since the user last looked, and the app's own
+    /// update check when it is due.
+    pub fn start_about(&mut self, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            |s| async move { about::whats_new(&s).await },
+            |this, result, cx| {
+                this.whats_new = result.unwrap_or_default();
+                if this.page == Page::About {
+                    this.see_whats_new(cx);
+                }
+            },
+        );
+        self.spawn(
+            cx,
+            |s| async move { about::start_app_check(&s).await },
+            |this, result, cx| {
+                let check = result.unwrap_or_default();
+                this.app_check = check.on;
+                if check.due && this.boot.can_check_app_update {
+                    this.check_app(false, cx);
+                }
+            },
+        );
+    }
+
+    /// The About page was opened: its What's New badge goes.
+    fn see_whats_new(&mut self, cx: &mut Context<Self>) {
+        if !self.whats_new.unseen {
+            return;
+        }
+        self.whats_new.unseen = false;
+        self.spawn(
+            cx,
+            |s| async move { about::mark_seen(&s).await },
+            |_, _, _| {},
+        );
+    }
+
+    pub fn set_app_check(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            move |s| async move { about::set_app_check(&s, on).await },
+            |this, result, cx| match result {
+                Ok(on) => this.app_check = on,
+                Err(e) => this.error(e, cx),
+            },
+        );
+    }
+
+    /// A row of the About page. Its links are the app's own, fixed ones.
+    pub fn about(&mut self, act: Act, cx: &mut Context<Self>) {
+        match act {
+            Act::CheckUpdate => self.check_app(true, cx),
+            Act::Share => {
+                cx.write_to_clipboard(ClipboardItem::new_string(about::share_text()));
+                self.notify("Copied. Paste it wherever you want to share it.", cx);
+            }
+            _ => {
+                let Some(url) = about::url(act) else { return };
+                cx.open_url(&url);
+                if act == Act::Feedback {
+                    // For when no mail app is set up.
+                    cx.write_to_clipboard(ClipboardItem::new_string(about::FEEDBACK.to_owned()));
+                    self.notify(format!("{} copied.", about::FEEDBACK), cx);
+                }
+            }
+        }
+    }
+
+    pub fn open_changelog(&mut self, cx: &mut Context<Self>) {
+        cx.open_url(&about::changelog_url());
+    }
+
+    pub fn copy_version(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+            "SkillsMate {}",
+            about::VERSION
+        )));
+        self.notify("Version copied.", cx);
+    }
+
     /// Sidebar badge of a page, "" for none.
     pub fn badge(&self, page: Page) -> String {
+        if page == Page::About {
+            return if self.whats_new.unseen { "New" } else { "" }.to_owned();
+        }
         let Some(lib) = &self.library else {
             return String::new();
         };

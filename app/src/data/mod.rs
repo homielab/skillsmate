@@ -1,6 +1,7 @@
 //! Everything the window shows, built from `skills-core` results. Every
 //! string, count and label is made here, so the views never re-derive them.
 
+pub mod about;
 pub mod actions;
 pub mod app;
 pub mod audits;

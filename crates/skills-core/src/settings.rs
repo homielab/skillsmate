@@ -20,6 +20,12 @@ pub struct Settings {
     pub check_updates_at_start: bool,
     /// Unix time of the last check at start.
     pub last_update_check: Option<u64>,
+    /// The user turned off the check for a new version of the app at start.
+    pub app_update_check_off: bool,
+    /// Unix time of the last check for a new version of the app at start.
+    pub last_app_update_check: Option<u64>,
+    /// The version whose What's New the user has seen. `None` on a new setup.
+    pub last_seen_whats_new: Option<String>,
 }
 
 impl Settings {
@@ -52,6 +58,17 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// Whether the check for a new version of the app should run at `now`:
+    /// not turned off, and not run in the last day.
+    pub fn app_update_check_due(&self, now: u64) -> bool {
+        !self.app_update_check_off
+            && self
+                .last_app_update_check
+                .is_none_or(|last| last > now || now - last >= CHECK_EVERY_SECS)
+    }
+}
+
 pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -68,6 +85,15 @@ mod tests {
         let now = 1_800_000_000;
         let mut s = Settings::default();
         assert!(!s.check_updates_at_start);
+        // The app's own check is on until turned off, once a day.
+        assert!(s.app_update_check_due(now));
+        s.last_app_update_check = Some(now - 60);
+        assert!(!s.app_update_check_due(now));
+        s.last_app_update_check = Some(now - CHECK_EVERY_SECS);
+        assert!(s.app_update_check_due(now));
+        s.app_update_check_off = true;
+        assert!(!s.app_update_check_due(now));
+        s.app_update_check_off = false;
         assert!(!s.update_check_due(now));
 
         s.check_updates_at_start = true;
@@ -91,6 +117,7 @@ mod tests {
         let saved = Settings {
             check_updates_at_start: true,
             last_update_check: Some(42),
+            ..Settings::default()
         };
         saved.save(&env).expect("save");
         assert_eq!(Settings::load(&env), saved);

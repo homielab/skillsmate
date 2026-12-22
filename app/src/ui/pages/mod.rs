@@ -1,5 +1,6 @@
 //! One view per sidebar page, plus the skill detail view.
 
+mod about;
 mod agents;
 mod audits;
 mod backups;
@@ -49,6 +50,7 @@ pub fn make(page: Page, store: &Entity<Store>, window: &mut Window, cx: &mut App
             .into(),
         Page::Groups => cx.new(|cx| bundles::BundlesPage::new(store, cx)).into(),
         Page::Backups => cx.new(|cx| backups::BackupsPage::new(store, cx)).into(),
+        Page::About => cx.new(|cx| about::AboutPage::new(store, cx)).into(),
     }
 }
 
