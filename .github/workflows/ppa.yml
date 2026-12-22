@@ -3,7 +3,8 @@ name: PPA
 # Uploads a release to the Launchpad PPA (ppa:homielab/skillsmate), signed
 # with HomieLab's Launchpad key. The Release workflow calls it after it has
 # published the tag; by hand for a release that is already out:
-#   gh workflow run ppa.yml -f tag=v0.5.1
+#   gh workflow run ppa.yml -f tag=v0.6.0
+# (from v0.6.0 on: older tags have no debian/ folder)
 # Skipped until the PPA_GPG_PRIVATE_KEY and PPA_GPG_PASSPHRASE secrets are set.
 on:
   workflow_call:
@@ -11,10 +12,15 @@ on:
       tag:
         type: string
         required: true
+    secrets:
+      PPA_GPG_PRIVATE_KEY:
+        required: false
+      PPA_GPG_PASSPHRASE:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
-        description: "Released tag to upload (e.g. v0.5.1)"
+        description: "Released tag to upload (e.g. v0.6.0)"
         required: true
 
 permissions:
@@ -72,6 +78,7 @@ jobs:
       - name: Import the signing key
         if: steps.gate.outputs.on == 'true'
         run: |
+          umask 077
           printf '%s\n' "$PPA_GPG_PRIVATE_KEY" | gpg --batch --import
           printf '%s' "$PPA_GPG_PASSPHRASE" > "$RUNNER_TEMP/gpg-pass"
           # debsign calls this instead of gpg, so the passphrase never needs a prompt
@@ -83,7 +90,7 @@ jobs:
       - name: Check every series is open on Launchpad
         if: steps.gate.outputs.on == 'true'
         run: |
-          curl -fsS "https://api.launchpad.net/devel/ubuntu/series" | python3 -c '
+          curl -fsS "https://api.launchpad.net/devel/ubuntu/series?ws.size=300" | python3 -c '
           import json, os, sys
           series = {e["name"]: e for e in json.load(sys.stdin)["entries"]}
           wanted = os.environ["SERIES"].split()
