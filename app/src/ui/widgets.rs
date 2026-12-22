@@ -417,6 +417,16 @@ pub fn body(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_color(pal(cx).body).child(text.into())
 }
 
+/// The folder of a skill in a list row.
+pub fn path_line(path: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(hint_icon(Ic::Folder, cx).flex_none())
+        .child(small(path, cx).font_family(mono(cx)).ellipsis().min_w_0())
+}
+
 /// One line, cut with "…".
 pub trait Ellipsis: Styled + Sized {
     fn ellipsis(self) -> Self {

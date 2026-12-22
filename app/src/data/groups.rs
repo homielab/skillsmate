@@ -28,6 +28,9 @@ pub struct GroupSkill {
     pub description: String,
     /// Who loads it, "" when the group already says so.
     pub note: String,
+    /// Its folder: inside the group's own folder when it is there, else
+    /// from the home folder (`~`).
+    pub path: String,
     pub tokens: String,
     /// Set when the user can change how Claude Code lists this skill.
     pub control: Option<Control>,
@@ -286,12 +289,23 @@ fn join_note(parts: &[&str]) -> String {
         .join(" · ")
 }
 
-fn skill_row(meta: &SkillMeta, note: String) -> (usize, GroupSkill) {
+fn skill_row(
+    env: &Env,
+    meta: &SkillMeta,
+    dir: &std::path::Path,
+    base: &std::path::Path,
+    note: String,
+) -> (usize, GroupSkill) {
     let tokens = startup_tokens(meta);
     let row = GroupSkill {
         name: meta.display_name(),
         description: meta.description.clone(),
         note,
+        // The group's head already shows where the group is.
+        path: match dir.strip_prefix(base) {
+            Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
+            _ => pretty_path(dir, env.home()),
+        },
         tokens: format!("~{} tokens", round_k(tokens)),
         control: None,
         project: None,
@@ -377,7 +391,13 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
             } else {
                 agents.as_str()
             };
-            let (tokens, mut row) = skill_row(&s.meta, join_note(&[agents, &usage]));
+            let (tokens, mut row) = skill_row(
+                env,
+                &s.meta,
+                s.primary_path(),
+                &project.dir,
+                join_note(&[agents, &usage]),
+            );
             total += tokens;
             let updatable = lock
                 .as_ref()
@@ -563,12 +583,12 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
             if hidden {
                 // Not in any session's listing, so it costs nothing there.
                 let note = "Not listed: another plugin with this name comes first".to_owned();
-                let (_, mut row) = skill_row(&s.meta, note);
+                let (_, mut row) = skill_row(env, &s.meta, &s.path, &plugin.path, note);
                 row.tokens = String::new();
                 return row;
             }
             let usage = used.note(&format!("{}:{}", plugin.name, s.meta.name));
-            let (tokens, row) = skill_row(&s.meta, usage);
+            let (tokens, row) = skill_row(env, &s.meta, &s.path, &plugin.path, usage);
             total += tokens;
             listed += 1;
             row
@@ -687,6 +707,7 @@ pub const CLAUDE_CODE: &str = "claude-code";
 struct Listed<'a> {
     pub name: String,
     pub meta: &'a SkillMeta,
+    pub dir: &'a std::path::Path,
     pub origin: String,
     pub from_plugin: bool,
 }
@@ -698,6 +719,7 @@ fn claude_skills<'a>(skills: &'a [InstalledSkill], origin: &str) -> Vec<Listed<'
         .map(|s| Listed {
             name: s.meta.name.clone(),
             meta: &s.meta,
+            dir: s.primary_path(),
             origin: origin.to_owned(),
             from_plugin: false,
         })
@@ -708,6 +730,7 @@ fn plugin_skills<'a>(plugin: &'a Plugin) -> impl Iterator<Item = Listed<'a>> {
     plugin.skills.iter().map(|s| Listed {
         name: format!("{}:{}", plugin.name, s.meta.name),
         meta: &s.meta,
+        dir: &s.path,
         origin: format!("Plugin {}", plugin.name),
         from_plugin: true,
     })
@@ -740,6 +763,7 @@ fn listing(
     let mut over = 0;
     if !base.is_empty() {
         let (is_over, group) = listing_group(
+            env,
             "Outside a project".to_owned(),
             "Global skills and plugins enabled everywhere".to_owned(),
             GLOBAL_SCOPE.to_owned(),
@@ -769,6 +793,7 @@ fn listing(
             .map(|l| Listed {
                 name: l.name.clone(),
                 meta: l.meta,
+                dir: l.dir,
                 origin: l.origin.clone(),
                 from_plugin: l.from_plugin,
             })
@@ -781,6 +806,7 @@ fn listing(
         add_plugin_skills(&mut all, own_plugins.into_iter());
 
         Some(listing_group(
+            env,
             folder_name(&project.dir),
             pretty_path(&project.dir, env.home()),
             project.dir.display().to_string(),
@@ -830,6 +856,7 @@ fn chars(n: usize) -> String {
 }
 
 fn listing_group(
+    env: &Env,
     title: String,
     place: String,
     scope: String,
@@ -946,6 +973,7 @@ fn listing_group(
                     &format!("{}{state}", source.origin),
                     &used.note(&entry.name),
                 ]),
+                path: pretty_path(source.dir, env.home()),
                 tokens: match entry.shown {
                     Shown::Hidden => "not listed".to_owned(),
                     _ => chars(entry.chars),

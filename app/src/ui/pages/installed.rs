@@ -632,7 +632,8 @@ impl InstalledPage {
                             cx,
                         )
                         .ellipsis(),
-                    ),
+                    )
+                    .child(path_line(row.path.clone(), cx)),
             )
             .child(
                 div()

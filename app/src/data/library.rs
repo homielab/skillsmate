@@ -62,6 +62,8 @@ pub struct SkillRow {
     pub name: String,
     pub description: String,
     pub agents: String,
+    /// Its folder, with `~` for the home folder.
+    pub path: String,
     pub source: String,
     pub meta: String,
     /// "Update available" etc., "" when unknown or up to date.
@@ -591,6 +593,7 @@ fn scan(env: &Env) -> LibraryState {
                 name: skill.meta.display_name(),
                 description: skill.meta.description.clone(),
                 agents,
+                path: health::pretty_path(skill.primary_path(), env.home()),
                 source: f.source.clone().unwrap_or_else(|| "Local".into()),
                 meta: format!("{}{updated}", format_bytes(f.size_bytes)),
                 update: String::new(),
@@ -1107,6 +1110,7 @@ mod tests {
             name: key.to_owned(),
             description: format!("About {key}"),
             agents: "Claude Code".to_owned(),
+            path: String::new(),
             source: if managed { "acme/skills" } else { "Local" }.to_owned(),
             meta: String::new(),
             update: update.to_owned(),

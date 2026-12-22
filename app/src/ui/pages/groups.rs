@@ -265,6 +265,9 @@ impl GroupsPage {
                     )
                     .when(!s.note.is_empty(), |el| {
                         el.child(small(s.note.clone(), cx).ellipsis())
+                    })
+                    .when(!s.path.is_empty(), |el| {
+                        el.child(path_line(s.path.clone(), cx))
                     }),
             )
             .child(
