@@ -134,15 +134,18 @@ fn results(st: &State, query: &str, hits: Vec<SearchHit>) -> CardList {
     let status = if rows.is_empty() {
         t!("No skills match \"{}\".", query)
     } else {
-        t!(
-            "{}{} · install counts are reported to skills.sh and not verified",
-            plural(rows.len(), "result", "results"),
-            if rows.iter().any(|r| r.official) {
-                ", official first"
-            } else {
-                ""
-            }
-        )
+        let found = plural(rows.len(), "result", "results");
+        if rows.iter().any(|r| r.official) {
+            t!(
+                "{}, official first · install counts are reported to skills.sh and not verified",
+                found
+            )
+        } else {
+            t!(
+                "{} · install counts are reported to skills.sh and not verified",
+                found
+            )
+        }
     };
     CardList { rows, status }
 }
@@ -263,7 +266,7 @@ pub async fn official(
                 installed: if mine == 0 {
                     String::new()
                 } else {
-                    format!("{mine} installed")
+                    t!("{} installed", mine)
                 },
                 url: format!("{SITE_BASE}/{}", o.owner),
             }

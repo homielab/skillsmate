@@ -104,7 +104,7 @@ impl Render for BackupsPage {
         });
         let ages = AGES
             .iter()
-            .map(|d| (*d, SharedString::from(format!("{d} days")), None))
+            .map(|d| (*d, SharedString::from(t!("{} days", d)), None))
             .collect();
         let page = div()
             .size_full()

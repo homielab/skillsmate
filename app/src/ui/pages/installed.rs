@@ -859,9 +859,7 @@ impl Render for InstalledPage {
             // Beside the filters: what they show is what Select all takes.
             tools.push(div().flex_1().into_any_element());
             if !self.selected.is_empty() {
-                tools.push(
-                    small(format!("{} selected", self.selected.len()), cx).into_any_element(),
-                );
+                tools.push(small(t!("{} selected", self.selected.len()), cx).into_any_element());
             }
             tools.extend(select_buttons(
                 "select-shown",

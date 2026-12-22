@@ -3,6 +3,7 @@
 use skills_core::directory::{to_skill_slug, SITE_BASE};
 use skills_core::files::{read_skill_files, DiffLineKind, FileDiff};
 use skills_core::health::{pretty_path, round_k, SkillProfile};
+use skills_core::manage::UpdateState;
 use skills_core::markdown::{blocks, BlockKind};
 use skills_core::sanitize::visible_line;
 use skills_core::scan::{InstalledSkill, LinkKind};
@@ -30,6 +31,7 @@ struct Input {
 
 /// The update check result as the detail view shows it.
 struct UpdateView {
+    pub state: UpdateState,
     pub label: String,
     pub kind: u8,
     pub summary: String,
@@ -135,6 +137,8 @@ pub struct Detail {
     pub active_tokens: String,
     pub startup_tokens: String,
     pub update_label: String,
+    /// A newer version is published and this copy is as installed.
+    pub update_available: bool,
     pub update_summary: String,
     pub can_update: bool,
     /// Installed from skills.sh, so its published copy can go into a project.
@@ -172,6 +176,7 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
             .map(|(i, f)| FindingRow::new(i, f, String::new()))
             .collect();
         let update = st.updates.results.get(&key).map(|u| UpdateView {
+            state: u.state,
             label: crate::i18n::tr(u.state.label()).to_owned(),
             kind: u.kind(),
             summary: if u.diff.is_empty() {
@@ -245,9 +250,12 @@ fn build(input: Input) -> Detail {
     };
 
     let today = Today::now();
+    let update_available = update
+        .as_ref()
+        .is_some_and(|u| u.state == UpdateState::UpdateAvailable);
     let (update_label, _, update_summary, diff, can_update) = match update {
         Some(u) => {
-            let can = u.label != t!("Up to date");
+            let can = u.state != UpdateState::UpToDate;
             (u.label, u.kind, u.summary, u.diff, can)
         }
         None => {
@@ -296,6 +304,7 @@ fn build(input: Input) -> Detail {
         active_tokens: format!("~{}", round_k(profile.body_tokens)),
         startup_tokens: format!("~{}", round_k(profile.startup_tokens)),
         update_label,
+        update_available,
         update_summary,
         can_update,
         can_add_to_project: facts

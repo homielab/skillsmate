@@ -402,4 +402,56 @@ mod tests {
             assert!(known.contains(en.as_str()), "no longer used: {en}");
         }
     }
+
+    /// The texts the core hands over in English, which `data` translates
+    /// where it shows them: each has its Vietnamese, and each line under
+    /// `# skills-core` is still a text of the core word for word, so a
+    /// reworded one can't quietly stay English.
+    #[test]
+    fn core_texts_have_their_vietnamese() {
+        use skills_core::manage::UpdateState;
+        use skills_core::security::Rule;
+
+        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/skills-core/src");
+        let mut files = Vec::new();
+        sources(&core, &mut files);
+        assert!(files.len() > 5, "the core's sources weren't read");
+
+        let mut texts: Vec<String> = Vec::new();
+        for rule in Rule::ALL {
+            texts.push(rule.title().to_owned());
+            texts.push(rule.why().to_owned());
+        }
+        texts.extend(UpdateState::ALL.iter().map(|s| s.label().to_owned()));
+        // Health's fixed titles and reasons: a text alone on its line.
+        let health = std::fs::read_to_string(core.join("health.rs")).unwrap_or_default();
+        let code = health.split("#[cfg(test)]").next().unwrap_or("");
+        for line in code.lines().map(str::trim) {
+            let Some(text) = literal(line) else { continue };
+            let after = &line[text_len(line)..];
+            let whole = matches!(after, ".into()," | ".to_owned(),");
+            if whole && !text.contains('{') && text.contains(' ') {
+                texts.push(text);
+            }
+        }
+        assert!(texts.len() > 30, "the core's texts weren't found");
+        let missing: Vec<String> = texts
+            .into_iter()
+            .filter(|t| !vi().contains_key(t))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add to app/lang/vi.txt under # skills-core:\n\n{}\n",
+            missing.join("\n\n")
+        );
+
+        let section = VI.split("# skills-core").nth(1).unwrap_or("");
+        for (en, _) in parse(Box::leak(section.to_owned().into_boxed_str())) {
+            let quoted = format!("\"{}\"", en.replace('"', "\\\""));
+            assert!(
+                files.iter().any(|f| f.contains(&quoted)),
+                "no longer a text of skills-core: {en}"
+            );
+        }
+    }
 }

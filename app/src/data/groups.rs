@@ -179,8 +179,11 @@ pub fn usage_note(usage: &Usage, name: &str, today: Today, claude: bool, codex: 
         .filter_map(|(who, u)| u.filter(|u| u.count > 0).map(|u| (*who, u)))
         .collect();
     if used.is_empty() {
-        let who: Vec<&str> = agents.iter().map(|(who, _)| *who).collect();
-        return t!("never used by {}", who.join(" or "));
+        return match agents.as_slice() {
+            [(one, _)] => t!("never used by {}", one),
+            [(one, _), (other, _), ..] => t!("never used by {} or {}", one, other),
+            [] => String::new(),
+        };
     }
     let total: u64 = used.iter().map(|(_, u)| u.count).sum();
     let times = plural(
@@ -190,7 +193,7 @@ pub fn usage_note(usage: &Usage, name: &str, today: Today, claude: bool, codex: 
     );
     let split = match (agents.len(), used.as_slice()) {
         (1, _) => String::new(),
-        (_, [(who, _)]) => format!(" by {who}"),
+        (_, [(who, _)]) => t!(" by {}", who),
         (_, many) => {
             let parts: Vec<String> = many
                 .iter()
@@ -566,7 +569,7 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
         status.push(t!("No enabled Claude Code plugin has skills").to_owned());
     }
     if disabled > 0 {
-        status.push(format!("{disabled} disabled"));
+        status.push(t!("{} disabled", disabled));
     }
     GroupList {
         groups: groups.into_iter().map(|(.., g)| g).collect(),
@@ -856,7 +859,7 @@ fn short_list(names: &[&str]) -> String {
 }
 
 fn chars(n: usize) -> String {
-    format!("{} characters", format_count(n as u64))
+    t!("{} characters", format_count(n as u64))
 }
 
 fn listing_group(
@@ -884,7 +887,7 @@ fn listing_group(
         let large = settings.budget_chars(1_000_000);
         let fits_large = result.wanted_chars <= large;
         problems.push(t!("Over budget by {}: Claude Code drops the descriptions of at least {}, the ones you invoke least, and can no longer match them to what you ask.{}", chars(result.over_by()), plural(result.min_dropped, "skill", "skills"), if fits_large && large > result.budget_chars {
-                format!(" A 1M-token model has room for {}, so it fits there.", chars(large))
+                t!(" A 1M-token model has room for {}, so it fits there.", chars(large))
             } else {
                 String::new()
             }));

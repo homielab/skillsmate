@@ -196,7 +196,7 @@ impl Filter {
 /// What the Unused lately filter found, and what it can't know.
 pub fn unused_note(rows: &[SkillRow]) -> String {
     let tokens: usize = rows.iter().map(|r| r.startup_tokens).sum();
-    t!("Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.", if rows.len() == 1 { "this skill" } else { "these skills" }, groups::UNUSED_DAYS, round_k(tokens))
+    t!("Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.", if rows.len() == 1 { t!("this skill") } else { t!("these skills") }, groups::UNUSED_DAYS, round_k(tokens))
 }
 
 /// The day a skill was installed: from the lockfile, else when its SKILL.md
@@ -254,6 +254,17 @@ pub struct RecentRow {
 pub struct Attention {
     pub text: String,
     pub kind: u8,
+    /// Which line it is, for the code that replaces or drops it later.
+    pub topic: Topic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    /// "No problems found": dropped once anything is wrong.
+    AllClear,
+    /// The result of the last security audit.
+    Audit,
+    Other,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -386,6 +397,7 @@ pub fn library_view(st: &State) -> LibraryView {
                     plural(available, "update", "updates")
                 ),
                 kind: 1,
+                topic: Topic::Other,
             },
         );
     }
@@ -527,6 +539,7 @@ fn scan(env: &Env) -> LibraryState {
             Some(Attention {
                 text: t!("Your skills lockfile is from an older skills CLI (v{}), so update history isn't available. SkillsMate leaves it untouched.", version),
                 kind: 1,
+                topic: Topic::Other,
             }),
         ),
         Ok(LockState::Newer { version, lock }) => (
@@ -534,6 +547,7 @@ fn scan(env: &Env) -> LibraryState {
             Some(Attention {
                 text: t!("Your skills lockfile is from a newer skills CLI (v{}). SkillsMate reads it but won't change it; update SkillsMate to manage it again.", version),
                 kind: 1,
+                topic: Topic::Other,
             }),
         ),
         Err(e) => (
@@ -541,6 +555,7 @@ fn scan(env: &Env) -> LibraryState {
             Some(Attention {
                 text: t!("Couldn't read the skills lockfile: {}", e),
                 kind: 2,
+                topic: Topic::Other,
             }),
         ),
     };
@@ -695,12 +710,13 @@ fn scan(env: &Env) -> LibraryState {
     }
     health_attention(&mut overview.attention, &health);
     if listing.badge() > 0 {
-        overview.attention.retain(|a| a.text != tr(NO_PROBLEMS));
+        overview.attention.retain(|a| a.topic != Topic::AllClear);
         overview.attention.insert(
             0,
             Attention {
                 text: t!("Claude Code's skill listing is over budget in {}, so it stops seeing some skill descriptions. See Visibility.", plural(listing.badge(), "place", "places")),
                 kind: 1,
+                topic: Topic::Other,
             },
         );
     }
@@ -727,22 +743,21 @@ fn scan(env: &Env) -> LibraryState {
 fn health_attention(attention: &mut Vec<Attention>, health: &HealthReport) {
     let problems = health.count(Severity::Problem);
     let warnings = health.count(Severity::Warning);
-    let mut parts = Vec::new();
-    if problems > 0 {
-        parts.push(plural(problems, "problem", "problems"));
-    }
-    if warnings > 0 {
-        parts.push(plural(warnings, "warning", "warnings"));
-    }
-    if parts.is_empty() {
-        return;
-    }
-    attention.retain(|a| a.text != tr(NO_PROBLEMS));
+    let found_problems = plural(problems, "problem", "problems");
+    let found_warnings = plural(warnings, "warning", "warnings");
+    let text = match (problems > 0, warnings > 0) {
+        (true, true) => t!("Health found {} and {}.", found_problems, found_warnings),
+        (true, false) => t!("Health found {}.", found_problems),
+        (false, true) => t!("Health found {}.", found_warnings),
+        (false, false) => return,
+    };
+    attention.retain(|a| a.topic != Topic::AllClear);
     attention.insert(
         0,
         Attention {
-            text: t!("Health found {}.", parts.join(" and ")),
+            text,
             kind: if problems > 0 { 2 } else { 1 },
+            topic: Topic::Other,
         },
     );
 }
@@ -883,7 +898,11 @@ fn overview(s: &Summary, today: Today, lock_note: Option<Attention>, startup: us
 }
 
 fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
-    let row = |text: String, kind: u8| Attention { text, kind };
+    let row = |text: String, kind: u8| Attention {
+        text,
+        kind,
+        topic: Topic::Other,
+    };
     let mut rows: Vec<Attention> = Vec::new();
     if s.detected_agents == 0 {
         rows.push(row(
@@ -913,7 +932,14 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
         rows.push(note);
     }
     if !rows.iter().any(|r| r.kind == 1 || r.kind == 2) {
-        rows.insert(0, row(tr(NO_PROBLEMS).into(), 0));
+        rows.insert(
+            0,
+            Attention {
+                text: tr(NO_PROBLEMS).into(),
+                kind: 0,
+                topic: Topic::AllClear,
+            },
+        );
     }
     if s.unmanaged > 0 {
         rows.push(row(

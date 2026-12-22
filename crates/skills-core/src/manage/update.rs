@@ -23,6 +23,14 @@ pub enum UpdateState {
 }
 
 impl UpdateState {
+    pub const ALL: [UpdateState; 5] = [
+        Self::UpToDate,
+        Self::UpdateAvailable,
+        Self::EditedLocally,
+        Self::Diverged,
+        Self::Differs,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::UpToDate => "Up to date",

@@ -444,7 +444,7 @@ impl DetailPage {
                         el.child(pill(format!("v{}", d.version), Tone::Plain, cx))
                     })
                     .child(pill(d.source.clone(), Tone::Plain, cx))
-                    .when(d.update_label == t!("Update available"), |el| {
+                    .when(d.update_available, |el| {
                         el.child(pill(d.update_label.clone(), Tone::Accent, cx))
                     }),
             )

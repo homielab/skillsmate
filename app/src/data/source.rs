@@ -79,7 +79,7 @@ pub async fn look(state: &AppState, input: String) -> Result<SourceList, String>
                     from.push_str(&format!("/{sub}"));
                 }
                 if let Some(r) = &repo.git_ref {
-                    from.push_str(&format!(" at {r}"));
+                    from.push_str(&t!(" at {}", r));
                 }
                 let cut = tree.truncated;
                 (Looked::GitHub { repo, tree, found }, from, unreadable, cut)
@@ -213,14 +213,14 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
         "From {}. {} saved to ~/.agents/skills, for the agents you choose{}. You can undo it.",
         from,
         if items.len() == 1 {
-            "It is"
+            t!("It is")
         } else {
-            "They are"
+            t!("They are")
         },
         if local {
-            ", as a local skill (not recorded in the lockfile)"
+            t!(", as a local skill (not recorded in the lockfile)")
         } else {
-            ", and recorded in the lockfile like the skills CLI does"
+            t!(", and recorded in the lockfile like the skills CLI does")
         }
     );
     let replaced: Vec<String> = {

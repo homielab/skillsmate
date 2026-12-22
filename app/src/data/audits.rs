@@ -9,7 +9,7 @@ use skills_core::directory::{AuditStatus, DirectoryClient, SkillAudit, SITE_BASE
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::data::library::{Attention, AuditTarget, Overview};
+use crate::data::library::{Attention, AuditTarget, Overview, Topic};
 use crate::data::state::{plural, AppState};
 
 /// Parallel requests to skills.sh while checking.
@@ -56,24 +56,24 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
         .count();
     let unknown = rows.len() - passed - warned - failed - local;
 
-    let mut parts = vec![format!("{passed} passed")];
+    let mut parts = vec![t!("{} passed", passed)];
     if warned > 0 {
         parts.push(plural(warned, "warning", "warnings"));
     }
     if failed > 0 {
-        parts.push(format!("{failed} failed"));
+        parts.push(t!("{} failed", failed));
     }
     if unknown > 0 {
         parts.push(t!("{} not audited", unknown));
     }
     if local > 0 {
-        parts.push(format!("{local} local"));
+        parts.push(t!("{} local", local));
     }
 
     // Surface the result on the Overview too.
     let mut st = state.lock();
     let attention = &mut st.library.overview.attention;
-    attention.retain(|a| !a.text.starts_with(t!("Security audit")));
+    attention.retain(|a| a.topic != Topic::Audit);
     let flagged = warned + failed;
     if flagged > 0 {
         attention.insert(
@@ -84,9 +84,10 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
                     plural(flagged, "skill", "skills")
                 ),
                 kind: if failed > 0 { 2 } else { 1 },
+                topic: Topic::Audit,
             },
         );
-        attention.retain(|a| a.text != crate::i18n::tr(crate::data::library::NO_PROBLEMS));
+        attention.retain(|a| a.topic != Topic::AllClear);
     } else if passed > 0 {
         attention.push(Attention {
             text: t!(
@@ -94,6 +95,7 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
                 plural(passed, "skill", "skills")
             ),
             kind: 0,
+            topic: Topic::Audit,
         });
     }
 

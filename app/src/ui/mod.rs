@@ -179,7 +179,9 @@ fn app_menus(cx: &mut App) {
             disabled: false,
         },
         Menu {
-            name: t!("Window").into(),
+            // Never translated: macOS adds its list of open windows only to
+            // a menu with this exact name.
+            name: "Window".into(),
             items: vec![
                 MenuItem::action(t!("Minimize"), Minimize),
                 MenuItem::action(t!("Zoom"), Zoom),

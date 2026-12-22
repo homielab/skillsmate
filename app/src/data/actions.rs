@@ -549,8 +549,8 @@ fn replaces_note(state: &AppState, key: &str, name: &str, targets: &[Option<Path
             Some(dir) => in_project(dir),
         })
         .map(|t| match t {
-            None => "globally".to_owned(),
-            Some(dir) => format!("in {}", folder_name(dir)),
+            None => t!("globally").to_owned(),
+            Some(dir) => t!("in {}", folder_name(dir)),
         })
         .collect();
     match (taken.as_slice(), targets.len()) {
@@ -1517,7 +1517,7 @@ pub async fn prepare_trim(state: &AppState, scope: String) -> Result<Confirm, St
     Ok(ask(
         state,
         t!("List {} by name only?", count),
-        t!("Claude Code never used {}: {}. It will tell the model only their names, which frees room for the descriptions of the skills you do use. You can still run them, and each can be listed in full again. This applies {}, which is backed up first so you can undo.", if skills.len() == 1 { "this skill" } else { "these skills" }, names.join(", "), place),
+        t!("Claude Code never used {}: {}. It will tell the model only their names, which frees room for the descriptions of the skills you do use. You can still run them, and each can be listed in full again. This applies {}, which is backed up first so you can undo.", if skills.len() == 1 { t!("this skill") } else { t!("these skills") }, names.join(", "), place),
         t!("Name only"),
         false,
         Pending::Visibility {
@@ -1615,6 +1615,12 @@ pub async fn confirm_pending(
         Pending::Create { .. } => t!("Created"),
         Pending::Agent { .. } => t!("Changed"),
     };
+    let removed = matches!(
+        &pending,
+        Pending::Remove(_) | Pending::RemoveProject { .. } | Pending::FixAllLinks(_)
+    );
+    let for_agents = matches!(&pending, Pending::Install { .. } | Pending::Create { .. });
+    let fixed = matches!(&pending, Pending::Fix(_));
 
     // Where the change went: `None` = global skills.
     let project = match &pending {
@@ -1691,14 +1697,14 @@ pub async fn confirm_pending(
 
     let mut text = format!("{done} {}", outcome.skill);
     if let Some(folder) = &into {
-        text.push_str(&if done == t!("Removed") {
+        text.push_str(&if removed {
             t!(" from {}", folder)
         } else {
             t!(" in {}", folder)
         });
     }
     let linked = outcome.linked.len();
-    if (done == t!("Installed") || done == t!("Updated") || done == t!("Created")) && linked > 0 {
+    if for_agents && linked > 0 {
         text.push_str(&t!(" for {}", plural(linked, "agent", "agents")));
     }
     if let Some(note) = &outcome.note {
@@ -1707,7 +1713,7 @@ pub async fn confirm_pending(
     let mut st = state.lock();
     st.actions.last_backup = Some(outcome.backup_id);
     // The installed copy now matches what was published.
-    if done != t!("Fixed") && into.is_none() {
+    if !fixed && into.is_none() {
         st.updates.forget(&outcome.skill);
     }
     Ok(text)

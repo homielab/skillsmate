@@ -144,7 +144,7 @@ impl BundlesPage {
             } else {
                 t!("New group")
             },
-            format!("{} picked", form.picked.len()),
+            t!("{} picked", form.picked.len()),
             select_buttons(
                 "group-pick",
                 form.picked.len(),
