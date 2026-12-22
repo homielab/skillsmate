@@ -8,8 +8,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Only the publish job may write (create the release). Actions that aren't
+# GitHub's own are pinned to a commit; update the SHA and the version together.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,11 +39,23 @@ jobs:
             os: windows-latest
             files: target/release/SkillsMate_*-setup.exe
     steps:
+      # Before anything is built: a tag never publishes an unsigned dmg.
+      - name: Require the signing certificate
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::error::No APPLE_CERTIFICATE secret: a release must be signed and notarized"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Check tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -62,10 +76,11 @@ jobs:
 
       - name: Install cargo-packager
         if: runner.os != 'macOS'
-        run: cargo install cargo-packager --locked
+        run: cargo install cargo-packager --locked --version 0.11.8
 
       # cargo-packager saves AppRun as 0744, which appimagetool rejects. It
       # reuses a file that is already there, so fetch it first, executable.
+      # It ships inside the AppImage, so it must be the file checked here.
       - name: Build Linux packages
         if: runner.os == 'Linux'
         run: |
@@ -73,6 +88,7 @@ jobs:
           mkdir -p "$tools"
           curl -fsSL -o "$tools/AppRun-x86_64" \
             https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $tools/AppRun-x86_64" | sha256sum --check
           chmod 755 "$tools/AppRun-x86_64"
           cargo packager --release -p skillsmate -f deb,appimage
 
@@ -96,9 +112,10 @@ jobs:
       - name: Check the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $exe = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target/release/skillsmate.exe"))
-          foreach ($dll in "VCRUNTIME140", "MSVCP140", "api-ms-win-crt-") {
+          foreach ($dll in "VCRUNTIME140", "MSVCP140", "api-ms-win-crt-", "ucrtbase", "VCOMP140", "CONCRT140") {
             if ($exe.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "skillsmate.exe needs $dll" }
           }
           # What Properties shows, and what a code signing certificate is issued for.
@@ -114,8 +131,10 @@ jobs:
           Write-Host "Installed $($app.FullName)"
           $p = Start-Process $app.FullName -PassThru
           if ($p.WaitForExit(15000)) { throw "The app closed by itself with code $($p.ExitCode)" }
-          Write-Host "Still running after 15 s, window: '$((Get-Process -Id $p.Id).MainWindowTitle)'"
+          $title = (Get-Process -Id $p.Id).MainWindowTitle
           Stop-Process -Id $p.Id
+          if ($title -ne "SkillsMate") { throw "Still running after 15 s, but its window is '$title', not 'SkillsMate'" }
+          Write-Host "Still running after 15 s, window: '$title'"
 
       # macOS: sign with the Developer ID certificate, notarize the app and
       # the dmg (packaging/macos/package-dmg.sh).
@@ -126,6 +145,8 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
+          # A manual run without the secret builds an unsigned dmg to try; it
+          # isn't published. A tag stopped at the first step.
           if [ -z "$APPLE_CERTIFICATE" ]; then
             echo "::warning::No APPLE_CERTIFICATE secret: the dmg is not signed or notarized"
             exit 0
@@ -163,6 +184,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -174,7 +197,7 @@ jobs:
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             dist/SkillsMate*
