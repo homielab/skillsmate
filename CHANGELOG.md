@@ -33,6 +33,7 @@
 ### Fixed
 - Update checks say so when skills.sh can't be reached, instead of showing every skill as current.
 - Undo and Restore leave your skill alone when a backup is damaged.
+- On Windows, removing, updating and undoing work for skills that agents use through a link.
 - The security scan reads every file, whatever its size or name, and catches a download piped into a shell when it sits in backticks or is split over lines.
 - A skill too large or too deeply nested to check is flagged on Health, and fails `skillsmate-check`, instead of passing as clean.
 

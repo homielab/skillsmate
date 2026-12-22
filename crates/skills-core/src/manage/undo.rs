@@ -10,7 +10,7 @@ use super::batch::{undo_batch, BATCH_ACTION};
 use super::update::set_baseline;
 use super::util::{
     copy_dir, ensure_known_project, ensure_managed, ensure_manifest, link_raw, move_dir,
-    remove_empty_local_lock, update_local_lock, update_lock,
+    remove_empty_local_lock, remove_link, update_local_lock, update_lock,
 };
 use super::visibility::{undo_settings, SETTINGS_ACTION};
 
@@ -70,7 +70,7 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
     for path in m.created.iter().rev() {
         match path.symlink_metadata() {
             Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => {
-                std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
+                remove_link(path)?;
             }
             Ok(meta) if meta.is_dir() => {
                 std::fs::remove_dir_all(path).map_err(|e| Error::io(path, e))?;

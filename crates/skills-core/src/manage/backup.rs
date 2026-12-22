@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::restore::restorable;
 use super::undo::undo;
-use super::util::{ensure_managed, move_dir};
+use super::util::{ensure_managed, move_dir, remove_link};
 
 /// Backups kept; older ones are pruned after each operation.
 const KEEP_BACKUPS: usize = 30;
@@ -141,7 +141,7 @@ impl<'a> Backup<'a> {
         let meta = path.symlink_metadata().map_err(|e| Error::io(path, e))?;
         if meta.file_type().is_symlink() {
             let target = std::fs::read_link(path).map_err(|e| Error::io(path, e))?;
-            std::fs::remove_file(path).map_err(|e| Error::io(path, e))?;
+            remove_link(path)?;
             self.m.items.push(Item {
                 original: path.to_path_buf(),
                 kind: "symlink".into(),

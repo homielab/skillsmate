@@ -265,6 +265,20 @@ pub(super) fn link_raw(target: &Path, link: &Path) -> Result<()> {
     std::os::windows::fs::symlink_dir(target, link).map_err(|e| Error::io(link, e))
 }
 
+/// Removes a link (or a plain file), never what it points to. Windows removes
+/// a link to a folder like a folder, and refuses to remove it like a file.
+pub(super) fn remove_link(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        let meta = path.symlink_metadata().map_err(|e| Error::io(path, e))?;
+        if meta.file_type().is_symlink_dir() {
+            return std::fs::remove_dir(path).map_err(|e| Error::io(path, e));
+        }
+    }
+    std::fs::remove_file(path).map_err(|e| Error::io(path, e))
+}
+
 /// Moves a folder, copying across filesystems when a rename can't.
 pub(super) fn move_dir(from: &Path, to: &Path) -> Result<()> {
     match std::fs::rename(from, to) {
