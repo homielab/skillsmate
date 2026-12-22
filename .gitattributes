@@ -1,0 +1,4 @@
+# The app builds these files in (texts, What's New): the same bytes on every system.
+*.rs text eol=lf
+*.md text eol=lf
+*.txt text eol=lf

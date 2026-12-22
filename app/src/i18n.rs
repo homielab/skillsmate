@@ -350,7 +350,8 @@ mod tests {
             if path.is_dir() {
                 sources(&path, out);
             } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("i18n.rs") {
-                out.extend(std::fs::read_to_string(&path));
+                // A Windows checkout may end lines with \r\n.
+                out.extend(std::fs::read_to_string(&path).map(|s| s.replace("\r\n", "\n")));
             }
         }
     }

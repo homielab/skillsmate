@@ -2526,7 +2526,10 @@ mod tests {
         // in Claude Code's skills, nothing in ~/.agents/skills.
         let canonical = home.path().join(".agents/skills").join(key);
         let copy = testkit::claude_skills(&home).join(key);
-        std::fs::remove_file(&copy).expect("unlink");
+        // On Windows a link to a folder is removed as a folder.
+        std::fs::remove_file(&copy)
+            .or_else(|_| std::fs::remove_dir(&copy))
+            .expect("unlink");
         std::fs::rename(&canonical, &copy).expect("move");
         let old = read_skill_files(&copy).expect("files");
         let state = testkit::scanned(&home);
