@@ -5,7 +5,8 @@ use gpui_kit::*;
 
 use super::observe;
 use crate::data::actions;
-use crate::data::health::FindingRow;
+use crate::data::groups::GLOBAL_SCOPE;
+use crate::data::health::{CompareSide, FindingRow};
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -34,6 +35,7 @@ impl Level {
 pub fn finding_item(
     f: &FindingRow,
     show_skill: bool,
+    extra: Option<AnyElement>,
     store: &Entity<Store>,
     cx: &App,
 ) -> AnyElement {
@@ -82,6 +84,7 @@ pub fn finding_item(
                 )
                 .child(muted(f.detail.clone(), cx)),
         )
+        .children(extra)
         .when(!f.fix_label.is_empty(), |el| {
             el.child(
                 button(("fix", index), f.fix_label.clone()).on_click(on_store(
@@ -95,6 +98,73 @@ pub fn finding_item(
             )
         })
         .into_any_element()
+}
+
+/// One of two overlapping skills with what can be done about it.
+fn compare_side(side: &CompareSide, id: usize, store: &Entity<Store>, cx: &App) -> Div {
+    let p = pal(cx);
+    let open = side.key.clone();
+    let visibility = |label: &'static str, to: &'static str, n: usize| {
+        let key = side.key.clone();
+        button((label, id * 2 + n), label).on_click(on_store(store, move |s, cx| {
+            let key = key.clone();
+            s.act(cx, move |st| async move {
+                actions::prepare_visibility(&st, GLOBAL_SCOPE.to_owned(), key, to.to_owned())
+                    .await
+                    .map(Some)
+            })
+        }))
+    };
+    let remove = side.key.clone();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .p_3()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .id(("compare-open", id))
+                .cursor_pointer()
+                .child(strong(format!("{} ›", side.name)))
+                .on_click({
+                    let store = store.clone();
+                    move |_, _, cx| {
+                        let key = open.clone();
+                        store.update(cx, |s, cx| s.open_skill(key, cx))
+                    }
+                }),
+        )
+        .child(small(side.source.clone(), cx))
+        .child(div().py_1().child(side.description.clone()))
+        .child(muted(side.size.clone(), cx))
+        .child(muted(side.tokens.clone(), cx))
+        .child(muted(side.usage.clone(), cx))
+        .child(muted(side.agents.clone(), cx))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .pt_2()
+                .when(side.claude, |el| {
+                    el.child(visibility("Name only", "name-only", 0))
+                        .child(visibility("Turn off", "off", 1))
+                })
+                .child(button(("compare-remove", id), "Remove…").on_click(on_store(
+                    store,
+                    move |s, cx| {
+                        let key = remove.clone();
+                        s.act(cx, move |st| async move {
+                            actions::prepare_remove(&st, key).await.map(Some)
+                        })
+                    },
+                ))),
+        )
 }
 
 /// Rows split by hairlines, without a card.
@@ -113,6 +183,8 @@ fn divided(rows: Vec<AnyElement>, cx: &App) -> Div {
 pub struct HealthPage {
     store: Entity<Store>,
     level: Level,
+    /// The overlap being compared: both skills' names.
+    compare: Option<(String, String)>,
     scroll: ScrollHandle,
     _sub: Subscription,
 }
@@ -123,6 +195,7 @@ impl HealthPage {
             _sub: observe(&store, cx),
             store,
             level: Level::All,
+            compare: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -314,12 +387,47 @@ impl Render for HealthPage {
 
         let p = pal(cx);
         let broken = h.broken_links;
-        let findings: Vec<AnyElement> = h
-            .findings
-            .iter()
-            .filter(|f| level.kind().is_none_or(|k| f.kind == k))
-            .map(|f| finding_item(f, true, store, cx))
-            .collect();
+        let findings: Vec<AnyElement> =
+            h.findings
+                .iter()
+                .filter(|f| level.kind().is_none_or(|k| f.kind == k))
+                .map(|f| {
+                    let Some(sides) = &f.compare else {
+                        return finding_item(f, true, None, store, cx);
+                    };
+                    let pair = (f.key.clone(), f.other.clone());
+                    let open = self.compare.as_ref() == Some(&pair);
+                    let this = cx.entity().downgrade();
+                    let toggle =
+                        button(("compare", f.index), if open { "Hide" } else { "Compare" })
+                            .on_click(Rc::new(move |_: &mut Window, cx: &mut App| {
+                                let pair = pair.clone();
+                                this.update(cx, |this, cx| {
+                                    this.compare = (!open).then_some(pair);
+                                    cx.notify();
+                                })
+                                .ok();
+                            }))
+                            .into_any_element();
+                    let row = finding_item(f, true, Some(toggle), store, cx);
+                    if !open {
+                        return row;
+                    }
+                    div()
+                        .child(row)
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(GAP))
+                                .pb(px(GAP))
+                                .children(sides.iter().enumerate().map(|(n, side)| {
+                                    compare_side(side, f.index * 2 + n, store, cx)
+                                })),
+                        )
+                        .into_any_element()
+                })
+                .collect();
         let findings_section = section("Findings", "", actions_row, cx)
             .when(broken > 1, |el| {
                 el.child(

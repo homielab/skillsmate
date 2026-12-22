@@ -8,11 +8,12 @@ use skills_core::directory::{to_skill_slug, DirectoryClient};
 use skills_core::files::{diff, read_skill_files, FileDiff, FileMap};
 use skills_core::health::{round_k, Finding, Fix, Severity};
 use skills_core::manage::{compare, load_baselines, UpdateState};
+use skills_core::stats::format_bytes;
 use skills_core::Env;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::data::library::{display_name, library_view, Attention, LibraryView};
+use crate::data::library::{display_name, library_view, Attention, LibraryState, LibraryView};
 use crate::data::state::{plural, AppState, State};
 
 const CONCURRENCY: usize = 4;
@@ -79,6 +80,29 @@ pub struct FindingRow {
     pub fix_label: String,
     /// Position in the last scan's findings; identifies the finding to fix.
     pub index: usize,
+    /// For an overlap, the other skill's frontmatter name, "" otherwise.
+    pub other: String,
+    /// For an overlap, both skills side by side.
+    pub compare: Option<Arc<[CompareSide; 2]>>,
+}
+
+/// One of two overlapping skills, as the comparison shows it.
+#[derive(Debug, Clone)]
+pub struct CompareSide {
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    /// Where it comes from: `owner/repo` or "Local".
+    pub source: String,
+    /// "12 KB · 3 files".
+    pub size: String,
+    /// "~120 tokens at every session start · ~2.1k when used".
+    pub tokens: String,
+    /// "Used 14 times, last 2 days ago", or that none was recorded.
+    pub usage: String,
+    pub agents: String,
+    /// Claude Code loads it, so its listing can be changed.
+    pub claude: bool,
 }
 
 impl FindingRow {
@@ -100,6 +124,8 @@ impl FindingRow {
             }
             .to_owned(),
             index,
+            other: f.other.clone().unwrap_or_default(),
+            compare: None,
         }
     }
 }
@@ -130,6 +156,38 @@ pub struct HealthView {
     pub updates_status: String,
 }
 
+/// One side of an overlap comparison, from the last scan.
+pub(crate) fn compare_side(lib: &LibraryState, key: &str) -> Option<CompareSide> {
+    let i = lib.skills.iter().position(|s| s.meta.name == key)?;
+    let skill = &lib.skills[i];
+    let row = lib.rows.get(i)?;
+    let facts = lib.facts.get(i)?;
+    let profile = lib.health.profiles.get(i)?;
+    Some(CompareSide {
+        key: key.to_owned(),
+        name: row.name.clone(),
+        description: row.description.clone(),
+        source: row.source.clone(),
+        size: format!(
+            "{} · {}",
+            format_bytes(facts.size_bytes),
+            plural(profile.files, "file", "files")
+        ),
+        tokens: format!(
+            "~{} tokens at every session start · ~{} when used",
+            round_k(profile.startup_tokens),
+            round_k(profile.body_tokens)
+        ),
+        usage: if row.usage.is_empty() {
+            "No use recorded".to_owned()
+        } else {
+            row.usage.clone()
+        },
+        agents: row.agents.clone(),
+        claude: skill.installs.iter().any(|i| i.agent == "claude-code"),
+    })
+}
+
 /// Builds the Health page and its nav badge from the latest scan and update
 /// check.
 pub fn health_view(st: &State) -> HealthView {
@@ -146,7 +204,16 @@ pub fn health_view(st: &State) -> HealthView {
         .findings
         .iter()
         .enumerate()
-        .map(|(i, f)| FindingRow::new(i, f, f.skill.as_deref().map(name_of).unwrap_or_default()))
+        .map(|(i, f)| {
+            let mut row =
+                FindingRow::new(i, f, f.skill.as_deref().map(name_of).unwrap_or_default());
+            if let (Some(a), Some(b)) = (&f.skill, &f.other) {
+                if let (Some(a), Some(b)) = (compare_side(lib, a), compare_side(lib, b)) {
+                    row.compare = Some(Arc::new([a, b]));
+                }
+            }
+            row
+        })
         .collect();
 
     let (problems, warnings, tips) = (

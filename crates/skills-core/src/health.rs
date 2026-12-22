@@ -66,6 +66,8 @@ pub struct Finding {
     /// A path the fix acts on, for findings with a one-click fix.
     pub path: Option<PathBuf>,
     pub fix: Option<Fix>,
+    /// For an overlap: the other skill (frontmatter name).
+    pub other: Option<String>,
 }
 
 impl Finding {
@@ -77,6 +79,7 @@ impl Finding {
             detail,
             path: None,
             fix: None,
+            other: None,
         }
     }
 }
@@ -102,6 +105,16 @@ pub struct HealthReport {
 }
 
 impl HealthReport {
+    /// Drops the overlaps that involve a skill `quiet` says agents can't
+    /// confuse anymore, such as one Claude Code lists by name only or not at
+    /// all.
+    pub fn drop_overlaps(&mut self, quiet: impl Fn(&str) -> bool) {
+        self.findings.retain(|f| match (&f.skill, &f.other) {
+            (Some(a), Some(b)) => !quiet(a) && !quiet(b),
+            _ => true,
+        });
+    }
+
     pub fn count(&self, severity: Severity) -> usize {
         self.findings
             .iter()
@@ -477,12 +490,14 @@ fn check_overlaps(skills: &[InstalledSkill], out: &mut Vec<Finding>) {
     for (i, js) in pairs.into_iter().enumerate() {
         for j in js {
             let (x, y) = (skills[i].meta.display_name(), skills[j].meta.display_name());
-            out.push(Finding::new(
+            let mut f = Finding::new(
                 Severity::Tip,
                 Some(&skills[i].meta.name),
                 format!("{x} and {y} overlap"),
-                "Their descriptions are very similar, so agents may pick the wrong one. Keep the one you prefer, or make each description more specific.".to_owned(),
-            ));
+                "Their descriptions are very similar, so agents may pick the wrong one. Compare them to keep the one you prefer, or make each description more specific.".to_owned(),
+            );
+            f.other = Some(skills[j].meta.name.clone());
+            out.push(f);
         }
     }
 }
@@ -620,10 +635,21 @@ mod tests {
             "{:?}",
             titles(&r)
         );
-        assert_eq!(
-            titles(&r).iter().filter(|t| t.contains("overlap")).count(),
-            1
-        );
+        let overlaps = |r: &HealthReport| r.findings.iter().filter(|f| f.other.is_some()).count();
+        assert_eq!(overlaps(&r), 1);
+        let pair = r
+            .findings
+            .iter()
+            .find(|f| f.other.is_some())
+            .expect("overlap");
+        assert_eq!(pair.skill.as_deref(), Some("react-perf"));
+        assert_eq!(pair.other.as_deref(), Some("react-speed"));
+
+        // Once one of them is listed by name only, the overlap is gone.
+        let mut quiet = r.clone();
+        quiet.drop_overlaps(|n| n == "react-speed");
+        assert_eq!(overlaps(&quiet), 0);
+        assert_eq!(quiet.findings.len(), r.findings.len() - 1);
     }
 
     /// The pairwise string-set version `check_overlaps` replaced, kept to

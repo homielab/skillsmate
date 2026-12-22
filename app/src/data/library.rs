@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use skills_core::agents::{detected_agents, Agent};
 use skills_core::health::{self, HealthReport, Severity};
+use skills_core::listing::{ListingSettings, Override};
 use skills_core::lock::{read_global, LockState};
 use skills_core::scan::{scan_scope, InstalledSkill};
 use skills_core::stats::{
@@ -479,7 +480,16 @@ fn scan(env: &Env) -> LibraryState {
         status.push_str(&format!(" · {} could not be read", summary.problems));
     }
 
-    let health = health::check(&report, env.home(), display_name);
+    let mut health = health::check(&report, env.home(), display_name);
+    // An overlap is settled once Claude Code no longer shows one of the
+    // descriptions (by name only, or off), as chosen from Compare.
+    let listed = ListingSettings::read(env, None);
+    health.drop_overlaps(|name| {
+        matches!(
+            listed.overrides.get(name),
+            Some(Override::NameOnly | Override::Hidden)
+        )
+    });
     let groups::Groups {
         projects,
         plugins,
@@ -736,5 +746,46 @@ mod tests {
         let found = welcome(&env, &[claude]);
         assert!(found.no_agent.is_none());
         assert!(found.agents.contains("Claude Code"), "{}", found.agents);
+    }
+
+    #[test]
+    fn overlap_is_compared_then_settled_by_listing() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let skills = home.path().join(".claude/skills");
+        for (name, description) in [
+            ("react-perf", "React performance rules for components, hooks, rendering and memoization. Use when optimizing React apps."),
+            ("react-speed", "Performance rules for React components, hooks, memoization and rendering. Use when making React apps faster."),
+        ] {
+            let dir = skills.join(name);
+            std::fs::create_dir_all(&dir).expect("skill dir");
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: {description}\n---\nBody\n"),
+            )
+            .expect("SKILL.md");
+        }
+        let env = Env::new(home.path().into(), []);
+        let lib = scan(&env);
+        let overlap = lib
+            .health
+            .findings
+            .iter()
+            .find(|f| f.other.is_some())
+            .expect("an overlap");
+        for key in [
+            &overlap.skill.clone().expect("skill"),
+            overlap.other.as_ref().expect("other"),
+        ] {
+            let side = crate::data::health::compare_side(&lib, key).expect("a side");
+            assert!(side.claude, "{key} is a Claude Code skill");
+            assert!(!side.description.is_empty() && !side.size.is_empty());
+        }
+
+        let file = skills_core::listing::overrides_file(&env, None);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("settings dir");
+        std::fs::write(&file, r#"{"skillOverrides": {"react-speed": "name-only"}}"#)
+            .expect("settings");
+        let lib = scan(&env);
+        assert!(lib.health.findings.iter().all(|f| f.other.is_none()));
     }
 }

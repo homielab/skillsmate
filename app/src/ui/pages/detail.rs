@@ -430,7 +430,7 @@ impl Render for DetailPage {
                 div().flex().flex_col().children(
                     d.findings
                         .iter()
-                        .map(|f| finding_item(f, false, &self.store, cx)),
+                        .map(|f| finding_item(f, false, None, &self.store, cx)),
                 ),
             )
         });
