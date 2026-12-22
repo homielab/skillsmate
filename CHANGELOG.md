@@ -11,6 +11,7 @@
 - Every list of skills shows each skill's folder: Installed, Projects, Plugins and Visibility.
 - Select all and Deselect all on every list you tick: Installed (beside the filters, for what they show), the skills found by Install from… and the skills of a group.
 - Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from. Claude Code loads them in every project, so Visibility counts them in the listing and its budget.
+- Tables in a skill's instructions show as tables, on skill details and in the preview before installing, instead of one paragraph of `| … |` text. Cells wrap, so a wide table never widens the page; a very large table shows its first rows and columns and says how many more it has.
 
 ### Changed
 - Projects opens as a short list of projects once there are more than three: click one to see its skills. The agents that load a project's skills are named once on the project, and Remove no longer shows in red on every row.
@@ -20,7 +21,6 @@
 - Icons across the app: every page in the sidebar, the buttons, the numbers at the top of a page, section titles and empty lists.
 
 ### Fixed
-- Tables in a skill's instructions show as tables, on skill details and in the preview before installing, instead of one paragraph of `| … |` text. Cells wrap, so a wide table never widens the page.
 - Dates follow your computer's time zone: Backups, Installed, Overview and skill details no longer show yesterday's date and "yesterday" for something done just after midnight.
 - Update keeps a skill where the `skills` CLI put it: one installed as a copy for a single agent (`skills add -a <agent>`) is updated in that agent's folder, and is no longer moved to `.agents/skills` where other agents would load it too. One installed as copies (`skills add --copy`) has every copy updated, the one in `.agents/skills` too. Its backup is listed as an update, and what the CLI recorded about it in the lockfile stays.
 - Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it. Undoing many skills at once no longer pushes older backups out, and a folder that can't be fully removed is still saved whole.

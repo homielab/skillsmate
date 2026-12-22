@@ -276,18 +276,23 @@ pub(super) fn markdown(blocks: &[MdBlock], cx: &App) -> AnyElement {
                     .border_color(p.border)
                     .text_color(p.muted)
                     .child(b.text.clone()),
-                7 => table(&b.rows, b.depth, &p),
+                7 => table(&b.rows, &b.note, b.depth, &p),
                 _ => div().text_color(p.body).child(b.text.clone()),
             }
         }))
         .into_any_element()
 }
 
+/// The most columns whose cells wrap; a table with more keeps each cell on
+/// one line, cut with an ellipsis, so it stays a table instead of columns of
+/// single letters.
+const WRAPPING_COLUMNS: usize = 8;
+
 /// A table as rows of equal columns. Cells wrap, so a wide table grows
-/// down instead of widening the page.
-fn table(rows: &[Vec<String>], depth: usize, p: &Palette) -> Div {
-    div()
-        .ml(px(depth as f32 * 16.))
+/// down instead of widening the page. `note` says what it leaves out.
+fn table(rows: &[Vec<String>], note: &str, depth: usize, p: &Palette) -> Div {
+    let wide = rows.first().map_or(0, Vec::len) > WRAPPING_COLUMNS;
+    let grid = div()
         .flex()
         .flex_col()
         .rounded(px(8.))
@@ -306,11 +311,26 @@ fn table(rows: &[Vec<String>], depth: usize, p: &Palette) -> Div {
                         .flex_1()
                         .flex_basis(px(0.))
                         .min_w_0()
-                        .px_3()
+                        .overflow_hidden()
                         .py_2()
+                        .map(|d| if wide { d.px_1().ellipsis() } else { d.px_3() })
                         .child(cell.clone())
                 }))
-        }))
+        }));
+    div()
+        .ml(px(depth as f32 * 16.))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(grid)
+        .when(!note.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(note.to_owned()),
+            )
+        })
 }
 
 impl Render for DetailPage {

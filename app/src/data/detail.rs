@@ -70,11 +70,24 @@ pub fn md_blocks(body: &str) -> Vec<MdBlock> {
                 BlockKind::Quote => 6,
                 BlockKind::Table => 7,
             },
+            note: table_note(b.cut_rows, b.cut_columns),
             text: b.text,
             depth: b.depth,
             rows: b.rows,
         })
         .collect()
+}
+
+/// What a table leaves out, "" when it is whole.
+fn table_note(rows: usize, columns: usize) -> String {
+    let more_rows = plural(rows, "more row", "more rows");
+    let more_columns = plural(columns, "more column", "more columns");
+    match (rows > 0, columns > 0) {
+        (true, true) => t!("{} and {} not shown.", more_rows, more_columns),
+        (true, false) => t!("{} not shown.", more_rows),
+        (false, true) => t!("{} not shown.", more_columns),
+        (false, false) => String::new(),
+    }
 }
 
 /// The longest line shown of a file or a diff.
@@ -116,6 +129,8 @@ pub struct MdBlock {
     pub depth: usize,
     /// A table's rows of cells, the header first.
     pub rows: Vec<Vec<String>>,
+    /// Under a table: the rows and columns it leaves out, else "".
+    pub note: String,
 }
 
 pub struct FileRow {
@@ -322,5 +337,26 @@ fn build(input: Input) -> Detail {
         diff,
         body,
         files: file_rows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_table_says_so_and_a_whole_one_does_not() {
+        let whole = md_blocks("| a | b |\n|---|---|\n| c | d |\n");
+        assert!(whole[0].note.is_empty());
+
+        let line = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(50));
+        let wide = md_blocks(&format!("{}{}{}", line("h"), line("---"), line("a")));
+        assert_eq!(wide[0].rows.len(), 2);
+        assert!(wide[0].rows[0].len() < 50);
+        assert!(wide[0].note.contains("30"));
+
+        let long = md_blocks(&format!("| a |\n|---|\n{}", "| c |\n".repeat(5_000)));
+        assert!(long[0].rows.len() < 5_000);
+        assert!(!long[0].note.is_empty());
     }
 }

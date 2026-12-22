@@ -155,6 +155,12 @@ trong {}
 It is
 Nó
 
+more column
+cột nữa
+
+more row
+dòng nữa
+
 never used by {} or {}
 {} và {} đều chưa từng dùng
 
@@ -1835,6 +1841,9 @@ cảnh báo
 {} and {} more
 {} và {} cái nữa
 
+{} and {} not shown.
+{} và {} không được hiển thị.
+
 {} available. See Health.
 Có {}. Xem trang Tình trạng.
 
@@ -1930,6 +1939,9 @@ Không kiểm tra được {}: nó có quá nhiều file, quá lớn hoặc khô
 
 {} not on skills.sh
 {} không có trên skills.sh
+
+{} not shown.
+{} không được hiển thị.
 
 {} not visible to any detected agent.
 {} không agent nào đã phát hiện thấy được.
