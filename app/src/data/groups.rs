@@ -203,7 +203,7 @@ pub fn usage_note(usage: &Usage, name: &str, today: Today, claude: bool, codex: 
         }
     };
     let last = used.iter().filter_map(|(_, u)| u.last.as_deref()).max();
-    match last.and_then(|d| today.relative(d)) {
+    match last.and_then(|d| crate::data::state::relative(today, d)) {
         Some(when) => t!("used {}{}, last {}", times, split, when),
         None => t!("used {}{}", times, split),
     }

@@ -306,6 +306,11 @@ impl Today {
     pub fn relative(self, iso: &str) -> Option<String> {
         Some(relative_days(self.day - self.day_of(iso)?))
     }
+
+    /// How long ago a UTC timestamp was, by the days here.
+    pub fn ago(self, iso: &str) -> Option<Ago> {
+        Some(Ago::from_days(self.day - self.day_of(iso)?))
+    }
 }
 
 /// The time of day of an ISO-8601 timestamp (`…T04:05:06…`), in seconds.
@@ -335,8 +340,31 @@ pub fn relative_date(iso: &str, today: i64) -> Option<String> {
     Some(relative_days(today - parse_iso_date(iso)?))
 }
 
+/// How long ago a day was, in the unit a reader expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ago {
+    Today,
+    Yesterday,
+    Days(i64),
+    Weeks(i64),
+    Months(i64),
+    Years(i64),
+}
+
+impl Ago {
+    pub fn from_days(days: i64) -> Self {
+        match days.max(0) {
+            0 => Self::Today,
+            1 => Self::Yesterday,
+            d @ 2..=13 => Self::Days(d),
+            d @ 14..=59 => Self::Weeks(d / 7),
+            d @ 60..=729 => Self::Months(d / 30),
+            d => Self::Years(d / 365),
+        }
+    }
+}
+
 fn relative_days(days: i64) -> String {
-    let days = days.max(0);
     let plural = |n: i64, unit: &str| {
         if n == 1 {
             format!("1 {unit} ago")
@@ -344,13 +372,13 @@ fn relative_days(days: i64) -> String {
             format!("{n} {unit}s ago")
         }
     };
-    match days {
-        0 => "today".into(),
-        1 => "yesterday".into(),
-        2..=13 => plural(days, "day"),
-        14..=59 => plural(days / 7, "week"),
-        60..=729 => plural(days / 30, "month"),
-        _ => plural(days / 365, "year"),
+    match Ago::from_days(days) {
+        Ago::Today => "today".into(),
+        Ago::Yesterday => "yesterday".into(),
+        Ago::Days(n) => plural(n, "day"),
+        Ago::Weeks(n) => plural(n, "week"),
+        Ago::Months(n) => plural(n, "month"),
+        Ago::Years(n) => plural(n, "year"),
     }
 }
 

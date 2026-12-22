@@ -85,6 +85,23 @@ where
         .map_err(|e| t!("A background task failed: {}", e))
 }
 
+/// "today", "3 days ago", "2 weeks ago" in the app's language, by the days
+/// where the user is.
+pub fn relative(today: skills_core::stats::Today, iso: &str) -> Option<String> {
+    use skills_core::stats::Ago;
+    Some(match today.ago(iso)? {
+        Ago::Today => t!("today").into(),
+        Ago::Yesterday => t!("yesterday").into(),
+        Ago::Days(n) => t!("{} days ago", n),
+        Ago::Weeks(1) => t!("1 week ago").into(),
+        Ago::Weeks(n) => t!("{} weeks ago", n),
+        Ago::Months(1) => t!("1 month ago").into(),
+        Ago::Months(n) => t!("{} months ago", n),
+        Ago::Years(1) => t!("1 year ago").into(),
+        Ago::Years(n) => t!("{} years ago", n),
+    })
+}
+
 /// "1 skill", "3 skills", "6,802 skills", in the app's language (the
 /// singular is the text that is translated).
 pub fn plural(n: usize, one: &str, many: &str) -> String {

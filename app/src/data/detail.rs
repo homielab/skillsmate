@@ -274,7 +274,11 @@ fn build(input: Input) -> Detail {
             (u.label, u.kind, u.summary, u.diff, can)
         }
         None => {
-            let note = match facts.updated_at.as_deref().and_then(|d| today.relative(d)) {
+            let note = match facts
+                .updated_at
+                .as_deref()
+                .and_then(|d| crate::data::state::relative(today, d))
+            {
                 Some(r) => t!("Updated {}", r),
                 None if facts.source.is_some() => t!("Not checked yet").into(),
                 None => t!("Installed by hand").into(),

@@ -44,7 +44,10 @@ pub fn action_label(action: &str) -> &'static str {
 /// "3 days ago · 2026-12-18", both by the days where the user is: the
 /// backup's time is stored in UTC.
 pub fn when(b: &BackupInfo, today: Today) -> String {
-    match (today.relative(&b.created_at), today.date_of(&b.created_at)) {
+    match (
+        crate::data::state::relative(today, &b.created_at),
+        today.date_of(&b.created_at),
+    ) {
         (Some(rel), Some(date)) => format!("{rel} · {date}"),
         _ => b.created_at.get(..10).unwrap_or_default().to_owned(),
     }
@@ -112,11 +115,11 @@ mod tests {
         assert!(backup(MADE).created_at.starts_with("2026-12-22"));
         assert!(shown.ends_with("2026-12-23"), "{shown}");
         assert_eq!(Some(shown.as_str()), {
-            let rel = here.relative(&backup(MADE).created_at);
+            let rel = crate::data::state::relative(here, &backup(MADE).created_at);
             rel.map(|r| format!("{r} · 2026-12-23")).as_deref()
         });
         assert_eq!(
-            here.relative(&backup(MADE).created_at),
+            crate::data::state::relative(here, &backup(MADE).created_at),
             here.relative("2026-12-23")
         );
 

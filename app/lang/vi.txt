@@ -2075,6 +2075,33 @@ Thư mục của {} còn chứa file không thuộc skill (như thư mục .git 
 ~{} tokens at every session start · ~{} when used
 ~{} token mỗi lần mở session · ~{} khi dùng
 
+today
+hôm nay
+
+yesterday
+hôm qua
+
+{} days ago
+{} ngày trước
+
+1 week ago
+1 tuần trước
+
+{} weeks ago
+{} tuần trước
+
+1 month ago
+1 tháng trước
+
+{} months ago
+{} tháng trước
+
+1 year ago
+1 năm trước
+
+{} years ago
+{} năm trước
+
 # skills-core
 
 Edited locally
