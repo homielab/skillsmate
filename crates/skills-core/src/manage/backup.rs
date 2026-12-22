@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use super::restore::restorable;
-use super::undo::undo_dir;
+use super::undo::undo_manifest;
 use super::util::{ensure_managed, is_plain_name, move_dir_or_copy, remove_link};
 
 /// Backups kept; older ones are pruned after each operation. The backups one
@@ -142,41 +142,55 @@ impl<'a> Backup<'a> {
         })
     }
 
-    /// Moves a skill folder or link out of the way, into the backup. A folder
-    /// copied whole whose original couldn't be removed entirely is recorded
-    /// before the error is returned: the copy may be the only whole one.
+    /// Moves a skill folder or link out of the way, into the backup. It is
+    /// recorded in the saved manifest before it moves: when the manifest
+    /// can't be saved (a full disk), nothing has moved, and what did move is
+    /// always listed. That also holds for a folder copied whole whose
+    /// original couldn't be removed entirely, which is an error here: the
+    /// copy may be the only whole one.
     pub(super) fn stash(&mut self, path: &Path) -> Result<()> {
         ensure_managed(self.env, self.m.project.as_deref(), path)?;
         let meta = path.symlink_metadata().map_err(|e| Error::io(path, e))?;
-        if meta.file_type().is_symlink() {
-            let target = std::fs::read_link(path).map_err(|e| Error::io(path, e))?;
-            remove_link(path)?;
-            self.m.items.push(Item {
+        let item = if meta.file_type().is_symlink() {
+            Item {
                 original: path.to_path_buf(),
                 kind: "symlink".into(),
-                target: Some(target),
+                target: Some(std::fs::read_link(path).map_err(|e| Error::io(path, e))?),
                 stored: None,
-            });
+            }
         } else if meta.is_dir() {
-            let stored = format!("item-{}", self.m.items.len());
-            let left = move_dir_or_copy(path, &self.dir.join(&stored))?;
-            self.m.items.push(Item {
+            Item {
                 original: path.to_path_buf(),
                 kind: "dir".into(),
                 target: None,
-                stored: Some(stored),
-            });
-            if let Some(left) = left {
-                self.save()?;
-                return Err(left);
+                stored: Some(format!("item-{}", self.m.items.len())),
             }
         } else {
             return Err(Error::Parse(format!(
                 "{} is not a skill folder or link",
                 path.display()
             )));
+        };
+        let stored = item.stored.clone();
+        self.m.items.push(item);
+        if let Err(e) = self.save() {
+            self.m.items.pop();
+            return Err(e);
         }
-        self.save()
+        let moved = match stored {
+            Some(stored) => move_dir_or_copy(path, &self.dir.join(stored)),
+            None => remove_link(path).map(|()| None),
+        };
+        match moved {
+            Ok(None) => Ok(()),
+            Ok(Some(left)) => Err(left),
+            Err(e) => {
+                // Nothing moved.
+                self.m.items.pop();
+                let _ = self.save();
+                Err(e)
+            }
+        }
     }
 
     pub(super) fn created(&mut self, path: &Path) -> Result<()> {
@@ -185,11 +199,7 @@ impl<'a> Backup<'a> {
     }
 
     pub(super) fn save(&self) -> Result<()> {
-        let json = serde_json::to_string_pretty(&self.m).map_err(|e| Error::Json {
-            path: self.dir.join("manifest.json"),
-            source: e,
-        })?;
-        write_atomic(&self.dir.join("manifest.json"), json.as_bytes())
+        save_manifest(&self.dir, &self.m)
     }
 
     pub(super) fn outcome(self, linked: Vec<AgentId>, note: Option<String>) -> Outcome {
@@ -206,9 +216,34 @@ impl<'a> Backup<'a> {
     /// that can't finish leaves the backup, with what it holds, in the list.
     pub(super) fn rollback(self) {
         let _ = self.save();
-        // What it made is half-done work, not something to keep.
-        let _ = undo_dir(self.env, &self.dir, None);
+        // From the manifest in memory: the one on disk is older when saving
+        // it is what failed. What the operation made is half-done work, not
+        // something to keep.
+        let _ = undo_manifest(self.env, &self.dir, self.m, None);
     }
+}
+
+pub(super) fn save_manifest(dir: &Path, m: &Manifest) -> Result<()> {
+    let path = dir.join("manifest.json");
+    #[cfg(test)]
+    test_save::check(&path)?;
+    let json = serde_json::to_string_pretty(m).map_err(|e| Error::Json {
+        path: path.clone(),
+        source: e,
+    })?;
+    write_atomic(&path, json.as_bytes())
+}
+
+/// Deletes a backup folder, its manifest first: a backup that can't be
+/// removed whole (a locked file) is no longer listed, so one that is listed
+/// is never half-empty. A manifest that can't be removed leaves the backup
+/// as it is.
+pub(super) fn discard(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join("manifest.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::remove_dir_all(dir)
 }
 
 pub(super) fn backups_dir(env: &Env) -> PathBuf {
@@ -274,11 +309,314 @@ pub(super) fn prune_backups(env: &Env) {
             _ if kept < KEEP_BACKUPS => {}
             _ => {
                 if is_plain_name(&old.id) {
-                    let _ = std::fs::remove_dir_all(backups_dir(env).join(&old.id));
+                    let _ = discard(&backups_dir(env).join(&old.id));
                 }
                 continue;
             }
         }
         kept += 1;
+    }
+}
+
+/// Lets a test make saving a manifest fail, as on a full disk. Per thread.
+#[cfg(test)]
+pub(super) mod test_save {
+    use crate::error::{Error, Result};
+    use std::cell::Cell;
+    use std::path::Path;
+
+    thread_local! {
+        /// Saves that still work, and whether every later one fails too.
+        static FAIL: Cell<Option<(usize, bool)>> = const { Cell::new(None) };
+    }
+
+    /// The save after `after` more fails; with `stays`, so does every later
+    /// one. `None` = saves work.
+    pub(in crate::manage) fn fail(plan: Option<(usize, bool)>) {
+        FAIL.with(|f| f.set(plan));
+    }
+
+    pub(super) fn check(path: &Path) -> Result<()> {
+        FAIL.with(|f| match f.get() {
+            Some((0, stays)) => {
+                f.set(stays.then_some((0, true)));
+                Err(Error::io(path, std::io::ErrorKind::StorageFull.into()))
+            }
+            Some((n, stays)) => {
+                f.set(Some((n - 1, stays)));
+                Ok(())
+            }
+            None => Ok(()),
+        })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::test_save::fail;
+    use super::*;
+    use crate::env::Scope;
+    use crate::manage::fix::relink_copy;
+    use crate::manage::install::{install, install_in};
+    use crate::manage::remove::{link_agent, remove, unlink_agent};
+    use crate::manage::restore::{delete_backup, restore};
+    use crate::manage::testkit::*;
+    use crate::manage::undo::undo;
+    use crate::manage::util::test_volume::{set, Volume};
+    use crate::scan::scan_scope;
+
+    /// Whether the skill in `dir` is there whole at `version`, or comes back
+    /// from one of the backups the app lists as restorable.
+    fn kept(e: &Env, dir: &Path, version: &str) -> bool {
+        let whole = || {
+            dir.join("SKILL.md").is_file()
+                && std::fs::read_to_string(dir.join("references/forms.md"))
+                    .ok()
+                    .as_deref()
+                    == Some(version)
+        };
+        whole()
+            || list_backups(e)
+                .iter()
+                .filter(|b| b.restorable)
+                .any(|b| restore(e, &b.id).is_ok() && whole())
+    }
+
+    /// Runs `op` on a fresh home once per point where saving a manifest can
+    /// start to fail, on one disk and across two where the original can't be
+    /// removed whole. However it ends, the skill at `version` must be kept.
+    fn never_lost(
+        version: &str,
+        op: impl Fn(&Env, &Path) -> Result<Outcome>,
+        setup: impl Fn() -> (Vec<tempfile::TempDir>, Env, PathBuf),
+    ) {
+        for volume in [Volume::Same, Volume::OtherAndBusy] {
+            for stays in [false, true] {
+                for after in 0..8 {
+                    let (_tmp, e, dir) = setup();
+                    set(volume);
+                    fail(Some((after, stays)));
+                    let result = op(&e, &dir);
+                    fail(None);
+                    set(Volume::Same);
+                    assert!(
+                        result.is_ok() || kept(&e, &dir, version),
+                        "lost with save {after} failing (stays: {stays})"
+                    );
+                }
+            }
+        }
+    }
+
+    fn global(versions: &[&str]) -> (Vec<tempfile::TempDir>, Env, PathBuf) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        for v in versions {
+            install(&e, "acme/skills", &files(v), &agents(&["claude-code"])).expect("install");
+        }
+        let dir = home.path().join(".agents/skills/pdf");
+        (vec![home], e, dir)
+    }
+
+    #[test]
+    fn a_remove_that_cant_save_its_backup_keeps_the_skill() {
+        never_lost(
+            "v1",
+            |e, _| remove(e, &scanned(e, "pdf")),
+            || global(&["v1"]),
+        );
+        // A project skill with a link in `.claude`.
+        never_lost(
+            "v1",
+            |e, dir| {
+                let project = dir.ancestors().nth(3).expect("project").to_path_buf();
+                let skill = scan_scope(e, &Scope::Project(project)).skills.remove(0);
+                remove(e, &skill)
+            },
+            || {
+                let (home, project, e) = known_project();
+                let a = agents(&["claude-code"]);
+                install_in(&e, Some(project.path()), "acme/skills", &files("v1"), &a)
+                    .expect("install");
+                let dir = project.path().join(".agents/skills/pdf");
+                assert!(project.path().join(".claude/skills/pdf").exists());
+                (vec![home, project], e, dir)
+            },
+        );
+    }
+
+    #[test]
+    fn an_update_that_cant_save_its_backup_keeps_the_skill() {
+        never_lost(
+            "v1",
+            |e, _| install(e, "acme/skills", &files("v2"), &agents(&["claude-code"])),
+            || global(&["v1"]),
+        );
+    }
+
+    #[test]
+    fn a_restore_that_cant_save_its_backup_keeps_the_skill() {
+        never_lost(
+            "v2",
+            |e, _| {
+                let before_v2 = list_backups(e)
+                    .into_iter()
+                    .find(|b| b.action == "update")
+                    .expect("backup");
+                restore(e, &before_v2.id)
+            },
+            || global(&["v1", "v2"]),
+        );
+    }
+
+    #[test]
+    fn an_undo_that_stops_halfway_can_be_finished() {
+        let (home, e, dir) = global(&["v1"]);
+        let link = home[0].path().join(".claude/skills/pdf");
+        let gone = remove(&e, &scanned(&e, "pdf")).expect("remove");
+
+        // The folder goes back, the link can't: something took its place.
+        std::fs::write(&link, "in the way").expect("write");
+        assert!(undo(&e, &gone.backup_id).is_err());
+        assert!(dir.join("SKILL.md").is_file());
+        assert!(list_backups(&e).iter().any(|b| b.id == gone.backup_id));
+
+        // The backup lists what it still holds, so it works again.
+        std::fs::remove_file(&link).expect("remove");
+        undo(&e, &gone.backup_id).expect("undo the rest");
+        assert!(link.join("SKILL.md").is_file());
+        assert_eq!(lock_names(&e), vec!["pdf"]);
+        assert!(list_backups(&e).iter().all(|b| b.id != gone.backup_id));
+
+        // Restore works on such a backup too.
+        let gone = remove(&e, &scanned(&e, "pdf")).expect("remove");
+        std::fs::write(&link, "in the way").expect("write");
+        assert!(undo(&e, &gone.backup_id).is_err());
+        std::fs::remove_file(&link).expect("remove");
+        restore(&e, &gone.backup_id).expect("restore");
+        assert!(dir.join("SKILL.md").is_file() && link.join("SKILL.md").is_file());
+        assert_eq!(lock_names(&e), vec!["pdf"]);
+    }
+
+    #[test]
+    fn a_backup_that_cant_be_deleted_whole_is_not_listed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_home, e, _) = global(&["v1", "v2"]);
+        let id = list_backups(&e)
+            .into_iter()
+            .find(|b| b.action == "update")
+            .expect("backup")
+            .id;
+        // Nothing can be removed from this folder (except by root).
+        let locked = backups_dir(&e).join(&id).join("item-0/references");
+        let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        mode(0o555).expect("chmod");
+        let deleted = delete_backup(&e, &id);
+        mode(0o755).expect("chmod");
+        assert!(list_backups(&e).iter().all(|b| b.id != id));
+        assert_eq!(deleted.is_ok(), !backups_dir(&e).join(&id).exists());
+    }
+
+    #[test]
+    fn a_fix_or_agent_removal_that_stops_halfway_can_be_restored() {
+        let (home, e, canonical) = global(&["v1"]);
+        let home = &home[0];
+        let copy = home.path().join(".claude/skills/pdf");
+        let make_copy = || {
+            std::fs::remove_file(&copy).expect("remove link");
+            std::fs::create_dir_all(copy.join("references")).expect("mkdir");
+            std::fs::copy(canonical.join("SKILL.md"), copy.join("SKILL.md")).expect("copy");
+            std::fs::write(copy.join("references/forms.md"), "mine").expect("write");
+        };
+        // The only whole copy is in the backup: Restore brings it back.
+        let restored = |e: &Env, action: &str| {
+            assert!(!copy.join("SKILL.md").exists(), "half removed");
+            let all = list_backups(e);
+            let b = all.iter().find(|b| b.action == action).expect("backup");
+            assert!(b.restorable, "{} can be restored", b.action);
+            restore(e, &b.id).expect("restore");
+            assert!(copy.join("SKILL.md").is_file());
+            assert_eq!(
+                std::fs::read_to_string(copy.join("references/forms.md")).expect("read"),
+                "mine"
+            );
+        };
+
+        make_copy();
+        set(Volume::OtherAndBusy);
+        assert!(relink_copy(&e, &copy, &canonical, "pdf").is_err());
+        set(Volume::Same);
+        restored(&e, "fix");
+
+        // Another agent has the skill, so Claude Code isn't the last one.
+        let other = crate::agents::Agent::all()
+            .find(|a| {
+                a.id() != "claude-code"
+                    && a.supports_global()
+                    && !a.reads_canonical(&Scope::Global)
+                    && a.skills_dir(&e, &Scope::Global) != Some(home.path().join(".claude/skills"))
+            })
+            .expect("another linking agent");
+        link_agent(&e, &scanned(&e, "pdf"), other).expect("link");
+        let skill = scanned(&e, "pdf");
+        set(Volume::OtherAndBusy);
+        assert!(unlink_agent(&e, &skill, "claude-code").is_err());
+        set(Volume::Same);
+        restored(&e, "unlink");
+
+        // A link taken away holds no folder: Undo only, as before.
+        std::fs::remove_dir_all(&copy).expect("remove");
+        std::os::unix::fs::symlink(&canonical, &copy).expect("link");
+        let out = unlink_agent(&e, &scanned(&e, "pdf"), "claude-code").expect("unlink");
+        let all = list_backups(&e);
+        let b = all.iter().find(|b| b.id == out.backup_id).expect("backup");
+        assert!(!b.restorable);
+    }
+
+    #[test]
+    fn a_backup_from_an_earlier_version_lists_and_restores() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let skill = home.path().join(".agents/skills/pdf");
+        let link = home.path().join(".claude/skills/pdf");
+        let dir = backups_dir(&e).join("20261201000000-remove-pdf");
+        std::fs::create_dir_all(dir.join("item-1/references")).expect("mkdir");
+        std::fs::write(dir.join("item-1/SKILL.md"), "old").expect("write");
+        std::fs::write(dir.join("item-1/references/forms.md"), "old").expect("write");
+        // As 0.5 wrote it.
+        let manifest = serde_json::json!({
+            "version": 1, "id": "20261201000000-remove-pdf", "action": "remove",
+            "skill": "pdf", "createdAt": "2026-12-01T00:00:00.000Z",
+            "items": [
+                {"original": link, "kind": "symlink", "target": skill},
+                {"original": skill, "kind": "dir", "stored": "item-1"},
+            ],
+            "created": [], "lockBefore": null, "lockTouched": false, "baselineBefore": null,
+        });
+        let text = serde_json::to_string_pretty(&manifest).expect("json");
+        std::fs::write(dir.join("manifest.json"), text).expect("write");
+
+        let [listed] = list_backups(&e).try_into().expect("one backup");
+        assert!(listed.restorable && listed.action == "remove");
+        restore(&e, &listed.id).expect("restore");
+        assert_eq!(
+            std::fs::read_to_string(link.join("references/forms.md")).expect("read"),
+            "old"
+        );
+        // Undo moves it out of the backup, which then goes.
+        restore_undone(&e, &skill);
+        undo(&e, &listed.id).expect("undo");
+        assert!(skill.join("SKILL.md").is_file());
+        assert!(list_backups(&e).iter().all(|b| b.id != listed.id));
+    }
+
+    /// Takes away what a restore put back, so the backup can be undone.
+    fn restore_undone(e: &Env, skill: &Path) {
+        let back = list_backups(e)
+            .into_iter()
+            .find(|b| b.action == "restore")
+            .expect("restore backup");
+        undo(e, &back.id).expect("undo restore");
+        assert!(skill.symlink_metadata().is_err());
     }
 }

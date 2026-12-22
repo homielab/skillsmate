@@ -24,6 +24,10 @@ pub fn remove(env: &Env, skill: &InstalledSkill) -> Result<Outcome> {
     };
     let mut backup = Backup::new_in(env, project, "remove", &skill.meta.name)?;
     let result = (|| -> Result<Option<String>> {
+        if project.is_none() {
+            // First, so a rollback puts the same one back.
+            keep_baseline(env, &mut backup)?;
+        }
         for install in &skill.installs {
             if install.kind != LinkKind::Canonical
                 && Some(&install.path) != skill.canonical_path.as_ref()
@@ -41,8 +45,6 @@ pub fn remove(env: &Env, skill: &InstalledSkill) -> Result<Outcome> {
             return update_local_lock(dir, &mut backup, &skill.meta.name, |_| None);
         }
         let note = update_lock(env, &mut backup, &skill.meta.name, |_| None)?;
-        backup.m.baseline_before = load_baselines(env).get(&skill.meta.name).cloned();
-        backup.save()?;
         set_baseline(env, &skill.meta.name, None)?;
         Ok(note)
     })();

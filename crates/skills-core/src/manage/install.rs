@@ -12,7 +12,8 @@ use serde_json::Map;
 use std::path::Path;
 
 use super::backup::{Backup, Outcome};
-use super::update::{load_baselines, set_baseline};
+use super::remove::keep_baseline;
+use super::update::set_baseline;
 use super::util::{
     ensure_known_project, is_link_to, link_dir, link_dir_relative, project_root_exists, scope_of,
     update_local_lock, update_lock,
@@ -204,6 +205,10 @@ pub(super) fn install_steps(
     let base = target
         .parent()
         .ok_or_else(|| Error::Parse("invalid target".into()))?;
+    if backup.m.project.is_none() {
+        // First, so a rollback puts the same one back.
+        keep_baseline(env, backup)?;
+    }
     // 1. Write the new version next to the target.
     let tmp = tempfile::Builder::new()
         .prefix(".skillsmate-")
@@ -308,8 +313,6 @@ pub(super) fn install_steps(
             extra: Map::new(),
         })
     })?;
-    backup.m.baseline_before = load_baselines(env).get(name).cloned();
-    backup.save()?;
     set_baseline(env, name, Some(content_hash(files)))?;
     Ok((linked, note))
 }

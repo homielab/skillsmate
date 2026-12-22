@@ -20,6 +20,7 @@
 - Undo, Restore and moving a skill to another disk keep the links inside a skill's folder, and stop instead of leaving out a file they can't read.
 - Undoing a visibility change puts back only the skill visibility; everything else Claude Code wrote to its settings since stays.
 - A restore that fails halfway leaves the skill as it was, with no half-copied folder.
+- A full disk can no longer lose a skill: a remove, update, restore or undo that stops halfway leaves the skill in place or in a backup you can restore under Setup › Backups, also after a fix or an agent removal that stopped halfway.
 - Update on a skill that wasn't checked yet asks skills.sh about that skill only, not about every installed skill.
 - An update check no longer offers an update for a skill you removed, updated or edited while it ran or since; a skill changed outside SkillsMate reads as not checked instead of up to date.
 - "not checked" and "not on skills.sh" on Health count only skills that are still installed.

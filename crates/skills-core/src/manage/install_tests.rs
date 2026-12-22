@@ -3,6 +3,7 @@
 use super::*;
 use crate::lock::read_global;
 use crate::manage::testkit::*;
+use crate::manage::update::load_baselines;
 use crate::scan::scan_scope;
 use std::path::PathBuf;
 

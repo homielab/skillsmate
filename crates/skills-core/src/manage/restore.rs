@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::lock::{read_local, GlobalLockEntry, LocalLockEntry};
 use std::path::PathBuf;
 
-use super::backup::{backups_dir, list_backups, read_manifest, Backup, Manifest, Outcome};
+use super::backup::{backups_dir, discard, list_backups, read_manifest, Backup, Manifest, Outcome};
 use super::undo::UNDO_ACTION;
 use super::update::{load_baselines, set_baseline};
 use super::util::{
@@ -13,12 +13,15 @@ use super::util::{
     update_lock,
 };
 
-/// Changes to skill folders, whose backup holds what to put back.
+/// Changes to skill folders, whose backup holds what to put back. A fix or
+/// an agent change counts when it holds a folder: after one that stopped
+/// halfway, that copy may be the only whole one.
 pub(super) fn restorable(m: &Manifest) -> bool {
-    matches!(
-        m.action.as_str(),
-        "install" | "update" | "remove" | "restore" | "create" | UNDO_ACTION
-    )
+    match m.action.as_str() {
+        "install" | "update" | "remove" | "restore" | "create" | UNDO_ACTION => true,
+        "fix" | "link" | "unlink" => m.items.iter().any(|i| i.kind == "dir"),
+        _ => false,
+    }
 }
 
 pub(super) fn checked_backup_dir(env: &Env, backup_id: &str) -> Result<PathBuf> {
@@ -47,6 +50,10 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
     ensure_manifest(env, &dir, &m)?;
     let mut new = Backup::new_in(env, project, "restore", &m.skill)?;
     let result = (|| -> Result<Option<String>> {
+        if project.is_none() {
+            // Undo and a rollback reset the baseline to this.
+            new.m.baseline_before = load_baselines(env).get(&m.skill).cloned();
+        }
         // 1. Move what is at those places now out of the way.
         let mut paths: Vec<&PathBuf> = m
             .created
@@ -95,8 +102,6 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
             }
         };
         if project.is_none() {
-            // Undo resets the baseline to this, so record it either way.
-            new.m.baseline_before = load_baselines(env).get(&m.skill).cloned();
             new.save()?;
             if m.lock_touched {
                 set_baseline(env, &m.skill, m.baseline_before.clone())?;
@@ -117,7 +122,7 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
 pub fn delete_backup(env: &Env, backup_id: &str) -> Result<()> {
     let dir = checked_backup_dir(env, backup_id)?;
     read_manifest(&dir)?;
-    std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))
+    discard(&dir).map_err(|e| Error::io(&dir, e))
 }
 
 /// Deletes the backups made before `cutoff` (an ISO time like

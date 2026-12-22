@@ -5,7 +5,9 @@ use crate::error::{Error, Result};
 use crate::lock::{read_global, read_local, GlobalLockEntry, LocalLockEntry};
 use std::path::Path;
 
-use super::backup::{backups_dir, prune_backups, read_manifest, Backup, Item, Manifest};
+use super::backup::{
+    backups_dir, discard, prune_backups, read_manifest, save_manifest, Backup, Item, Manifest,
+};
 use super::batch::{undo_batch, BATCH_ACTION};
 use super::update::{load_baselines, set_baseline};
 use super::util::{
@@ -78,10 +80,19 @@ pub(super) fn check_undo(env: &Env, dir: &Path) -> Result<()> {
 /// `keep` = save the folders this removes in a new backup; `None` for the
 /// rollback of an operation that failed, whose folders are half-done work.
 pub(super) fn undo_dir(env: &Env, dir: &Path, keep: Option<Keep<'_>>) -> Result<String> {
-    let dir = dir.to_path_buf();
-    let m = read_manifest(&dir)?;
+    undo_manifest(env, dir, read_manifest(dir)?, keep)
+}
+
+/// [`undo_dir`] with the manifest given, for a backup whose manifest on disk
+/// may be behind.
+pub(super) fn undo_manifest(
+    env: &Env,
+    dir: &Path,
+    mut m: Manifest,
+    keep: Option<Keep<'_>>,
+) -> Result<String> {
     if m.action == BATCH_ACTION {
-        return undo_batch(env, &dir, m, keep);
+        return undo_batch(env, dir, m, keep);
     }
 
     let project = m.project.as_deref();
@@ -90,12 +101,12 @@ pub(super) fn undo_dir(env: &Env, dir: &Path, keep: Option<Keep<'_>>) -> Result<
     }
 
     if m.action == SETTINGS_ACTION {
-        undo_settings(env, &dir, &m)?;
-        let _ = std::fs::remove_dir_all(&dir);
+        undo_settings(env, dir, &m)?;
+        let _ = discard(dir);
         return Ok(m.skill);
     }
 
-    ensure_manifest(env, &dir, &m)?;
+    ensure_manifest(env, dir, &m)?;
 
     // Edits of a skill whose folder is a link: restore the files in place,
     // leaving the link alone.
@@ -111,7 +122,7 @@ pub(super) fn undo_dir(env: &Env, dir: &Path, keep: Option<Keep<'_>>) -> Result<
                     .map_err(|e| Error::io(&item.original, e))?;
                 let stored = dir.join(item.stored.as_deref().unwrap_or("item-0"));
                 undo_linked_edit(env, &m, item, &real, &stored, keep)?;
-                let _ = std::fs::remove_dir_all(&dir);
+                let _ = discard(dir);
                 return Ok(m.skill);
             }
         }
@@ -121,18 +132,29 @@ pub(super) fn undo_dir(env: &Env, dir: &Path, keep: Option<Keep<'_>>) -> Result<
         Some(keep) => Some(new_backup(env, &m, UNDO_ACTION, keep)?),
         None => None,
     };
-    let result = undo_items(env, &dir, &m, &mut saved);
+    let mut back = 0;
+    let result = undo_items(env, dir, &m, &mut saved, &mut back);
     // The new backup stays when it holds a folder, also after a failure:
-    // that folder is nowhere else now.
+    // that folder is nowhere else now. Each was recorded before it moved.
     if let Some(saved) = saved {
         if saved.m.items.iter().any(|i| i.kind == "dir") {
-            saved.save()?;
+            let _ = saved.save();
         } else {
-            let _ = std::fs::remove_dir_all(&saved.dir);
+            let _ = discard(&saved.dir);
         }
     }
-    result?;
-    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = result {
+        // What is back at its place is no longer in the backup: the backup
+        // stays, listing what it still holds, so the rest can be undone or
+        // restored. What the operation created is gone by then.
+        if back > 0 {
+            m.items.truncate(m.items.len() - back);
+            m.created.clear();
+            let _ = save_manifest(dir, &m);
+        }
+        return Err(e);
+    }
+    let _ = discard(dir);
     Ok(m.skill)
 }
 
@@ -168,39 +190,43 @@ fn undo_linked_edit(
     };
     let mut saved = new_backup(env, m, "edit", keep)?;
     let name = "item-0".to_owned();
-    let left = match move_dir_or_copy(real, &saved.dir.join(&name)) {
-        Ok(left) => left,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&saved.dir);
-            let _ = std::fs::remove_dir_all(&restored);
-            return Err(e);
-        }
-    };
-    // From here the new backup may hold the only whole copy: it stays.
+    // Recorded before the folder moves: from then on the new backup may
+    // hold the only whole copy, and it stays.
     saved.m.items.push(Item {
         original: item.original.clone(),
         kind: "dir".into(),
         target: None,
-        stored: Some(name),
+        stored: Some(name.clone()),
     });
     saved.m.created.push(item.original.clone());
-    let recorded = saved.save();
-    if let Some(left) = left {
-        let _ = std::fs::remove_dir_all(&restored);
-        return Err(left);
+    let moved = saved
+        .save()
+        .and_then(|()| move_dir_or_copy(real, &saved.dir.join(&name)));
+    match moved {
+        Ok(None) => std::fs::rename(&restored, real).map_err(|e| Error::io(real, e)),
+        Ok(Some(left)) => {
+            let _ = std::fs::remove_dir_all(&restored);
+            Err(left)
+        }
+        Err(e) => {
+            // Nothing moved.
+            let _ = discard(&saved.dir);
+            let _ = std::fs::remove_dir_all(&restored);
+            Err(e)
+        }
     }
-    std::fs::rename(&restored, real).map_err(|e| Error::io(real, e))?;
-    recorded
 }
 
 /// Removes what the operation created, puts back what it moved away, then
 /// the lock entry and baseline. With `saved`, what is removed goes into that
-/// backup, which becomes the way back to the state before this undo.
+/// backup, which becomes the way back to the state before this undo. `back`
+/// counts the items put back, the last of the manifest first.
 fn undo_items<'a>(
     env: &'a Env,
     dir: &Path,
     m: &Manifest,
     saved: &mut Option<Backup<'a>>,
+    back: &mut usize,
 ) -> Result<()> {
     let project = m.project.as_deref();
     // Remove what the operation created, newest first.
@@ -230,12 +256,13 @@ fn undo_items<'a>(
         match (item.kind.as_str(), &item.target, &item.stored) {
             ("symlink", Some(target), _) => link_raw(target, &item.original)?,
             // Whole at its place is what counts; what couldn't be removed
-            // from the backup goes with the backup.
+            // from the backup goes with the backup, which is unlisted first.
             ("dir", _, Some(stored)) => {
                 move_dir_or_copy(&dir.join(stored), &item.original)?;
             }
             _ => return Err(Error::Parse("corrupt backup manifest".into())),
         }
+        *back += 1;
         if let Some(saved) = saved {
             saved.created(&item.original)?;
         }
