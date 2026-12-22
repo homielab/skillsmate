@@ -175,16 +175,30 @@ fn keeps_canonical(env: &Env, project: Option<&Path>, name: &str, target: &Path)
 /// The lockfile's `installMode` of a skill installed with `--copy`.
 const COPY_MODE: &str = "copy";
 
-/// The real folders (not links) named `dir_name` that hold a skill in the
-/// agents' own skills folders, each once, with the agents that read it. Found
-/// on disk: `skills add -a <agent>` doesn't always record the install mode.
+/// The real folders (not links) named `dir_name` that hold a skill, each
+/// once, with the agents that read it: in the agents' own skills folders, and
+/// the canonical folder when the skill was installed there as a copy too, as
+/// the CLI counts them. Found on disk: `skills add -a <agent>` doesn't always
+/// record the install mode.
 fn agent_copies(
     env: &Env,
     scope: &Scope,
     base: &Path,
     dir_name: &str,
 ) -> Vec<(PathBuf, Vec<AgentId>)> {
+    let is_copy = |path: &Path| {
+        path.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && path.join(skill_md::SKILL_FILE).is_file()
+    };
     let mut copies: Vec<(PathBuf, Vec<AgentId>)> = Vec::new();
+    let canonical = base.join(dir_name);
+    if is_copy(&canonical) {
+        let readers = Agent::all()
+            .filter(|a| a.reads_canonical(scope))
+            .map(|a| a.id())
+            .collect();
+        copies.push((canonical, readers));
+    }
     for agent in Agent::all() {
         if agent.reads_canonical(scope) {
             continue;
@@ -200,8 +214,7 @@ fn agent_copies(
             ids.push(agent.id());
             continue;
         }
-        let is_folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
-        if is_folder && path.join(skill_md::SKILL_FILE).is_file() {
+        if is_copy(&path) {
             copies.push((path, vec![agent.id()]));
         }
     }

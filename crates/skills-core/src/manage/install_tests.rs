@@ -448,6 +448,76 @@ fn update_keeps_a_project_copy_where_it_is() {
     assert!(!dir.join(".agents").exists());
 }
 
+/// `skills add --copy` for a universal agent and Claude Code: a real folder
+/// in `.agents/skills` and another in `.claude/skills`, no link.
+#[test]
+fn update_refreshes_every_copy_of_a_copied_install() {
+    let check = |e: &Env, project: Option<&Path>, root: &Path| {
+        let copies = [
+            root.join(".agents/skills/pdf/references/forms.md"),
+            root.join(".claude/skills/pdf/references/forms.md"),
+        ];
+        let read = |path: &Path| std::fs::read_to_string(path).expect("read");
+        let both = agents(&["claude-code", "codex"]);
+        let out = update_in(e, project, "acme/skills", &files("v2"), &both).expect("update");
+        let mut linked = out.linked.clone();
+        linked.sort_unstable();
+        assert_eq!(linked, vec!["claude-code", "codex"]);
+        for copy in &copies {
+            assert_eq!(read(copy), "v2", "{}", copy.display());
+            assert!(is_real_folder(
+                copy.parent().and_then(Path::parent).expect("folder")
+            ));
+        }
+
+        undo(e, &out.backup_id).expect("undo");
+        for copy in &copies {
+            assert_eq!(read(copy), "v1", "{}", copy.display());
+        }
+    };
+
+    let home = tempfile::tempdir().expect("tempdir");
+    let e = env(home.path());
+    write_copy(&home.path().join(".agents/skills/pdf"), &files("v1"));
+    write_copy(&home.path().join(".claude/skills/pdf"), &files("v1"));
+    let mut lock = crate::lock::GlobalLock::default();
+    lock.skills.insert(
+        "pdf".into(),
+        GlobalLockEntry {
+            source: "acme/skills".into(),
+            source_type: "github".into(),
+            source_url: "https://github.com/acme/skills.git".into(),
+            git_ref: None,
+            skill_path: Some("skills/pdf/SKILL.md".into()),
+            skill_folder_hash: "abc".into(),
+            installed_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            plugin_name: None,
+            install_mode: Some("copy".into()),
+            extra: Map::new(),
+        },
+    );
+    crate::lock::write_global(&e, &lock).expect("lock");
+    check(&e, None, home.path());
+
+    let (_home, project, e) = known_project();
+    let dir = project.path();
+    write_copy(&dir.join(".agents/skills/pdf"), &files("v1"));
+    write_copy(&dir.join(".claude/skills/pdf"), &files("v1"));
+    std::fs::write(
+        dir.join("skills-lock.json"),
+        serde_json::json!({"version": 2, "skills": {"pdf": {
+            "source": "acme/skills",
+            "sourceType": "github",
+            "computedHash": lock_hash(&files("v1")),
+            "installMode": "copy"
+        }}})
+        .to_string(),
+    )
+    .expect("write");
+    check(&e, Some(dir), dir);
+}
+
 #[test]
 fn update_of_a_linked_install_and_install_over_a_copy_stay_canonical() {
     let home = tempfile::tempdir().expect("tempdir");
