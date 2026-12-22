@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::load;
 use crate::data::actions;
 use crate::data::backups::{self, BackupsView};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{GAP, PAD};
 use crate::ui::widgets::*;
@@ -115,7 +116,7 @@ impl Render for BackupsPage {
 
         let Some(v) = view.filter(|v| !v.rows.is_empty()) else {
             return page.child(if self.view.is_some() {
-                empty_state(
+                empty_state(Ic::Archive,
                     "No backups yet",
                     "SkillsMate backs up a skill before it installs over, updates, removes, edits or fixes it.",
                     vec![],

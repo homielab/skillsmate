@@ -5,6 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::observe;
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
@@ -99,6 +100,7 @@ impl Render for AgentsPage {
             .collect();
         if shown.is_empty() {
             return page.child(empty_state(
+                Ic::Search,
                 "No matches",
                 if self.show == Show::Detected && lib.detected_agents == 0 {
                     "No coding agents were detected on this computer."

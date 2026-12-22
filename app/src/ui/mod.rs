@@ -1,6 +1,7 @@
 //! The window. Renders what `data` builds and keeps only view state: the
 //! open page, filters, the open dialog.
 
+mod icons;
 mod overlays;
 mod pages;
 mod shell;
@@ -51,7 +52,10 @@ impl AssetSource for Assets {
                 "../../../packaging/icons/skillsmate-glyph.svg"
             ))));
         }
-        gpui_kit::assets::Assets.load(path)
+        match icons::AppIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

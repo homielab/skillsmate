@@ -9,6 +9,7 @@ use super::detail::markdown;
 use super::{load, observe};
 use crate::data::audits::AuditRow;
 use crate::data::preview::{self, Preview};
+use crate::ui::icons::Ic;
 use crate::ui::store::{PreviewOf, Store};
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -215,6 +216,7 @@ impl Render for PreviewPage {
         let url = of.url.clone();
         actions.push(
             button("preview-site", "View on skills.sh")
+                .icon(Ic::ExternalLink)
                 .ghost()
                 .on_click(on_store(&store, move |s, cx| s.open_url(&url, cx)))
                 .into_any_element(),
@@ -223,6 +225,7 @@ impl Render for PreviewPage {
             let key = key.clone();
             actions.push(
                 button("preview-open", "Open installed skill")
+                    .icon(Ic::Package)
                     .on_click(on_store(&store, move |s, cx| s.open_skill(key.clone(), cx)))
                     .into_any_element(),
             );
@@ -249,9 +252,11 @@ impl Render for PreviewPage {
             .child(page_header(title, "", loading, Some(back), actions, cx));
         if !self.error.is_empty() {
             return page.child(empty_state(
+                Ic::TriangleAlert,
                 "Can't preview this skill",
                 self.error.clone(),
                 vec![button("preview-retry", "Try again")
+                    .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(cx)))
                     .into_any_element()],
                 cx,
@@ -278,25 +283,29 @@ impl Render for PreviewPage {
                     .when(installed, |el| el.child(pill("Installed", Tone::Plain, cx))),
             )
             .child(body(d.description.clone(), cx));
-        let tile = |id: &'static str, label: &'static str, value: &str, note: &str| {
-            stat_tile(id, label, value.to_owned(), note.to_owned(), None, cx).into_any_element()
+        let tile = |id: &'static str, icon: Ic, label: &'static str, value: &str, note: &str| {
+            stat_tile(id, icon, label, value.to_owned(), note.to_owned(), None, cx)
+                .into_any_element()
         };
         let tiles = tiles(vec![
-            tile("p-size", "Size", &d.size, &d.files_count),
+            tile("p-size", Ic::Folder, "Size", &d.size, &d.files_count),
             tile(
                 "p-active",
+                Ic::FileText,
                 "When active",
                 &d.active_tokens,
                 "Tokens, loaded on use",
             ),
             tile(
                 "p-session",
+                Ic::Zap,
                 "Every session",
                 &d.startup_tokens,
                 "Tokens, name and description",
             ),
             tile(
                 "p-scripts",
+                Ic::SquareTerminal,
                 "Code your agent can run",
                 &d.scripts,
                 if d.allowed_tools.is_empty() {

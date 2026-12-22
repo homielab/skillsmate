@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::observe;
 use crate::data::actions;
 use crate::data::groups::{GroupList, GroupSkill, SkillGroup};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP, PAD, RADIUS};
 use crate::ui::widgets::*;
@@ -56,6 +57,15 @@ impl Kind {
                 empty_message: "Claude Code tells the model each skill's name and description at the start of a session, within a fixed budget. Once Claude Code has skills, this page shows whether they all fit.",
                 folded: true,
             },
+        }
+    }
+
+    /// What a group of this page is: a project, a plugin, a place.
+    fn icon(self) -> Ic {
+        match self {
+            Kind::Projects => Ic::Folder,
+            Kind::Plugins => Ic::Puzzle,
+            Kind::Visibility => Ic::Eye,
         }
     }
 
@@ -153,6 +163,7 @@ impl GroupsPage {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(sized_icon(self.kind.icon(), 15.).text_color(p.muted))
                     .child(
                         div()
                             .text_size(px(15.))
@@ -363,6 +374,7 @@ impl Render for GroupsPage {
             loading,
             None,
             vec![button("refresh", "Refresh")
+                .icon(Ic::RefreshCw)
                 .disabled(loading)
                 .on_click(on_store(&self.store, |s, cx| s.refresh(cx)))
                 .into_any_element()],
@@ -380,6 +392,7 @@ impl Render for GroupsPage {
         };
         if list.groups.is_empty() {
             return page.child(empty_state(
+                self.kind.icon(),
                 texts.empty_title,
                 texts.empty_message,
                 vec![],
@@ -410,6 +423,7 @@ impl Render for GroupsPage {
         if shown.is_empty() {
             let query = self.query.clone();
             return page.child(empty_state(
+                Ic::Search,
                 "No matches",
                 "Try a different filter.",
                 vec![button("clear", "Clear filter")

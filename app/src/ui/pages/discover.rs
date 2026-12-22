@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::{load, observe};
 use crate::data::explore::{self, CardList};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::PAD;
 use crate::ui::widgets::*;
@@ -178,13 +179,23 @@ impl Render for DiscoverPage {
 
         if typing {
             if !self.error.is_empty() {
-                return page.child(empty_state("Search failed", self.error.clone(), vec![], cx));
+                return page.child(empty_state(
+                    Ic::TriangleAlert,
+                    "Search failed",
+                    self.error.clone(),
+                    vec![],
+                    cx,
+                ));
             }
             return match &self.results {
                 None => page.child(skeleton(5, cx)),
-                Some(r) if r.rows.is_empty() => {
-                    page.child(empty_state("No matches", r.status.clone(), vec![], cx))
-                }
+                Some(r) if r.rows.is_empty() => page.child(empty_state(
+                    Ic::Search,
+                    "No matches",
+                    r.status.clone(),
+                    vec![],
+                    cx,
+                )),
                 Some(r) => page.children(self.cards("Results", r, cx)),
             };
         }
@@ -197,6 +208,7 @@ impl Render for DiscoverPage {
                 ))
                 .child(skeleton(5, cx)),
             Some(r) if r.rows.is_empty() => page.child(empty_state(
+                Ic::Compass,
                 "No recommendations yet",
                 r.status.clone(),
                 vec![],

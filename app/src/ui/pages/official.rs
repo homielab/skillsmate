@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::{grid_columns, load, observe};
 use crate::data::explore::{self, OfficialView};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
@@ -105,6 +106,7 @@ impl Render for OfficialPage {
                 self.loading,
                 None,
                 vec![button("reload", "Reload")
+                    .icon(Ic::RotateCw)
                     .disabled(self.loading)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
@@ -117,9 +119,11 @@ impl Render for OfficialPage {
                 return page.child(skeleton(5, cx));
             }
             return page.child(empty_state(
+                Ic::TriangleAlert,
                 "Couldn't load official skills",
                 self.error.clone(),
                 vec![button("retry", "Try again")
+                    .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
                 cx,
@@ -128,6 +132,7 @@ impl Render for OfficialPage {
         if view.rows.is_empty() {
             let filtered = !input_text(&self.filter, cx).is_empty();
             return page.child(empty_state(
+                Ic::Search,
                 if filtered {
                     "No matches"
                 } else {

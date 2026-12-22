@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, IconName, Sizable, Size as CSize};
+use gpui_kit::component::{Icon, Sizable, Size as CSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::icons::Ic;
 use super::store::{PreviewOf, Store};
 use super::theme::{pal, GAP, PAD, RADIUS, TITLEBAR};
 use crate::data::detail::DiffRow;
@@ -69,6 +70,7 @@ pub struct Button {
     busy: bool,
     disabled: bool,
     small: bool,
+    icon: Option<Ic>,
     on_click: Option<Handler>,
 }
 
@@ -80,6 +82,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         busy: false,
         disabled: false,
         small: false,
+        icon: None,
         on_click: None,
     }
 }
@@ -115,6 +118,11 @@ impl Button {
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// An icon before the label.
+    pub fn icon(mut self, icon: Ic) -> Self {
+        self.icon = Some(icon);
         self
     }
     pub fn on_click(mut self, f: Handler) -> Self {
@@ -168,8 +176,22 @@ impl RenderOnce for Button {
         el.when(self.busy, |el| {
             el.child(Spinner::new().with_size(CSize::XSmall).color(fg))
         })
+        .when_some(self.icon.filter(|_| !self.busy), |el, icon| {
+            el.child(sized_icon(icon, if self.small { 13. } else { 14. }).text_color(fg))
+        })
         .child(self.label)
     }
+}
+
+/// An icon `size` pixels wide, in the text colour around it unless given
+/// another.
+pub fn sized_icon(icon: Ic, size: f32) -> Icon {
+    Icon::new(icon).with_size(CSize::Size(px(size)))
+}
+
+/// A small muted icon, for a label or a line of details.
+pub fn hint_icon(icon: Ic, cx: &App) -> Icon {
+    sized_icon(icon, 13.).text_color(pal(cx).muted)
 }
 
 /// Clickable text with a hover background, used for "‹ Back" and links.
@@ -198,9 +220,9 @@ pub fn link_button(
 /// The arrow of something that opens: right when closed, down when open.
 pub fn chevron(open: bool, cx: &App) -> Icon {
     Icon::new(if open {
-        IconName::ChevronDown
+        Ic::ChevronDown
     } else {
-        IconName::ChevronRight
+        Ic::ChevronRight
     })
     .with_size(CSize::Small)
     .text_color(pal(cx).muted)
@@ -225,8 +247,7 @@ pub fn tick(on: bool, label: impl Into<SharedString>, cx: &App) -> Div {
                 .rounded(px(3.))
                 .border_1()
                 .border_color(if on { p.text } else { p.border })
-                .text_size(px(10.))
-                .when(on, |el| el.child("✓")),
+                .when(on, |el| el.child(sized_icon(Ic::Check, 10.))),
         )
         .child(small(label, cx))
 }
@@ -247,24 +268,36 @@ pub fn skill_file_buttons(
         "Show in file manager"
     };
     type Run = fn(&mut Store, &SkillLinks, &mut Context<Store>);
-    let mut items: Vec<(&'static str, &'static str, Run)> = vec![
-        ("file-open", "Open SKILL.md", Store::open_skill_md),
-        ("file-reveal", reveal, Store::reveal_skill),
-        ("file-copy-path", "Copy path", Store::copy_skill_path),
+    let mut items: Vec<(&'static str, &'static str, Ic, Run)> = vec![
+        (
+            "file-open",
+            "Open SKILL.md",
+            Ic::FileText,
+            Store::open_skill_md,
+        ),
+        ("file-reveal", reveal, Ic::FolderOpen, Store::reveal_skill),
+        (
+            "file-copy-path",
+            "Copy path",
+            Ic::Copy,
+            Store::copy_skill_path,
+        ),
     ];
     if !links.command.is_empty() {
         items.push((
             "file-copy-command",
             "Copy install command",
+            Ic::SquareTerminal,
             Store::copy_install_command,
         ));
     }
     items
         .into_iter()
-        .map(|(id, label, run)| {
+        .map(|(id, label, icon, run)| {
             let links = links.clone();
             button(id, label)
                 .small()
+                .icon(icon)
                 .on_click(on_store(store, move |s, cx| {
                     run(s, &links, cx);
                     after(s, cx);
@@ -399,8 +432,13 @@ pub fn page_header(
                 .when_some(back, |el, back| {
                     el.child(
                         div().flex().child(
-                            link_button("back", format!("‹ {}", back.label), back.on_click, cx)
-                                .ml(px(-6.)),
+                            link_button("back", back.label, back.on_click, cx)
+                                .flex()
+                                .items_center()
+                                .gap_0p5()
+                                .ml(px(-6.))
+                                .child(sized_icon(Ic::ChevronLeft, 14.))
+                                .flex_row_reverse(),
                         ),
                     )
                 })
@@ -445,6 +483,27 @@ pub fn section(
     actions: Vec<AnyElement>,
     cx: &App,
 ) -> Div {
+    section_with(None, title, note, actions, cx)
+}
+
+/// A section with an icon before its title.
+pub fn icon_section(
+    icon: Ic,
+    title: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    section_with(Some(icon), title, note, actions, cx)
+}
+
+fn section_with(
+    icon: Option<Ic>,
+    title: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
     let title = title.into();
     let note = note.into();
     let head = !title.is_empty() || !note.is_empty() || !actions.is_empty();
@@ -461,6 +520,9 @@ pub fn section(
                     .items_center()
                     .gap_2()
                     .flex_wrap()
+                    .when_some(icon, |el, icon| {
+                        el.child(sized_icon(icon, 15.).text_color(pal(cx).muted))
+                    })
                     .when(!title.is_empty(), |el| {
                         el.child(
                             div()
@@ -478,6 +540,7 @@ pub fn section(
 
 pub fn stat_tile(
     id: impl Into<ElementId>,
+    icon: Ic,
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     note: impl Into<SharedString>,
@@ -499,7 +562,8 @@ pub fn stat_tile(
             div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_1p5()
+                .child(hint_icon(icon, cx))
                 .child(small(label, cx).ellipsis().flex_1().min_w_0())
                 .when(on_click.is_some(), |el| el.child(chevron(false, cx))),
         )
@@ -578,6 +642,7 @@ pub fn bar_list(rows: &[Bar], empty: &str, cx: &App) -> AnyElement {
 }
 
 pub fn empty_state(
+    icon: Ic,
     title: impl Into<SharedString>,
     message: impl Into<SharedString>,
     actions: Vec<AnyElement>,
@@ -591,6 +656,17 @@ pub fn empty_state(
         .gap_2()
         .py(px(56.))
         .px(px(PAD))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(44.))
+                .mb_1()
+                .rounded_full()
+                .bg(pal(cx).subtle)
+                .child(sized_icon(icon, 20.).text_color(pal(cx).muted)),
+        )
         .child(
             div()
                 .text_size(px(15.))
@@ -709,7 +785,7 @@ pub fn search_field(state: &Entity<InputState>, cx: &App) -> AnyElement {
         .child(
             Input::new(state)
                 .prefix(
-                    Icon::new(IconName::Search)
+                    Icon::new(Ic::Search)
                         .with_size(CSize::Small)
                         .text_color(p.muted),
                 )

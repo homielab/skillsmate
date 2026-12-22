@@ -3,6 +3,7 @@ use gpui_kit::*;
 
 use super::{grid_columns, load, observe};
 use crate::data::explore::{self, TopicRow, TopicView};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
@@ -143,6 +144,7 @@ impl TopicsPage {
                     on_click: listen(cx, |this, _, cx| this.open(None, cx)),
                 }),
                 vec![button("open-site", "Open on skills.sh")
+                    .icon(Ic::ExternalLink)
                     .ghost()
                     .on_click(on_store(&self.store, move |s, cx| s.open_url(&url, cx)))
                     .into_any_element()],
@@ -150,6 +152,7 @@ impl TopicsPage {
             ));
         if !self.topic_error.is_empty() {
             return page.child(empty_state(
+                Ic::TriangleAlert,
                 "Couldn't load this topic",
                 self.topic_error.clone(),
                 vec![],
@@ -201,6 +204,7 @@ impl Render for TopicsPage {
                 self.loading,
                 None,
                 vec![button("reload", "Reload")
+                    .icon(Ic::RotateCw)
                     .disabled(self.loading)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
@@ -211,9 +215,11 @@ impl Render for TopicsPage {
                 return page.child(skeleton(5, cx));
             }
             return page.child(empty_state(
+                Ic::TriangleAlert,
                 "Couldn't load topics",
                 self.error.clone(),
                 vec![button("retry", "Try again")
+                    .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
                 cx,
@@ -221,6 +227,7 @@ impl Render for TopicsPage {
         };
         if topics.is_empty() {
             return page.child(empty_state(
+                Ic::Tags,
                 "Topics",
                 "Curated collections of skills by domain.",
                 vec![],

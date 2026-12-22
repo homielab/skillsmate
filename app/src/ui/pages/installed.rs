@@ -9,6 +9,7 @@ use super::observe;
 use crate::data::actions::{self, NewSkillCheck};
 use crate::data::library::{unused_note, Filter, SkillRow};
 use crate::data::source::SourceList;
+use crate::ui::icons::Ic;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
@@ -178,13 +179,13 @@ impl InstalledPage {
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(Input::new(&f.input)))
                 .child(
-                    button("find-skills", "Find skills")
+                    button("find-skills", "Find skills").icon(Ic::Compass)
                         .busy(looking)
                         .disabled(looking)
                         .on_click(listen(cx, |this, _, cx| this.look(cx))),
                 )
                 .child(
-                    button("choose-folder", "Choose folder…")
+                    button("choose-folder", "Choose folder…").icon(Ic::FolderOpen)
                         .disabled(looking)
                         .on_click(on_store(&store, |s, cx| s.look_folder(cx))),
                 ),
@@ -293,6 +294,7 @@ impl InstalledPage {
                             "Install…".to_owned()
                         },
                     )
+                    .icon(Ic::Download)
                     .primary()
                     .disabled(n == 0 || busy || looking)
                     .on_click(listen(cx, move |this, _, cx| {
@@ -443,7 +445,7 @@ impl InstalledPage {
                     })),
                 )
                 .child(
-                    button("create-skill", "Create…")
+                    button("create-skill", "Create…").icon(Ic::Plus)
                         .primary()
                         .disabled(!f.check.ok || busy)
                         .on_click(listen(cx, |this, _, cx| this.create(cx))),
@@ -535,14 +537,13 @@ impl InstalledPage {
             })
             .when(checked, |el| el.bg(p.text).text_color(p.card))
             .when(!checked, |el| el.hover(move |s| s.border_color(p.text)))
-            .text_size(px(11.))
             .cursor_pointer()
             .on_click(move |ev: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let shift = ev.modifiers().shift;
                 this.update(cx, |this, cx| this.toggle(ix, shift, cx)).ok();
             })
-            .when(checked, |el| el.child("✓"));
+            .when(checked, |el| el.child(sized_icon(Ic::Check, 11.)));
         div()
             .id(SharedString::from(format!("skill-{}", row.key)))
             .w_full()
@@ -611,7 +612,18 @@ impl InstalledPage {
                     .items_end()
                     .w(px(200.))
                     .gap_0p5()
-                    .child(small(row.source.clone(), cx).ellipsis().max_w_full())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .max_w_full()
+                            .child(hint_icon(
+                                if row.managed { Ic::Github } else { Ic::Folder },
+                                cx,
+                            ))
+                            .child(small(row.source.clone(), cx).ellipsis().min_w_0()),
+                    )
                     .child(small(row.meta.clone(), cx))
                     .when(!row.usage_short.is_empty(), |el| {
                         el.child(small(row.usage_short.clone(), cx).ellipsis().max_w_full())
@@ -639,6 +651,7 @@ impl InstalledPage {
                 let store = store.clone();
                 out.push(
                     button("update-selected", format!("Update {updatable}"))
+                        .icon(Ic::CircleArrowUp)
                         .primary()
                         .on_click(listen(cx, move |this, _, cx| {
                             let keys = this.take_selected(cx);
@@ -669,6 +682,7 @@ impl InstalledPage {
             }
             out.push(
                 button("remove-selected", format!("Remove {n}…"))
+                    .icon(Ic::Trash)
                     .danger()
                     .on_click(listen(cx, move |this, _, cx| {
                         let keys = this.take_selected(cx);
@@ -695,6 +709,7 @@ impl InstalledPage {
         // The rare ones stay quiet, so adding a skill is what stands out.
         out.push(
             button("import-set", "Import…")
+                .icon(Ic::Import)
                 .ghost()
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.import_set(cx)))
@@ -702,6 +717,7 @@ impl InstalledPage {
         );
         out.push(
             button("export-set", "Export…")
+                .icon(Ic::Share)
                 .ghost()
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.export_set(cx)))
@@ -709,6 +725,7 @@ impl InstalledPage {
         );
         out.push(
             button("refresh", "Refresh")
+                .icon(Ic::RefreshCw)
                 .ghost()
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.refresh(cx)))
@@ -717,6 +734,7 @@ impl InstalledPage {
         if has_updates {
             out.push(
                 button("update-all", update_all)
+                    .icon(Ic::CircleArrowUp)
                     .primary()
                     .disabled(s.loading)
                     .on_click(on_store(&store, |s, cx| s.update_all(cx)))
@@ -725,12 +743,14 @@ impl InstalledPage {
         }
         out.push(
             button("new-skill", "New skill")
+                .icon(Ic::Plus)
                 .disabled(self.form.is_some())
                 .on_click(on_store(&store, |s, cx| s.new_skill(cx)))
                 .into_any_element(),
         );
         out.push(
             button("install-from", "Install from…")
+                .icon(Ic::Download)
                 .variant(if has_updates {
                     Variant::Default
                 } else {
@@ -822,6 +842,7 @@ impl Render for InstalledPage {
                     .child(small(unused_note(&self.shown), cx).flex_1().min_w_0())
                     .child(
                         button("select-unused", "Select all")
+                            .icon(Ic::ListChecks)
                             .small()
                             .disabled(self.selected.len() == self.shown.len())
                             .on_click(listen(cx, |this, _, cx| {
@@ -837,17 +858,17 @@ impl Render for InstalledPage {
         if self.shown.is_empty() {
             let this = cx.entity().downgrade();
             return page.child(if skills.is_empty() {
-                empty_state(
+                empty_state(Ic::Package,
                     "No skills installed yet",
                     "Find skills on the Discover, Official and Topics pages, or install them with the skills CLI.",
-                    vec![button("discover", "Discover skills")
+                    vec![button("discover", "Discover skills").icon(Ic::Compass)
                         .primary()
                         .on_click(on_store(&store, |s, cx| s.go(Page::Discover, cx)))
                         .into_any_element()],
                     cx,
                 )
             } else {
-                empty_state(
+                empty_state(Ic::Search,
                     "No matches",
                     "Try a different filter.",
                     vec![button("clear", "Clear filters")

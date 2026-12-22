@@ -8,6 +8,7 @@ use super::health::finding_item;
 use super::{load, observe};
 use crate::data::actions;
 use crate::data::detail::{self, Detail, MdBlock};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -217,6 +218,7 @@ impl DetailPage {
                 )
                 .child(
                     button("save", "Save")
+                        .icon(Ic::Check)
                         .primary()
                         .busy(ed.saving)
                         .disabled(!ed.loaded)
@@ -302,6 +304,7 @@ impl Render for DetailPage {
             let key = d.key.clone();
             actions_row.push(
                 button("update", "Update")
+                    .icon(Ic::CircleArrowUp)
                     .primary()
                     .on_click(on_store(&store, move |s, cx| {
                         s.update_skill(key.clone(), cx)
@@ -319,6 +322,7 @@ impl Render for DetailPage {
                         "Check for updates"
                     },
                 )
+                .icon(Ic::RefreshCw)
                 .busy(checking)
                 .on_click(on_store(&store, |s, cx| s.check_updates(cx)))
                 .into_any_element(),
@@ -328,6 +332,7 @@ impl Render for DetailPage {
             let key = d.key.clone();
             actions_row.push(
                 button("add-to-project", "Add to project…")
+                    .icon(Ic::FolderPlus)
                     .on_click(on_store(&store, move |s, cx| {
                         s.add_to_project(key.clone(), cx)
                     }))
@@ -337,6 +342,7 @@ impl Render for DetailPage {
         if self.editor.is_none() {
             actions_row.push(
                 button("edit", "Edit SKILL.md")
+                    .icon(Ic::Pencil)
                     .on_click(listen(cx, |this, window, cx| {
                         this.start_editing(window, cx)
                     }))
@@ -347,6 +353,7 @@ impl Render for DetailPage {
             let url = d.url.clone();
             actions_row.push(
                 button("site", "View on skills.sh")
+                    .icon(Ic::ExternalLink)
                     .ghost()
                     .on_click(on_store(&store, move |s, cx| s.open_url(&url, cx)))
                     .into_any_element(),
@@ -355,6 +362,7 @@ impl Render for DetailPage {
         let key = d.key.clone();
         actions_row.push(
             button("remove", "Remove…")
+                .icon(Ic::Trash)
                 .danger()
                 .on_click(on_store(&store, move |s, cx| {
                     let key = key.clone();
@@ -389,6 +397,7 @@ impl Render for DetailPage {
         let tiles = tiles(vec![
             stat_tile(
                 "t-size",
+                Ic::Folder,
                 "Size",
                 d.size.clone(),
                 d.files_count.clone(),
@@ -398,6 +407,7 @@ impl Render for DetailPage {
             .into_any_element(),
             stat_tile(
                 "t-active",
+                Ic::FileText,
                 "When active",
                 d.active_tokens.clone(),
                 "Tokens, loaded on use",
@@ -407,6 +417,7 @@ impl Render for DetailPage {
             .into_any_element(),
             stat_tile(
                 "t-session",
+                Ic::Zap,
                 "Every session",
                 d.startup_tokens.clone(),
                 "Tokens, name and description",
@@ -416,6 +427,7 @@ impl Render for DetailPage {
             .into_any_element(),
             stat_tile(
                 "t-version",
+                Ic::GitBranch,
                 "Version",
                 d.update_label.clone(),
                 d.update_summary.clone(),
@@ -426,13 +438,15 @@ impl Render for DetailPage {
         ]);
 
         let findings = (!d.findings.is_empty()).then(|| {
-            section("Health", "", vec![], cx).mb(px(GAP)).child(
-                div().flex().flex_col().children(
-                    d.findings
-                        .iter()
-                        .map(|f| finding_item(f, false, None, &self.store, cx)),
-                ),
-            )
+            icon_section(Ic::HeartPulse, "Health", "", vec![], cx)
+                .mb(px(GAP))
+                .child(
+                    div().flex().flex_col().children(
+                        d.findings
+                            .iter()
+                            .map(|f| finding_item(f, false, None, &self.store, cx)),
+                    ),
+                )
         });
 
         let main: AnyElement = if self.editor.is_some() {
@@ -498,7 +512,7 @@ impl Render for DetailPage {
             .into_any_element()
         };
 
-        let used_by = section("Used by", d.usage.clone(), vec![], cx)
+        let used_by = icon_section(Ic::Bot, "Used by", d.usage.clone(), vec![], cx)
             .child(if d.agents.is_empty() {
                 muted("No detected agent can see this skill.", cx).into_any_element()
             } else {
@@ -566,7 +580,7 @@ impl Render for DetailPage {
                         .child(value.to_owned()),
                 )
         };
-        let facts = section("Details", "", vec![], cx)
+        let facts = icon_section(Ic::FileText, "Details", "", vec![], cx)
             .child(fact("Location", &d.location, true))
             .child(
                 div()

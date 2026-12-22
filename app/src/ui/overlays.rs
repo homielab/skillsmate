@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::icons::Ic;
 use super::store::{pages, Page, Store, Toast};
 use super::theme::{pal, RADIUS};
 use super::widgets::*;
@@ -689,6 +690,7 @@ impl Render for AccessScreen {
                     ))
                     .child(
                         button("grant", "Choose Home Folder…")
+                            .icon(Ic::FolderOpen)
                             .primary()
                             .on_click(grant),
                     )

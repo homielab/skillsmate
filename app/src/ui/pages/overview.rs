@@ -3,6 +3,7 @@ use gpui_kit::*;
 
 use super::{load, observe};
 use crate::data::explore::{self, CardList};
+use crate::ui::icons::Ic;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -87,6 +88,7 @@ impl OverviewPage {
                 .child(muted(note, cx).flex_1().min_w_0())
                 .child(
                     button("show-suggestions", label)
+                        .icon(Ic::Sparkles)
                         .primary()
                         .on_click(listen(cx, |this, _, cx| this.show_suggestions(cx))),
                 )
@@ -113,17 +115,19 @@ impl OverviewPage {
             .into_any_element(),
         };
         let mut actions = vec![button("open-discover", "Open Discover")
+            .icon(Ic::Compass)
             .on_click(on_store(store, |s, cx| s.go(Page::Discover, cx)))
             .into_any_element()];
         if w.no_agent.is_some() {
             actions.push(
                 button("open-agents", "See all agents")
+                    .icon(Ic::Bot)
                     .on_click(on_store(store, |s, cx| s.go(Page::Agents, cx)))
                     .into_any_element(),
             );
         }
         Some(
-            section("Welcome to SkillsMate", "", actions, cx)
+            icon_section(Ic::Sparkles, "Welcome to SkillsMate", "", actions, cx)
                 .mb(px(GAP))
                 .child(body(w.text, cx))
                 .child(strong(w.agents))
@@ -156,6 +160,7 @@ impl Render for OverviewPage {
                 if !update_all.is_empty() {
                     actions_row.push(
                         button("update-all", update_all)
+                            .icon(Ic::CircleArrowUp)
                             .primary()
                             .disabled(s.loading)
                             .on_click(on_store(store, |s, cx| s.update_all(cx)))
@@ -164,6 +169,7 @@ impl Render for OverviewPage {
                 }
                 actions_row.push(
                     button("refresh", "Refresh")
+                        .icon(Ic::RefreshCw)
                         .disabled(s.loading)
                         .on_click(on_store(store, |s, cx| s.refresh(cx)))
                         .into_any_element(),
@@ -184,6 +190,7 @@ impl Render for OverviewPage {
         let tiles = tiles(vec![
             stat_tile(
                 "t-skills",
+                Ic::Package,
                 "Skills installed",
                 o.skills.clone(),
                 o.skills_note.clone(),
@@ -193,6 +200,7 @@ impl Render for OverviewPage {
             .into_any_element(),
             stat_tile(
                 "t-agents",
+                Ic::Bot,
                 "Agents using skills",
                 o.agents.clone(),
                 o.agents_note.clone(),
@@ -202,6 +210,7 @@ impl Render for OverviewPage {
             .into_any_element(),
             stat_tile(
                 "t-startup",
+                Ic::Zap,
                 "Loaded at session start",
                 o.startup.clone(),
                 o.startup_note.clone(),
@@ -211,6 +220,7 @@ impl Render for OverviewPage {
             .into_any_element(),
             stat_tile(
                 "t-updated",
+                Ic::Clock,
                 "Last updated",
                 o.updated.clone(),
                 o.updated_note.clone(),
@@ -221,10 +231,12 @@ impl Render for OverviewPage {
         ]);
 
         let has_audits = s.audits.is_some();
-        let attention = section(
+        let attention = icon_section(
+            Ic::CircleAlert,
             "Needs attention",
             "",
             vec![button("check-audits", "Check security audits")
+                .icon(Ic::ShieldCheck)
                 .busy(s.checking_audits)
                 .on_click(on_store(store, move |s, cx| {
                     s.go(Page::Audits, cx);
@@ -253,15 +265,18 @@ impl Render for OverviewPage {
             el.child(
                 div().flex().child(
                     button("open-health", "Open Health")
+                        .icon(Ic::HeartPulse)
                         .on_click(on_store(store, |s, cx| s.go(Page::Health, cx))),
                 ),
             )
         });
 
-        let recent = section(
+        let recent = icon_section(
+            Ic::Clock,
             "Recently updated",
             "",
             vec![button("view-installed", "View all installed")
+                .icon(Ic::Package)
                 .on_click(on_store(store, |s, cx| s.go(Page::Installed, cx)))
                 .into_any_element()],
             cx,
@@ -297,17 +312,26 @@ impl Render for OverviewPage {
                 .into_any_element()
         });
 
-        let per_agent =
-            section("Skills per agent", o.per_agent_note.clone(), vec![], cx).child(bar_list(
-                &o.per_agent,
-                "No detected agent can see your skills yet.",
-                cx,
-            ));
-        let per_source = section("Sources", o.per_source_note.clone(), vec![], cx).child(bar_list(
-            &o.per_source,
-            "No skills installed yet.",
+        let per_agent = icon_section(
+            Ic::Bot,
+            "Skills per agent",
+            o.per_agent_note.clone(),
+            vec![],
+            cx,
+        )
+        .child(bar_list(
+            &o.per_agent,
+            "No detected agent can see your skills yet.",
             cx,
         ));
+        let per_source = icon_section(
+            Ic::GitBranch,
+            "Sources",
+            o.per_source_note.clone(),
+            vec![],
+            cx,
+        )
+        .child(bar_list(&o.per_source, "No skills installed yet.", cx));
 
         if let Some(welcome) = self.welcome(cx) {
             // Nothing is installed, so the charts would be empty.

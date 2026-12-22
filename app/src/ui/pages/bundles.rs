@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::{load, observe};
 use crate::data::bundles::{self, BundleRow, BundlesView, ProjectRow};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -189,6 +190,7 @@ impl BundlesPage {
                 )
                 .child(
                     button("group-save", "Save")
+                        .icon(Ic::Check)
                         .primary()
                         .busy(form.saving)
                         .disabled(form.picked.is_empty())
@@ -286,6 +288,7 @@ impl Render for BundlesPage {
             view.is_none() && self.error.is_empty(),
             None,
             vec![button("group-new", "New group")
+                .icon(Ic::Plus)
                 .primary()
                 .disabled(!can_add)
                 .on_click(listen(cx, |this, window, cx| {
@@ -299,6 +302,7 @@ impl Render for BundlesPage {
             .child(header);
         if !self.error.is_empty() {
             return page.child(empty_state(
+                Ic::TriangleAlert,
                 "Can't show your groups",
                 self.error.clone(),
                 vec![],
@@ -312,7 +316,7 @@ impl Render for BundlesPage {
             return page.child(self.form(form, &view.skills, cx));
         }
         if view.groups.is_empty() {
-            return page.child(empty_state(
+            return page.child(empty_state(Ic::Layers,
                 "No groups yet",
                 if view.skills.is_empty() {
                     "Groups are for the global skills Claude Code has, and it has none yet."

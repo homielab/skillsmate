@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::component::{Icon, IconName, Sizable, Size as CSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::icons::Ic;
 use super::overlays::{self, AccessScreen, CommandPalette};
 use super::pages;
 use super::store::{page_label, pages, Page, PreviewOf, Store, NAV};
@@ -19,21 +19,21 @@ use super::{
 use crate::data::state::AppState;
 
 /// The sidebar's icon for a page.
-fn page_icon(page: Page) -> IconName {
+fn page_icon(page: Page) -> Ic {
     match page {
-        Page::Overview => IconName::LayoutDashboard,
-        Page::Installed => IconName::CircleCheck,
-        Page::Projects => IconName::Folder,
-        Page::Plugins => IconName::MemoryStick,
-        Page::Visibility => IconName::Eye,
-        Page::Health => IconName::Heart,
-        Page::Audits => IconName::Inspector,
-        Page::Discover => IconName::Globe,
-        Page::Official => IconName::Star,
-        Page::Topics => IconName::BookOpen,
-        Page::Agents => IconName::Bot,
-        Page::Groups => IconName::GalleryVerticalEnd,
-        Page::Backups => IconName::HardDrive,
+        Page::Overview => Ic::LayoutDashboard,
+        Page::Installed => Ic::Package,
+        Page::Projects => Ic::Folders,
+        Page::Plugins => Ic::Puzzle,
+        Page::Visibility => Ic::Eye,
+        Page::Health => Ic::HeartPulse,
+        Page::Audits => Ic::ShieldCheck,
+        Page::Discover => Ic::Compass,
+        Page::Official => Ic::BadgeCheck,
+        Page::Topics => Ic::Tags,
+        Page::Agents => Ic::Bot,
+        Page::Groups => Ic::Layers,
+        Page::Backups => Ic::Archive,
     }
 }
 
@@ -240,11 +240,11 @@ impl Shell {
                             .when(current == Some(page), |el| {
                                 el.font_weight(FontWeight::MEDIUM)
                             })
-                            .child(
-                                Icon::new(page_icon(page))
-                                    .with_size(CSize::Size(px(15.)))
-                                    .text_color(if on { p.text } else { p.muted }),
-                            )
+                            .child(sized_icon(page_icon(page), 15.).text_color(if on {
+                                p.text
+                            } else {
+                                p.muted
+                            }))
                             .child(div().flex_1().ellipsis().child(*label))
                             .when(!badge.is_empty(), |el| {
                                 el.child(
@@ -281,6 +281,7 @@ impl Shell {
             let b = if !s.app_update.url.is_empty() {
                 let url = s.app_update.url.clone();
                 button("app-download", "Download")
+                    .icon(Ic::Download)
                     .primary()
                     .small()
                     .on_click(on_store(&self.store, move |s, cx| s.open_url(&url, cx)))
@@ -294,6 +295,7 @@ impl Shell {
                     },
                 )
                 .small()
+                .icon(Ic::RefreshCw)
                 .busy(s.checking_app)
                 .on_click(on_store(&self.store, |s, cx| s.check_app(true, cx)))
             };
@@ -343,7 +345,14 @@ impl Shell {
                         .text_color(p.muted)
                         .cursor_pointer()
                         .hover(move |s| s.border_color(p.muted))
-                        .child("Go to…")
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(hint_icon(Ic::Search, cx))
+                                .child("Go to…"),
+                        )
                         .child(
                             div()
                                 .text_size(px(11.))

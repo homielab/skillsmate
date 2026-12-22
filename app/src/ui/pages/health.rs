@@ -7,6 +7,7 @@ use super::observe;
 use crate::data::actions;
 use crate::data::groups::GLOBAL_SCOPE;
 use crate::data::health::{CompareSide, FindingRow};
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{pal, GAP};
 use crate::ui::widgets::*;
@@ -155,15 +156,16 @@ fn compare_side(side: &CompareSide, id: usize, store: &Entity<Store>, cx: &App) 
                     el.child(visibility("Name only", "name-only", 0))
                         .child(visibility("Turn off", "off", 1))
                 })
-                .child(button(("compare-remove", id), "Remove…").on_click(on_store(
-                    store,
-                    move |s, cx| {
-                        let key = remove.clone();
-                        s.act(cx, move |st| async move {
-                            actions::prepare_remove(&st, key).await.map(Some)
-                        })
-                    },
-                ))),
+                .child(
+                    button(("compare-remove", id), "Remove…")
+                        .icon(Ic::Trash)
+                        .on_click(on_store(store, move |s, cx| {
+                            let key = remove.clone();
+                            s.act(cx, move |st| async move {
+                                actions::prepare_remove(&st, key).await.map(Some)
+                            })
+                        })),
+                ),
         )
 }
 
@@ -220,6 +222,7 @@ impl Render for HealthPage {
             s.loading || checking,
             None,
             vec![button("refresh", "Refresh")
+                .icon(Ic::RefreshCw)
                 .disabled(s.loading)
                 .on_click(on_store(store, |s, cx| s.refresh(cx)))
                 .into_any_element()],
@@ -229,6 +232,7 @@ impl Render for HealthPage {
         let tiles = tiles(vec![
             stat_tile(
                 "t-problems",
+                Ic::CircleAlert,
                 "Problems",
                 h.problems.to_string(),
                 "Broken or not loading",
@@ -238,6 +242,7 @@ impl Render for HealthPage {
             .into_any_element(),
             stat_tile(
                 "t-warnings",
+                Ic::TriangleAlert,
                 "Warnings",
                 h.warnings.to_string(),
                 "Working, but not as intended",
@@ -247,6 +252,7 @@ impl Render for HealthPage {
             .into_any_element(),
             stat_tile(
                 "t-tips",
+                Ic::Lightbulb,
                 "Tips",
                 h.tips.to_string(),
                 "Ways to improve",
@@ -256,6 +262,7 @@ impl Render for HealthPage {
             .into_any_element(),
             stat_tile(
                 "t-startup",
+                Ic::Zap,
                 "Loaded every session",
                 h.startup.clone(),
                 h.startup_note.clone(),
@@ -280,7 +287,7 @@ impl Render for HealthPage {
                 } else {
                     "Check for updates"
                 },
-            )
+            ).icon(Ic::RefreshCw)
             .variant(if checked {
                 Variant::Default
             } else {
@@ -335,7 +342,7 @@ impl Render for HealthPage {
                                     })),
                             )
                             .child(
-                                button(("update", i), "Update")
+                                button(("update", i), "Update").icon(Ic::CircleArrowUp)
                                     .primary()
                                     .on_click(on_store(store, move |s, cx| {
                                         s.update_skill(k2.clone(), cx)
@@ -433,7 +440,7 @@ impl Render for HealthPage {
                         .into_any_element()
                 })
                 .collect();
-        let findings_section = section("Findings", "", actions_row, cx)
+        let findings_section = icon_section(Ic::HeartPulse, "Findings", "", actions_row, cx)
             .when(broken > 1, |el| {
                 el.child(
                     div()

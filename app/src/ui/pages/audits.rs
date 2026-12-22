@@ -3,6 +3,7 @@ use gpui_kit::*;
 
 use super::observe;
 use crate::data::state::plural;
+use crate::ui::icons::Ic;
 use crate::ui::store::Store;
 use crate::ui::theme::{GAP, PAD};
 use crate::ui::widgets::*;
@@ -44,6 +45,7 @@ impl Render for AuditsPage {
             None,
             vec![
                 button("all-audits", "All audits")
+                    .icon(Ic::ShieldCheck)
                     .ghost()
                     .on_click(on_store(store, |s, cx| {
                         s.open_url("https://www.skills.sh/audits", cx)
@@ -57,6 +59,7 @@ impl Render for AuditsPage {
                         "Check my skills"
                     },
                 )
+                .icon(Ic::ShieldCheck)
                 .variant(if audits.is_some() {
                     Variant::Default
                 } else {
@@ -77,7 +80,7 @@ impl Render for AuditsPage {
             .child(header);
 
         let Some(a) = audits.filter(|a| !a.rows.is_empty()) else {
-            return page.child(empty_state(
+            return page.child(empty_state(Ic::ShieldCheck,
                 if s.audits.is_some() {
                     "No skills to audit"
                 } else {
