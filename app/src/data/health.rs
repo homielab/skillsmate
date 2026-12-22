@@ -1,6 +1,7 @@
 //! The Health page: local findings, online update checks, and one-click fixes.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -58,9 +59,9 @@ impl UpdateInfo {
 #[derive(Default)]
 pub struct UpdatesState {
     pub results: HashMap<String, UpdateInfo>,
-    /// How many skills the last check of the whole library covered; 0 until
-    /// one ran.
-    pub checked: usize,
+    /// The skills the last check of the whole library covered and that are
+    /// still installed; empty until one ran.
+    pub checked: HashSet<String>,
     /// Skills skills.sh has no published copy of.
     pub unavailable: HashSet<String>,
     /// Skills that couldn't be fetched, offline for example.
@@ -75,7 +76,7 @@ impl UpdatesState {
     /// the last check didn't see.
     pub fn changed_since(&mut self, skill: &str) {
         self.forget(skill);
-        self.stale = self.checked > 0;
+        self.stale = !self.checked.is_empty();
     }
 
     /// `skill` was updated or removed: what the check said about it is over.
@@ -96,7 +97,10 @@ impl UpdatesState {
         });
         self.unavailable.retain(|n| installed.contains(n.as_str()));
         self.failed.retain(|n| installed.contains(n.as_str()));
-        self.stale |= changed && self.checked > 0;
+        // A removed skill isn't one of "your skills" in the lines anymore.
+        self.checked.retain(|n| installed.contains(n.as_str()));
+        self.stale |= changed;
+        self.stale &= !self.checked.is_empty();
     }
 
     /// Updates that lose nothing.
@@ -110,7 +114,7 @@ impl UpdatesState {
 
 /// The line under Updates when there is no update to list.
 fn nothing_listed(u: &UpdatesState) -> String {
-    if u.checked == 0 {
+    if u.checked.is_empty() {
         "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.".to_owned()
     } else if !u.failed.is_empty() {
         format!(
@@ -119,7 +123,7 @@ fn nothing_listed(u: &UpdatesState) -> String {
         )
     } else if u.stale {
         "Your skills changed since this check. Check again to compare them.".to_owned()
-    } else if u.unavailable.len() >= u.checked {
+    } else if u.unavailable.len() >= u.checked.len() {
         "skills.sh has no published copy of your skills to compare with.".to_owned()
     } else if !u.unavailable.is_empty() {
         "Every other skill matches its published version.".to_owned()
@@ -360,7 +364,7 @@ pub fn health_view(st: &State) -> HealthView {
         .collect();
 
     // Empty until a check has run, so the "Check for updates" prompt stays.
-    let updates_status = if updates.checked == 0 {
+    let updates_status = if updates.checked.is_empty() {
         String::new()
     } else {
         let mut parts: Vec<String> = Vec::new();
@@ -472,13 +476,23 @@ pub async fn check_updates(state: &AppState) -> Result<UpdatesChecked, String> {
 pub async fn check_skill(state: &AppState, key: &str) -> Result<(), String> {
     let client = state.directory()?;
     let env = state.env()?;
+    check_skill_with(state, key, |targets| check_all(client, env, targets)).await
+}
+
+/// `check_skill`, with `ask` standing for the requests to skills.sh: it gets
+/// everything that is sent.
+async fn check_skill_with<F, Fut>(state: &AppState, key: &str, ask: F) -> Result<(), String>
+where
+    F: FnOnce(Vec<Target>) -> Fut,
+    Fut: Future<Output = Vec<Done>>,
+{
     let targets = targets(&state.lock(), Some(key));
     if targets.is_empty() {
         return Err(format!(
             "{key} didn't come from skills.sh, so there is no published version to update to."
         ));
     }
-    let results = check_all(client, env, targets).await;
+    let results = ask(targets).await;
     finish(state, results, false).await?;
     let st = state.lock();
     if st.updates.results.contains_key(key) {
@@ -497,7 +511,8 @@ pub async fn check_skill(state: &AppState, key: &str) -> Result<(), String> {
 /// Takes in a check's results. The check ran without the lock, so a result
 /// about a skill that was removed or changed meanwhile is dropped: it
 /// describes a copy that is gone. `whole` = every skill was checked, so
-/// these results replace all earlier ones.
+/// these results replace all earlier ones; a skills.sh skill they don't
+/// cover (changed or added meanwhile) leaves the check outdated.
 async fn finish(state: &AppState, results: Vec<Done>, whole: bool) -> Result<(), String> {
     let results = blocking(move || {
         results
@@ -515,13 +530,13 @@ async fn finish(state: &AppState, results: Vec<Done>, whole: bool) -> Result<(),
     if whole {
         *u = UpdatesState::default();
     }
-    let mut taken = 0;
+    let mut taken = HashSet::new();
     for r in results {
         let mut installed = st.library.skills.iter();
         if !installed.any(|s| s.meta.name == r.name && s.primary_path() == r.path) {
             continue;
         }
-        taken += 1;
+        taken.insert(r.name.clone());
         u.forget(&r.name);
         match r.checked {
             Checked::Done(info) => {
@@ -536,6 +551,9 @@ async fn finish(state: &AppState, results: Vec<Done>, whole: bool) -> Result<(),
         }
     }
     if whole {
+        let missed = targets(st, None).iter().any(|t| !taken.contains(&t.name));
+        let u = &mut st.updates;
+        u.stale = missed && !taken.is_empty();
         u.checked = taken;
     }
     Ok(())
@@ -608,8 +626,9 @@ async fn check_all(client: DirectoryClient, env: Arc<Env>, targets: Vec<Target>)
         });
     }
     let mut out = Vec::new();
-    while let Some(Ok(r)) = set.join_next().await {
-        out.push(r);
+    // A request that broke off has no result: `finish` sees its skill missing.
+    while let Some(r) = set.join_next().await {
+        out.extend(r);
     }
     out
 }
@@ -713,9 +732,10 @@ mod tests {
             let v = health_view(&state.lock());
             (v.updates_status, v.updates_note)
         };
-        let names = |n: usize| (0..n).map(|i| format!("skill-{i}")).collect();
+        let names =
+            |n: usize| -> HashSet<String> { (0..n).map(|i| format!("skill-{i}")).collect() };
         let checked = |unavailable, failed, stale| UpdatesState {
-            checked: 2,
+            checked: names(2),
             unavailable: names(unavailable),
             failed: names(failed),
             stale,
@@ -751,7 +771,9 @@ mod tests {
         let before = health_view(&state.lock()).badge;
         {
             let mut st = state.lock();
-            st.updates.checked = 3;
+            st.updates.checked = [MANAGED[0], MANAGED[1], "current"]
+                .map(str::to_owned)
+                .into();
             st.updates.unavailable.insert("elsewhere".to_owned());
             let results = &mut st.updates.results;
             results.insert(MANAGED[1].to_owned(), info(UpdateState::UpdateAvailable));
@@ -819,6 +841,79 @@ mod tests {
     }
 
     #[test]
+    fn update_on_one_skill_sends_that_skill_only() {
+        use std::sync::Mutex;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let sent = Mutex::new(Vec::new());
+        let ask = |targets: Vec<Target>| {
+            sent.lock().expect("sent").extend(
+                targets
+                    .iter()
+                    .map(|t| (t.name.clone(), t.source.clone(), t.slugs.clone())),
+            );
+            let done = targets
+                .into_iter()
+                .map(|t| Done {
+                    name: t.name,
+                    path: t.path,
+                    checked: Checked::Unavailable,
+                })
+                .collect();
+            async move { done }
+        };
+        let result = testkit::run(check_skill_with(&state, MANAGED[0], ask));
+        assert!(result.is_err(), "no published copy");
+        let sent = sent.into_inner().expect("sent");
+        let [(name, source, slugs)] = sent.as_slice() else {
+            panic!("one request, got {}", sent.len());
+        };
+        assert_eq!((name.as_str(), source.as_str()), (MANAGED[0], SOURCE));
+        assert!(slugs.iter().all(|slug| slug == MANAGED[0]));
+        // It says nothing about the whole library.
+        let st = state.lock();
+        assert!(st.updates.checked.is_empty());
+        assert!(st.updates.unavailable.contains(MANAGED[0]));
+    }
+
+    #[test]
+    fn removing_a_checked_skill_keeps_the_lines_true() {
+        use crate::data::library::refresh;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let results: Vec<Done> = MANAGED
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
+                let done = checked_now(&state, key, UpdateState::UpToDate);
+                if i == 0 {
+                    done
+                } else {
+                    Done {
+                        checked: Checked::Unavailable,
+                        ..done
+                    }
+                }
+            })
+            .collect();
+        let matching = results[0].path.clone();
+        testkit::run(finish(&state, results, true)).expect("finish");
+        let st = state.lock();
+        assert_eq!(st.updates.checked.len(), MANAGED.len());
+        assert!(!st.updates.stale);
+        let other_matches = health_view(&st).updates_note;
+        drop(st);
+
+        // The one skill that matched is removed: no "other" skill matches.
+        std::fs::remove_dir_all(&matching).expect("remove");
+        testkit::run(refresh(&state)).expect("refresh");
+        let st = state.lock();
+        assert_eq!(st.updates.checked.len(), MANAGED.len() - 1);
+        assert_eq!(st.updates.unavailable.len(), st.updates.checked.len());
+        assert_ne!(health_view(&st).updates_note, other_matches);
+    }
+
+    #[test]
     fn a_result_about_a_skill_that_changed_meanwhile_is_dropped() {
         use crate::data::actions::update_all_keys;
         let available = UpdateState::UpdateAvailable;
@@ -837,7 +932,17 @@ mod tests {
         );
         testkit::run(finish(&state, results, true)).expect("finish");
         assert_eq!(update_all_keys(&state.lock()), [MANAGED[1]]);
-        assert_eq!(state.lock().updates.checked, 1);
+        // The edited one wasn't compared: nothing says every skill matches.
+        let st = state.lock();
+        assert_eq!(st.updates.checked.len(), 1);
+        assert!(st.updates.stale);
+        let view = health_view(&st);
+        assert!(
+            view.updates_status.contains("changed"),
+            "{}",
+            view.updates_status
+        );
+        drop(st);
 
         // Removed while the check ran, with and without a result.
         let home = testkit::home();

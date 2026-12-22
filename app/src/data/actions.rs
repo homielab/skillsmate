@@ -645,7 +645,12 @@ pub async fn prepare_create(
 
 /// Asks to update a skill to the version fetched by the last update check.
 /// `None` when that skill hasn't been checked yet: run a check first.
-pub async fn prepare_update(state: &AppState, key: String) -> Result<Option<Confirm>, String> {
+/// With the confirmation: whether the installed copy already has every file
+/// of the published version as it is.
+pub async fn prepare_update(
+    state: &AppState,
+    key: String,
+) -> Result<Option<(Confirm, bool)>, String> {
     let env = state.env()?;
     let found = state
         .lock()
@@ -685,12 +690,21 @@ pub async fn prepare_update(state: &AppState, key: String) -> Result<Option<Conf
         .results
         .get(&key)
         .map_or(UpdateState::UpdateAvailable, |u| u.state);
+    let same = diff.is_empty();
     let facts = UpdateFacts {
         risks,
         state: update_state,
         diff,
     };
-    confirm_install(state, &env, source, files, Some(facts), vec![None]).map(Some)
+    let confirm = confirm_install(state, &env, source, files, Some(facts), vec![None])?;
+    Ok(Some((confirm, same)))
+}
+
+/// What "Update" on a skill comes to.
+pub enum UpdateAsk {
+    Confirm(Confirm),
+    /// Nothing to update: said instead of a dialog with no change in it.
+    UpToDate(String),
 }
 
 /// "Update" on a skill: asks to update it, comparing it with skills.sh first
@@ -698,9 +712,9 @@ pub async fn prepare_update(state: &AppState, key: String) -> Result<Option<Conf
 pub async fn prepare_update_checking(
     state: &AppState,
     key: String,
-) -> Result<(Confirm, crate::data::library::LibraryView), String> {
-    let confirm = match prepare_update(state, key.clone()).await? {
-        Some(confirm) => confirm,
+) -> Result<(UpdateAsk, crate::data::library::LibraryView), String> {
+    let (confirm, same) = match prepare_update(state, key.clone()).await? {
+        Some(found) => found,
         None => {
             crate::data::health::check_skill(state, &key).await?;
             prepare_update(state, key.clone())
@@ -708,7 +722,14 @@ pub async fn prepare_update_checking(
                 .ok_or_else(|| format!("{key} changed while it was checked. Try again."))?
         }
     };
-    Ok((confirm, crate::data::library::library_view(&state.lock())))
+    let ask = if same {
+        // Not carried out, so its ticket is given back.
+        cancel_pending(state, confirm.ticket).await?;
+        UpdateAsk::UpToDate(format!("{key} already matches its published version."))
+    } else {
+        UpdateAsk::Confirm(confirm)
+    };
+    Ok((ask, crate::data::library::library_view(&state.lock())))
 }
 
 /// A project skill and its entry in the project's `skills-lock.json`.
@@ -2266,7 +2287,8 @@ mod tests {
         );
         let confirm = testkit::run(prepare_update(&state, key.to_owned()))
             .expect("confirm")
-            .expect("checked before");
+            .expect("checked before")
+            .0;
         let added: Vec<(&str, bool)> = confirm
             .diff
             .iter()
@@ -2285,6 +2307,30 @@ mod tests {
         // Anything else has nothing to compare.
         let remove = testkit::run(prepare_remove(&state, key.to_owned())).expect("confirm");
         assert!(remove.diff.is_empty());
+    }
+
+    #[test]
+    fn update_on_a_skill_that_matches_asks_nothing() {
+        use crate::data::health::UpdateInfo;
+        let home = testkit::home();
+        let key = MANAGED[0];
+        let state = testkit::scanned(&home);
+        let folder = home.path().join(".agents/skills").join(key);
+        let remote = read_skill_files(&folder).expect("files");
+        state.lock().updates.results.insert(
+            key.to_owned(),
+            UpdateInfo {
+                state: UpdateState::UpToDate,
+                diff: Default::default(),
+                remote,
+                source: testkit::SOURCE.to_owned(),
+                local: String::new(),
+            },
+        );
+        let (ask, _) = testkit::run(prepare_update_checking(&state, key.to_owned())).expect("ask");
+        assert!(matches!(ask, UpdateAsk::UpToDate(_)));
+        // No dialog, so nothing waits for an answer.
+        assert!(state.lock().actions.prepared.is_empty());
     }
 
     #[test]
@@ -2319,7 +2365,8 @@ mod tests {
         );
         let confirm = testkit::run(prepare_update(&state, key.to_owned()))
             .expect("confirm")
-            .expect("checked before");
+            .expect("checked before")
+            .0;
         // The update is the one that brings it into the skill: said so.
         assert!(
             confirm.message.contains(Rule::PipeToShell.title()),

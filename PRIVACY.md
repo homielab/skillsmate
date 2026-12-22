@@ -21,7 +21,7 @@ In the Mac App Store version, macOS asks you to choose your home folder once. Sk
 SkillsMate contacts these services only when you use the feature that needs them, except for the check for a new SkillsMate version noted under GitHub:
 
 - **skills.sh** (search, Discover, Official, Topics, the starter skills Overview suggests when you press Show suggestions, previewing, installing and updating skills): your search terms, and the names and sources of skills you preview, install or update. A preview also asks skills.sh for that skill's security audits.
-- **skills.sh audits and update checks** (only when you click Check): the names and sources of your installed skills. Update on a skill that no check covered yet compares that one skill first, which sends its name and source and nothing about your other skills.
+- **skills.sh audits and update checks** (only when you click Check): the names and sources of your installed skills. Update on a skill that no check covered yet, or that you edited since its check, compares that one skill first, which sends its name and source and nothing about your other skills.
 - **skills.sh update check at start** (off by default; only after you tick "Check when SkillsMate starts" on Health, and at most once a day): the names and sources of your installed skills, the same as when you click Check. Untick it to stop.
 - **GitHub**: when you use Install from… with a repo, requests for that repo's file list and the files of the skills you pick; in the downloadable versions, each time SkillsMate starts and when you check for app updates, a request for the latest SkillsMate release.
 

@@ -315,6 +315,7 @@ impl HealthPage {
                     .enumerate()
                     .map(|(i, u)| {
                         let (k1, k2) = (u.key.clone(), u.key.clone());
+                        let updating = s.updating.contains(&u.key);
                         let mut meta = u.source.clone();
                         if !u.summary.is_empty() {
                             meta.push_str(" · ");
@@ -349,8 +350,10 @@ impl HealthPage {
                                     })),
                             )
                             .child(
-                                button(("update", i), "Update").icon(Ic::CircleArrowUp)
+                                button(("update", i), if updating { "Checking…" } else { "Update" })
+                                    .icon(Ic::CircleArrowUp)
                                     .primary()
+                                    .busy(updating)
                                     .on_click(on_store(store, move |s, cx| {
                                         s.update_skill(k2.clone(), cx)
                                     })),

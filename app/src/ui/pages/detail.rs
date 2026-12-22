@@ -309,10 +309,12 @@ impl DetailPage {
         let mut actions_row = vec![];
         if d.can_update {
             let key = d.key.clone();
+            let updating = s.updating.contains(&d.key);
             actions_row.push(
-                button("update", "Update")
+                button("update", if updating { "Checking…" } else { "Update" })
                     .icon(Ic::CircleArrowUp)
                     .primary()
+                    .busy(updating)
                     .on_click(on_store(&store, move |s, cx| {
                         s.update_skill(key.clone(), cx)
                     }))

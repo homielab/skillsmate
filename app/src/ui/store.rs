@@ -2,6 +2,7 @@
 //! open page, the confirmation dialog and the toast. Pages read it and call
 //! its methods; the shell renders the overlays it holds.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -113,6 +114,8 @@ pub struct Store {
     /// Grows every time the library changes; pages re-read what depends on it.
     pub revision: usize,
     pub checking_updates: bool,
+    /// Skills whose "Update" is being prepared, which may check them first.
+    pub updating: HashSet<String>,
     /// Skill updates are checked at start (the user turned it on).
     pub auto_check: bool,
     /// That check waits for the first scan.
@@ -166,6 +169,7 @@ impl Store {
             loading: false,
             revision: 0,
             checking_updates: false,
+            updating: HashSet::new(),
             auto_check: false,
             auto_check_due: false,
             audits: None,
@@ -571,17 +575,29 @@ impl Store {
     }
 
     pub fn update_skill(&mut self, key: String, cx: &mut Context<Self>) {
+        // One at a time per skill: a second click sends nothing.
+        if !self.updating.insert(key.clone()) {
+            return;
+        }
+        cx.notify();
+        let asked = key.clone();
         self.spawn(
             cx,
             // Not checked yet: this compares that one skill first.
             |s| async move { actions::prepare_update_checking(&s, key).await },
-            |this, result, cx| match result {
-                Ok((confirm, library)) => {
-                    this.set_library(library);
-                    this.ask(confirm, cx);
-                    cx.notify();
+            move |this, result, cx| {
+                this.updating.remove(&asked);
+                match result {
+                    Ok((ask, library)) => {
+                        this.set_library(library);
+                        match ask {
+                            actions::UpdateAsk::Confirm(confirm) => this.ask(confirm, cx),
+                            actions::UpdateAsk::UpToDate(note) => this.notify(note, cx),
+                        }
+                        cx.notify();
+                    }
+                    Err(e) => this.error(e, cx),
                 }
-                Err(e) => this.error(e, cx),
             },
         );
     }

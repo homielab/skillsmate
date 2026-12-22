@@ -20,6 +20,8 @@
 - Update on a skill that wasn't checked yet asks skills.sh about that skill only, not about every installed skill.
 - An update check no longer offers an update for a skill you removed, updated or edited while it ran or since; a skill changed outside SkillsMate reads as not checked instead of up to date.
 - "not checked" and "not on skills.sh" on Health count only skills that are still installed.
+- Health no longer says every skill matches its published version when a skill was edited or added while the check ran, or after the skill that matched was removed.
+- Update on a skill that turns out to be up to date says so instead of opening a dialog with nothing in it, and clicking Update twice while it checks asks skills.sh once.
 - Overview keeps its "updates available" line after the list refreshes.
 - On Windows, the app file's properties show SkillsMate as the product name.
 - A confirmation that is open is never replaced by another one that finishes loading later; the late one is dropped with a message.
