@@ -231,6 +231,37 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
 
+  # GitHub cancels a job it found no machine for within 15 minutes (macOS, at
+  # busy hours). Then the run is started again, up to 4 attempts in all. A job
+  # that ran and failed is never retried: that is a fault to look at.
+  retry:
+    needs: build
+    if: always() && needs.build.result != 'success' && github.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      ATTEMPT: ${{ github.run_attempt }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - run: |
+          jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')"
+          [ -n "$jobs" ] || { echo "No failed job found"; exit 1; }
+          for job in $jobs; do
+            why="$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')"
+            case "$why" in
+              *"not acquired by Runner"*) echo "Job $job: GitHub had no machine" ;;
+              *) echo "Job $job ran and failed, or was cancelled by hand: no retry"; exit 0 ;;
+            esac
+          done
+          gh workflow run retry.yml --ref "$DEFAULT_BRANCH" -f run_id="$RUN_ID"
+
   # Ubuntu's PPA gets the .deb published above, as a signed source package.
   ppa:
     needs: publish

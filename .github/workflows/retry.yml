@@ -1,0 +1,27 @@
+name: Retry
+
+# Started by release.yml when GitHub had no machine for one of its jobs. A run
+# can't restart itself while it is going, so this waits for its end, then runs
+# the jobs that never started again.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The Release run to run again
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - run: |
+          until [ "$(gh run view "$RUN_ID" --json status --jq .status)" = completed ]; do sleep 5; done
+          gh run rerun "$RUN_ID" --failed
