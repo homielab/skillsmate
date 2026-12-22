@@ -197,8 +197,12 @@ pub fn check_listed(
     // Each skill's folder is read and checked on its own, so in parallel.
     let per_skill = par::map(&report.skills, |skill| {
         let read = read_skill_files(skill.primary_path());
-        // What lies in the folder without being part of the skill.
-        let rest = read_excluded_files(skill.primary_path());
+        // What lies in the folder without being part of the skill. A folder
+        // that couldn't be read is not walked a second time.
+        let rest = match read {
+            Ok(_) => read_excluded_files(skill.primary_path()),
+            Err(_) => Ok(Default::default()),
+        };
         let mut found = Vec::new();
         // A folder that is gone is a broken link, reported above. One that
         // is there but can't be read was not checked: say so, it isn't clean.
