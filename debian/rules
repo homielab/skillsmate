@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+# Launchpad's builders have no network and an older Rust than the app needs,
+# so nothing is compiled here: the package carries the files of the .deb the
+# release workflow built and tested (prebuilt/, put there by
+# packaging/build-source.sh). The source in the tarball is the tag they were
+# built from.
+
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_build override_dh_auto_test override_dh_auto_clean:
+
+override_dh_auto_install:
+	mkdir -p debian/skills-mate
+	cp -a prebuilt/usr debian/skills-mate/
+
+# The binary stays the one the release tested.
+override_dh_strip override_dh_dwz override_dh_shlibdeps:
+
+override_dh_installchangelogs:
+	dh_installchangelogs CHANGELOG.md

@@ -67,7 +67,7 @@ SkillsMate must install skills exactly where the [`skills` CLI](https://github.c
 
 1. Bump `version` in the root `Cargo.toml`, and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow tests, builds the Linux `.deb` and AppImage, the macOS `.dmg` and the Windows installer, and publishes them with checksums.
+3. The Release workflow tests, builds the Linux `.deb` and AppImage, the macOS `.dmg` and the Windows installer, and publishes them with checksums. It then uploads the published `.deb` to the Launchpad PPA (`ppa:homielab/skillsmate`) as a signed source package for each Ubuntu series in `.github/workflows/ppa.yml` (`packaging/build-source.sh`, `debian/`). Launchpad can't build the app itself (no network, older Rust), so the package carries the released binary.
 
 To build the packages for your own platform: `packaging/macos/build-app.sh && packaging/macos/package-dmg.sh` on macOS (unsigned without `APPLE_SIGNING_IDENTITY`; output in `target/macos/`), `cargo packager --release -f deb,appimage` on Linux, `cargo packager --release -f nsis` on Windows (output in `target/release/`).
 

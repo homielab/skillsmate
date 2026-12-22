@@ -1,0 +1,26 @@
+Source: skills-mate
+Section: devel
+Priority: optional
+Maintainer: HomieLab <contact@homielab.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/homielab/skillsmate
+Vcs-Browser: https://github.com/homielab/skillsmate
+Vcs-Git: https://github.com/homielab/skillsmate.git
+Rules-Requires-Root: no
+
+Package: skills-mate
+Architecture: amd64
+Depends: ${misc:Depends},
+         libc6,
+         libgcc-s1,
+         libvulkan1,
+         libxkbcommon0,
+         libxkbcommon-x11-0,
+         libwayland-client0,
+         libfontconfig1,
+         libx11-xcb1
+Description: manage skills.sh skills for your coding agents
+ A fast desktop app for the skills.sh ecosystem. Browse and search skills,
+ see what is installed for each coding agent (Claude Code, Codex, Cursor and
+ many more), and manage skills without the terminal.
