@@ -42,7 +42,7 @@ pub fn restore(env: &Env, backup_id: &str) -> Result<Outcome> {
         ensure_known_project(env, p)?;
         read_local(p)?;
     }
-    ensure_manifest(env, &m)?;
+    ensure_manifest(env, &dir, &m)?;
     let mut new = Backup::new_in(env, project, "restore", &m.skill)?;
     let result = (|| -> Result<Option<String>> {
         // 1. Move what is at those places now out of the way.
@@ -224,6 +224,13 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&md).expect("still there"), "v2");
             assert_eq!(list_backups(&e).len(), count, "no backup of a refusal");
         }
+
+        // A stored copy that is gone: what is installed now stays.
+        std::fs::write(&path, &good).expect("write");
+        std::fs::remove_dir_all(backups_dir(&e).join(&id).join("item-0")).expect("lose it");
+        assert!(undo(&e, &id).is_err());
+        assert!(restore(&e, &id).is_err());
+        assert_eq!(std::fs::read_to_string(&md).expect("still there"), "v2");
     }
 
     #[test]

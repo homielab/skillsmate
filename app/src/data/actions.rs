@@ -1735,10 +1735,21 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
         .last_backup
         .take()
         .ok_or("There's nothing to undo.")?;
-    let skill = blocking(move || manage::undo(&env, &id))
-        .await?
-        .map_err(|e| format!("Couldn't undo: {e}"))?;
-    state.lock().updates.changed_since(&skill);
+    let (skill, content) = blocking(move || {
+        // Links, settings and fixes leave the skills themselves as they are.
+        let content = find_backup(&env, &id).is_ok_and(|b| {
+            matches!(
+                b.action.as_str(),
+                "install" | "update" | "remove" | "restore" | "create" | "edit" | "batch"
+            )
+        });
+        manage::undo(&env, &id).map(|skill| (skill, content))
+    })
+    .await?
+    .map_err(|e| format!("Couldn't undo: {e}"))?;
+    if content {
+        state.lock().updates.changed_since(&skill);
+    }
     Ok(format!("Restored {skill}"))
 }
 

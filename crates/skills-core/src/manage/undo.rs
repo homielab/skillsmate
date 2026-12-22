@@ -41,7 +41,7 @@ pub(super) fn undo_dir(env: &Env, dir: &Path) -> Result<String> {
         return Ok(m.skill);
     }
 
-    ensure_manifest(env, &m)?;
+    ensure_manifest(env, &dir, &m)?;
 
     // Edits of a skill whose folder is a link: restore the files in place,
     // leaving the link alone.

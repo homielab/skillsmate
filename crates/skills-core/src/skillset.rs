@@ -76,6 +76,7 @@ pub fn export(skills: &[InstalledSkill], lock: Option<&GlobalLock>) -> Export {
         match entry {
             Some(e)
                 if e.source_type == "github"
+                    && is_skills_sh_source(&e.source)
                     && install_command(&e.source, &skill.meta.name).is_some() =>
             {
                 let mut agents: Vec<String> = Vec::new();

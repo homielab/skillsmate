@@ -173,9 +173,16 @@ pub(super) fn ensure_managed(env: &Env, project: Option<&Path>, path: &Path) -> 
     }
 }
 
+/// One path component, so it can't lead out of the folder it is joined to.
+pub(super) fn is_plain_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none()
+}
+
 /// Checks everything a backup would move, delete or put back, before any of
-/// it is touched: a manifest that was tampered with changes nothing.
-pub(super) fn ensure_manifest(env: &Env, m: &Manifest) -> Result<()> {
+/// it is touched: a manifest that was tampered with, or a stored copy that is
+/// gone from the backup folder `dir`, changes nothing.
+pub(super) fn ensure_manifest(env: &Env, dir: &Path, m: &Manifest) -> Result<()> {
     let project = m.project.as_deref();
     for path in &m.created {
         ensure_managed(env, project, path)?;
@@ -184,11 +191,7 @@ pub(super) fn ensure_manifest(env: &Env, m: &Manifest) -> Result<()> {
         ensure_managed(env, project, &item.original)?;
         let whole = match (item.kind.as_str(), &item.target, &item.stored) {
             ("symlink", Some(_), _) => true,
-            ("dir", _, Some(stored)) => {
-                let mut parts = Path::new(stored).components();
-                matches!(parts.next(), Some(std::path::Component::Normal(_)))
-                    && parts.next().is_none()
-            }
+            ("dir", _, Some(stored)) => is_plain_name(stored) && dir.join(stored).is_dir(),
             _ => false,
         };
         if !whole {

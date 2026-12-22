@@ -9,7 +9,7 @@ use serde_json::Map;
 use std::path::Path;
 
 use super::backup::{Backup, Item, Manifest, Outcome};
-use super::util::ensure_known_project;
+use super::util::{ensure_known_project, is_plain_name};
 
 pub(super) const SETTINGS_ACTION: &str = "settings";
 const OVERRIDES_KEY: &str = "skillOverrides";
@@ -145,6 +145,9 @@ pub(super) fn undo_settings(env: &Env, dir: &Path, m: &Manifest) -> Result<()> {
         ) else {
             return Err(Error::Parse("corrupt backup manifest".into()));
         };
+        if !is_plain_name(stored) {
+            return Err(Error::Parse("corrupt backup manifest".into()));
+        }
         let stored = dir.join(stored);
         let bytes = std::fs::read(&stored).map_err(|e| Error::io(&stored, e))?;
         write_atomic(&item.original, &bytes)?;
