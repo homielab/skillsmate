@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::observe;
 use crate::data::actions::{self, NewSkillCheck};
 use crate::data::library::SkillRow;
+use crate::data::source::SourceList;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP, PAD};
 use crate::ui::widgets::*;
@@ -50,6 +51,17 @@ struct NewSkill {
     _subs: Vec<Subscription>,
 }
 
+/// The Install from form: a GitHub repo or a folder, then its skills.
+struct AddForm {
+    input: Entity<InputState>,
+    /// The list the picks belong to (`Store::source` when last seen).
+    list: Option<Rc<SourceList>>,
+    picked: HashSet<String>,
+    /// `Store::created` when the form opened.
+    created: usize,
+    _subs: Vec<Subscription>,
+}
+
 pub struct InstalledPage {
     store: Entity<Store>,
     query: Entity<InputState>,
@@ -62,6 +74,7 @@ pub struct InstalledPage {
     selected: HashSet<String>,
     anchor: Option<usize>,
     form: Option<NewSkill>,
+    add: Option<AddForm>,
     _subs: Vec<Subscription>,
 }
 
@@ -79,11 +92,20 @@ impl InstalledPage {
                     store.update(cx, |s, _| s.new_skill = false);
                     this.open_form(window, cx);
                 }
+                if store.read(cx).install_from {
+                    store.update(cx, |s, _| s.install_from = false);
+                    this.open_add(window, cx);
+                }
                 let created = store.read(cx).created;
                 if this.form.as_ref().is_some_and(|f| f.created != created) {
                     this.form = None;
                     cx.notify();
                 }
+                if this.add.as_ref().is_some_and(|f| f.created != created) {
+                    this.add = None;
+                    cx.notify();
+                }
+                this.sync_found(cx);
             }),
         ];
         let mut this = Self {
@@ -96,9 +118,14 @@ impl InstalledPage {
             selected: HashSet::new(),
             anchor: None,
             form: None,
+            add: None,
             _subs: subs,
         };
         this.update_rows(cx);
+        if this.store.read(cx).install_from {
+            this.store.update(cx, |s, _| s.install_from = false);
+            this.open_add(window, cx);
+        }
         if this.store.read(cx).new_skill {
             this.store.update(cx, |s, _| s.new_skill = false);
             this.open_form(window, cx);
@@ -106,7 +133,214 @@ impl InstalledPage {
         this
     }
 
+    fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.form = None;
+        if self.add.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("owner/repo, a github.com link, or a folder")
+        });
+        input.update(cx, |s, cx| s.focus(window, cx));
+        let subs = vec![cx.subscribe(&input, |this: &mut Self, _, ev, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.look(cx);
+            }
+        })];
+        self.add = Some(AddForm {
+            input,
+            list: None,
+            picked: HashSet::new(),
+            created: self.store.read(cx).created,
+            _subs: subs,
+        });
+        cx.notify();
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &self.add else { return };
+        let input = f.input.read(cx).value().to_string();
+        self.store.update(cx, |s, cx| s.look_source(input, cx));
+    }
+
+    /// Takes over a new list of found skills: a single skill is picked
+    /// already, several are left for the user to pick.
+    fn sync_found(&mut self, cx: &mut Context<Self>) {
+        let found = self.store.read(cx).source.clone();
+        let Some(f) = &mut self.add else { return };
+        let same = match (&f.list, &found) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        f.picked = match found.as_deref().map(|l| l.skills.as_slice()) {
+            Some([one]) if !one.blocked => HashSet::from([one.key.clone()]),
+            _ => HashSet::new(),
+        };
+        f.list = found;
+        cx.notify();
+    }
+
+    fn add_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(f) = &self.add else {
+            return div().into_any_element();
+        };
+        let p = pal(cx);
+        let s = self.store.read(cx);
+        let (looking, busy) = (s.looking, s.dialog.is_some());
+        let store = self.store.clone();
+        let mut view = section(
+            "Install from GitHub or a folder",
+            "For skills that aren't on skills.sh. Nothing is installed until you confirm",
+            vec![],
+            cx,
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(Input::new(&f.input)))
+                .child(
+                    button("find-skills", "Find skills")
+                        .busy(looking)
+                        .disabled(looking)
+                        .on_click(listen(cx, |this, _, cx| this.look(cx))),
+                )
+                .child(
+                    button("choose-folder", "Choose folder…")
+                        .disabled(looking)
+                        .on_click(on_store(&store, |s, cx| s.look_folder(cx))),
+                ),
+        )
+        .child(small(
+            "A public repo (vercel-labs/agent-skills), a link to a repo, branch or folder on github.com, or the full path of a folder on this computer",
+            cx,
+        ));
+        if let Some(list) = &f.list {
+            let rows = list.skills.iter().enumerate().map(|(ix, skill)| {
+                let checked = f.picked.contains(&skill.key);
+                let key = skill.key.clone();
+                let blocked = skill.blocked;
+                div()
+                    .id(("found-skill", ix))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(GAP))
+                    .px(px(16.))
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(p.separator)
+                    .when(!blocked, |el| {
+                        el.cursor_pointer()
+                            .hover(move |s| s.bg(p.subtle))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if let Some(f) = &mut this.add {
+                                    if !f.picked.remove(&key) {
+                                        f.picked.insert(key.clone());
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if checked { p.text } else { p.border })
+                            .when(checked, |el| el.bg(p.text).text_color(p.card).child("✓"))
+                            .text_size(px(11.)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(strong(skill.name.clone()).ellipsis())
+                                    .when(!skill.status.is_empty(), |el| {
+                                        el.child(pill(skill.status.clone(), Tone::Plain, cx))
+                                    }),
+                            )
+                            .child(
+                                body(skill.description.clone(), cx)
+                                    .line_clamp(2)
+                                    .text_ellipsis(),
+                            )
+                            .child(small(skill.path.clone(), cx)),
+                    )
+                    .into_any_element()
+            });
+            view = view
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(strong(list.from.clone()))
+                        .child(small(list.note.clone(), cx)),
+                )
+                .child(list_card(rows.collect(), cx));
+        }
+        let n = f.picked.len();
+        view.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(button("cancel-install-from", "Cancel").on_click(listen(
+                    cx,
+                    |this, _, cx| {
+                        this.add = None;
+                        cx.notify();
+                    },
+                )))
+                .child(
+                    button(
+                        "install-found",
+                        if n > 1 {
+                            format!("Install {n}…")
+                        } else {
+                            "Install…".to_owned()
+                        },
+                    )
+                    .primary()
+                    .disabled(n == 0 || busy || looking)
+                    .on_click(listen(cx, move |this, _, cx| {
+                        let Some(f) = &this.add else { return };
+                        // In the order of the list.
+                        let keys: Vec<String> = f
+                            .list
+                            .iter()
+                            .flat_map(|l| l.skills.iter())
+                            .filter(|s| f.picked.contains(&s.key))
+                            .map(|s| s.key.clone())
+                            .collect();
+                        this.store.update(cx, |s, cx| s.install_found(keys, cx));
+                    })),
+                ),
+        )
+        .into_any_element()
+    }
+
     fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add = None;
         if self.form.is_some() {
             return;
         }
@@ -482,6 +716,12 @@ impl InstalledPage {
                 .into_any_element(),
         );
         out.push(
+            button("install-from", "Install from…")
+                .disabled(self.add.is_some())
+                .on_click(on_store(&store, |s, cx| s.install_from(cx)))
+                .into_any_element(),
+        );
+        out.push(
             button("import-set", "Import…")
                 .disabled(s.loading)
                 .on_click(on_store(&store, |s, cx| s.import_set(cx)))
@@ -565,6 +805,16 @@ impl Render for InstalledPage {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.form_view(cx)),
+            );
+        }
+        if self.add.is_some() {
+            return page.child(
+                div()
+                    .id("install-from-form")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.add_view(cx)),
             );
         }
         let page = page.child(toolbar(tools));

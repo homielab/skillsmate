@@ -16,7 +16,8 @@ use crate::data::audits::{self, AuditsView};
 use crate::data::health;
 use crate::data::library::{self, LibraryView};
 use crate::data::skillset;
-use crate::data::state::AppState;
+use crate::data::source::{self, SourceList};
+use crate::data::state::{plural, AppState};
 use crate::runtime::run;
 
 /// How long a result toast stays up.
@@ -123,6 +124,11 @@ pub struct Store {
     pub new_skill: bool,
     /// Grows each time a new skill is created, so the form closes.
     pub created: usize,
+    /// Asks the Installed page to open its Install from form.
+    pub install_from: bool,
+    /// The skills found for that form, and whether a search is running.
+    pub source: Option<Rc<SourceList>>,
+    pub looking: bool,
 
     pub app_update: AppUpdate,
     pub checking_app: bool,
@@ -153,6 +159,9 @@ impl Store {
             editing: false,
             new_skill: false,
             created: 0,
+            install_from: false,
+            source: None,
+            looking: false,
             app_update: AppUpdate::default(),
             checking_app: false,
         }
@@ -428,6 +437,78 @@ impl Store {
         self.go(Page::Installed, cx);
         self.new_skill = true;
         cx.notify();
+    }
+
+    /// Opens the Install from form on the Installed page.
+    pub fn install_from(&mut self, cx: &mut Context<Self>) {
+        self.go(Page::Installed, cx);
+        self.install_from = true;
+        self.source = None;
+        cx.notify();
+    }
+
+    /// Finds the skills in a GitHub repo or a folder (`input` as typed).
+    pub fn look_source(&mut self, input: String, cx: &mut Context<Self>) {
+        if self.looking || input.trim().is_empty() {
+            return;
+        }
+        self.looking = true;
+        self.source = None;
+        cx.notify();
+        self.spawn(
+            cx,
+            |s| async move { source::look(&s, input).await },
+            |this, result, cx| {
+                this.looking = false;
+                match result {
+                    Ok(list) => this.source = Some(Rc::new(list)),
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
+    }
+
+    /// Asks for a folder, then finds the skills in it.
+    pub fn look_folder(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.look_source(path.to_string_lossy().into_owned(), cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Fetches the chosen skills of the Install from form and asks to
+    /// install them.
+    pub fn install_found(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.busy(
+            format!("Getting {}…", plural(keys.len(), "skill", "skills")),
+            cx,
+        );
+        self.spawn(
+            cx,
+            |s| async move { source::prepare(&s, keys).await },
+            |this, result, cx| {
+                this.show(None, cx);
+                match result {
+                    Ok(confirm) => this.dialog = Some(Rc::new(confirm)),
+                    Err(e) => this.error(e, cx),
+                }
+            },
+        );
     }
 
     /// Asks to create a skill from the New skill form.

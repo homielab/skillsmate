@@ -22,7 +22,7 @@ SkillsMate contacts these services only when you use the feature that needs them
 
 - **skills.sh** (search, Discover, Official, Topics, the starter skills Overview suggests while you have no skill installed, installing and updating skills): your search terms, and the names and sources of skills you install or update.
 - **skills.sh audits and update checks** (only when you click Check): the names and sources of your installed skills.
-- **GitHub** (downloadable versions only, when you check for app updates): a request for the latest SkillsMate release.
+- **GitHub**: when you use Install from… with a repo, requests for that repo's file list and the files of the skills you pick; in the downloadable versions, when you check for app updates, a request for the latest SkillsMate release.
 
 These requests include no personal identifiers. The services may log your IP address as part of normal web traffic; see their own privacy policies.
 

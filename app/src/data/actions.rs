@@ -49,6 +49,8 @@ pub enum Pending {
     RemoveMany(Vec<String>),
     /// Skills of an imported set: name, source, published files, agent ids.
     InstallMany(Vec<(String, String, FileMap, Vec<String>)>),
+    /// Skills picked from a GitHub repo or a local folder.
+    InstallFrom(Vec<FromItem>),
     /// Put a skill back as it was before a backup's change: id, skill.
     Restore(String, String),
     /// Delete a backup for good: id, skill.
@@ -76,6 +78,15 @@ pub enum Pending {
         agent: String,
         add: bool,
     },
+}
+
+/// A skill fetched from a repo or read from a folder, ready to install.
+pub struct FromItem {
+    pub name: String,
+    /// What the lockfile records; `None` for a local folder, which is
+    /// installed as a local skill.
+    pub origin: Option<manage::Origin>,
+    pub files: FileMap,
 }
 
 #[derive(Default)]
@@ -144,6 +155,9 @@ pub(crate) fn ask(
         }
         Pending::RemoveMany(keys) => format!("Removing {}…", plural(keys.len(), "skill", "skills")),
         Pending::InstallMany(items) => {
+            format!("Installing {}…", plural(items.len(), "skill", "skills"))
+        }
+        Pending::InstallFrom(items) => {
             format!("Installing {}…", plural(items.len(), "skill", "skills"))
         }
         Pending::Restore(_, skill) => format!("Restoring {skill}…"),
@@ -311,7 +325,7 @@ fn target_agents(env: &Env, target: Option<&Path>) -> Vec<Agent> {
 /// Blocking: the agents to choose from for each target. An agent that reads
 /// the folder the skill is saved in can't be left out, as in the CLI's
 /// picker.
-fn agent_choices(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Vec<AgentChoice>> {
+pub(crate) fn agent_choices(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Vec<AgentChoice>> {
     targets
         .iter()
         .map(|t| {
@@ -366,7 +380,7 @@ struct UpdateFacts {
 }
 
 /// What the local security scan found, as a paragraph for a confirmation.
-fn risk_note(intro: &str, risks: &[Risk]) -> String {
+pub(crate) fn risk_note(intro: &str, risks: &[Risk]) -> String {
     if risks.is_empty() {
         return String::new();
     }
@@ -942,10 +956,11 @@ async fn confirm_many(
     state: &AppState,
     env: std::sync::Arc<Env>,
     pending: Pending,
+    skip: Vec<String>,
 ) -> Result<String, String> {
     let (done_word, removing) = match &pending {
         Pending::UpdateMany(_) => ("Updated", false),
-        Pending::InstallMany(_) => ("Installed", false),
+        Pending::InstallMany(_) | Pending::InstallFrom(_) => ("Installed", false),
         _ => ("Removed", true),
     };
     let skills = state.lock().library.skills.clone();
@@ -972,6 +987,23 @@ async fn confirm_many(
                 |(_, source, files, agents)| {
                     let to = skillset::import_agents(agents, &available);
                     manage::install(&env, source, files, &to)
+                },
+            )
+        }
+        Pending::InstallFrom(items) => {
+            let to = chosen_agents(&env, None, &skip);
+            manage::batch(
+                &env,
+                &items,
+                |item| item.name.clone(),
+                |item| match &item.origin {
+                    Some(origin) => {
+                        // A replaced skill stays with the agents that have it.
+                        let installed = skills.iter().find(|s| s.meta.name == item.name);
+                        let to = keeping_agents(to.clone(), installed);
+                        manage::install_from(&env, origin, &item.files, &to)
+                    }
+                    None => manage::install_local(&env, &item.files, &to),
                 },
             )
         }
@@ -1369,9 +1401,12 @@ pub async fn confirm_pending(
     };
     if matches!(
         pending,
-        Pending::UpdateMany(_) | Pending::RemoveMany(_) | Pending::InstallMany(_)
+        Pending::UpdateMany(_)
+            | Pending::RemoveMany(_)
+            | Pending::InstallMany(_)
+            | Pending::InstallFrom(_)
     ) {
-        return confirm_many(state, env, pending).await;
+        return confirm_many(state, env, pending, skip).await;
     }
     if matches!(
         pending,
@@ -1390,7 +1425,7 @@ pub async fn confirm_pending(
         | Pending::FixAllLinks(_)
         | Pending::RemoveMany(_) => "Removed",
         Pending::UpdateMany(_) => "Updated",
-        Pending::InstallMany(_) => "Installed",
+        Pending::InstallMany(_) | Pending::InstallFrom(_) => "Installed",
         Pending::Restore(..) => "Restored",
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleted",
         Pending::Fix(_) => "Fixed",
@@ -1460,6 +1495,7 @@ pub async fn confirm_pending(
             Pending::UpdateMany(_)
             | Pending::RemoveMany(_)
             | Pending::InstallMany(_)
+            | Pending::InstallFrom(_)
             | Pending::Restore(..)
             | Pending::DeleteBackup(..)
             | Pending::PruneBackups(_)

@@ -10,7 +10,7 @@ use skills_core::directory::DirectoryClient;
 use skills_core::search::SearchClient;
 use skills_core::Env;
 
-use crate::data::{actions, explore, health, library};
+use crate::data::{actions, explore, health, library, source};
 
 /// What the app remembers between calls.
 #[derive(Default)]
@@ -20,6 +20,8 @@ pub struct State {
     pub updates: health::UpdatesState,
     pub actions: actions::ActionState,
     pub watch: library::WatchState,
+    /// What the last "Install from…" search found.
+    pub source: Option<source::Looked>,
 }
 
 pub struct AppState {

@@ -25,6 +25,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **Updates:** compares installed skills with the versions published on skills.sh, file by file, shows exactly what changed, and tells your local edits apart from upstream updates for skills SkillsMate installed.
 - **Install, update, remove, edit:** from Discover, Topics and recommendations. Installs land in `~/.agents/skills` and are linked into the agents you tick in the install dialog (all detected agents by default), exactly like `npx skills add -g -a`. Or install into one of your projects, from Discover, Topics or a skill's details: it goes into the project's `.agents/skills`, is linked for the agents the project uses and recorded in its `skills-lock.json`, exactly like `npx skills add` without `-g`. Update or remove project skills on the Projects page. **Update all** on Overview and Installed updates every skill with a new version on skills.sh that you haven't edited; on Installed, select several skills (shift-click for a range) to update or remove them together, with one Undo for the batch. Edit any SKILL.md in place; edits are validated before saving.
 - **New skill:** on Installed or from <kbd>⌘K</kbd>, write a skill with a name, a description and optional instructions (empty starts from a When to use / Steps / Examples template). The name and description are checked against the Agent Skills spec and your installed skills as you type, with tips for a description agents can match. It is saved as `SKILL.md` in `~/.agents/skills` or a project you choose, linked for the agents found there like a local skill, and Undo removes it.
+- **Install from GitHub or a folder:** for skills that aren't on skills.sh. On Installed or from <kbd>⌘K</kbd>, enter `owner/repo`, a github.com link (also to a branch or a folder) or pick a folder on your computer. SkillsMate lists the skills it finds by the same rules as the skills CLI, you tick the ones you want, and the local security scan shows its findings before you confirm. Skills from a repo are recorded in the lockfile with their path and folder hash like `skills add owner/repo -g` does; skills from a folder are installed as local skills. Public repos only, read over GitHub's API with no git needed; one Undo for the batch.
 - **Export and import:** on Installed, **Export…** saves your global skills.sh skills (source, name and agents) to a JSON file, or to a shell script of `npx skills add … -g` lines when the name ends in `.sh`. **Import…** reads the JSON on another computer, lists what will be installed, what is already there and what can't be had, then installs the missing skills in one batch with one Undo. Local skills aren't on skills.sh, so they are named but not exported.
 - **Nothing is lost:** every change moves the old version into a backup first (`<data dir>/SkillsMate/backups`), and Undo restores it. The Backups page lists every backup with its date, skill, change and size; restore any of them (the current version is backed up first, so a restore can be undone too), delete one, or delete all older than 7, 30 or 90 days.
 - **Skill details:** rendered SKILL.md, files, token cost, which agents use it and how, with Add and Remove to give the skill to one more agent or take it from one, health findings, version, and what changed upstream.
@@ -36,7 +37,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **App updates:** shows the version and checks GitHub releases for a newer SkillsMate.
 - Light and dark mode follow the system; set `SKILLSMATE_THEME=dark` or `light` to override.
 
-Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. SkillsMate sends no telemetry.
+Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. Installing from a GitHub repo contacts GitHub only when you ask for that repo. SkillsMate sends no telemetry.
 
 ## Install
 
@@ -100,6 +101,8 @@ cargo packager --release -f deb,appimage   # Linux packages (cargo install cargo
 cargo packager --release -f nsis           # Windows installer
 # Live checks against skills.sh (network; run when the site changes):
 cargo test -p skills-core --test directory_live -- --ignored
+# Live checks against GitHub (installing from a repo):
+cargo test -p skills-core --test source_live -- --ignored
 # Start and rescan times on a generated 500-skill library:
 cargo test --release -p skillsmate time_large_library -- --ignored --nocapture
 ```

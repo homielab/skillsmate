@@ -412,6 +412,12 @@ fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
     });
     let st = store.clone();
     list.push(Command {
+        label: "Install from GitHub or a folder".into(),
+        hint: "Action".into(),
+        run: Rc::new(move |cx| st.update(cx, |s, cx| s.install_from(cx))),
+    });
+    let st = store.clone();
+    list.push(Command {
         label: "Refresh".into(),
         hint: if mac {
             "Action · ⌘R".into()

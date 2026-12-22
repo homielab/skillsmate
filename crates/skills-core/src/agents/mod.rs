@@ -228,6 +228,20 @@ pub fn canonical_skills_dir(env: &Env, scope: &Scope) -> PathBuf {
     join_rel(env.scope_base(scope), CANONICAL_SKILLS_DIR)
 }
 
+/// Every folder an agent keeps project skills in, relative to the project
+/// (current and older ones), sorted. Matches the CLI's
+/// `AGENT_PROJECT_SKILL_DIRS`.
+pub fn project_skill_dirs() -> Vec<&'static str> {
+    let mut dirs: Vec<&str> = table::AGENTS
+        .iter()
+        .flat_map(|a| std::iter::once(a.project_dir).chain(a.legacy_project_dirs.iter().copied()))
+        .filter(|d| *d != "skills")
+        .collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    dirs
+}
+
 /// Agents that appear to be installed.
 pub fn detected_agents(env: &Env, project: Option<&Path>) -> Vec<Agent> {
     Agent::all()

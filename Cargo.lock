@@ -6351,6 +6351,7 @@ name = "skills-core"
 version = "0.4.0"
 dependencies = [
  "dirs 7.0.0",
+ "futures-util",
  "indexmap",
  "pulldown-cmark",
  "reqwest 0.13.5",

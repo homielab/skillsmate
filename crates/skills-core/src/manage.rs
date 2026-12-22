@@ -343,6 +343,43 @@ pub fn install(env: &Env, source: &str, files: &FileMap, agents: &[Agent]) -> Re
     install_in(env, None, source, files, agents)
 }
 
+/// Where an installed skill came from, as the lockfile records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// `owner/repo`.
+    pub source: String,
+    /// Branch, tag or commit it was asked for; `None` is the default branch.
+    pub git_ref: Option<String>,
+    /// Its SKILL.md inside the repo. `None` keeps what the lockfile has.
+    pub skill_path: Option<String>,
+    /// GitHub tree SHA of its folder, which the CLI's update check compares;
+    /// empty when unknown.
+    pub folder_hash: String,
+}
+
+impl Origin {
+    /// A skill from skills.sh, where only the repo is known.
+    fn listed(source: &str) -> Self {
+        Self {
+            source: source.to_owned(),
+            git_ref: None,
+            skill_path: None,
+            folder_hash: String::new(),
+        }
+    }
+}
+
+/// [`install`] for a skill fetched from its GitHub repo, recorded like
+/// `skills add owner/repo -g` does: with its path, ref and folder hash.
+pub fn install_from(
+    env: &Env,
+    origin: &Origin,
+    files: &FileMap,
+    agents: &[Agent],
+) -> Result<Outcome> {
+    install_origin(env, None, origin, files, agents)
+}
+
 /// [`install`] into `project` (a project SkillsMate knows) instead of
 /// globally, like the CLI's `skills add` without `-g`. An agent whose folder
 /// root (such as `.claude`) isn't in the project gets no link, as with the
@@ -351,6 +388,16 @@ pub fn install_in(
     env: &Env,
     project: Option<&Path>,
     source: &str,
+    files: &FileMap,
+    agents: &[Agent],
+) -> Result<Outcome> {
+    install_origin(env, project, &Origin::listed(source), files, agents)
+}
+
+fn install_origin(
+    env: &Env,
+    project: Option<&Path>,
+    origin: &Origin,
     files: &FileMap,
     agents: &[Agent],
 ) -> Result<Outcome> {
@@ -379,7 +426,7 @@ pub fn install_in(
     match install_steps(
         env,
         &mut backup,
-        Some(source),
+        Some(origin),
         files,
         &meta.name,
         &target,
@@ -432,12 +479,41 @@ pub fn create_in(
     }
 }
 
+/// Installs a skill copied from a folder on this computer as a local skill:
+/// global, linked into each of `agents` that needs a link, and not recorded
+/// in the lockfile, like a skill made by hand. Refuses to replace an existing
+/// skill; Undo removes it.
+pub fn install_local(env: &Env, files: &FileMap, agents: &[Agent]) -> Result<Outcome> {
+    let skill_md = files
+        .get(skill_md::SKILL_FILE)
+        .ok_or_else(|| Error::Parse("no SKILL.md".into()))?;
+    let meta = skill_md::parse(&String::from_utf8_lossy(skill_md))
+        .map_err(|e| Error::Parse(format!("SKILL.md: {e}")))?;
+    let base = canonical_skills_dir(env, &Scope::Global);
+    std::fs::create_dir_all(&base).map_err(|e| Error::io(&base, e))?;
+    let target = base.join(sanitize_name(&meta.name));
+    if target.symlink_metadata().is_ok() {
+        return Err(Error::Refused(format!(
+            "a skill named \"{}\" already exists",
+            meta.name
+        )));
+    }
+    let mut backup = Backup::new(env, "install", &meta.name)?;
+    match install_steps(env, &mut backup, None, files, &meta.name, &target, agents) {
+        Ok((linked, note)) => Ok(backup.outcome(linked, note)),
+        Err(e) => {
+            backup.rollback();
+            Err(e)
+        }
+    }
+}
+
 /// `source` is the skills.sh source to record in the lockfile; `None` for a
 /// skill the user created, which isn't recorded.
 fn install_steps(
     env: &Env,
     backup: &mut Backup<'_>,
-    source: Option<&str>,
+    origin: Option<&Origin>,
     files: &FileMap,
     name: &str,
     target: &Path,
@@ -511,17 +587,19 @@ fn install_steps(
     }
 
     // 4. Record it like the CLI does, and remember what we installed.
-    let Some(source) = source else {
+    let Some(origin) = origin else {
         return Ok((linked, None));
     };
+    let source = origin.source.as_str();
+    let path_or = |previous: Option<&String>| origin.skill_path.clone().or(previous.cloned());
     if let Some(dir) = &project {
         let note = update_local_lock(dir, backup, name, |previous| {
             Some(LocalLockEntry {
                 source: source.to_owned(),
                 source_url: None,
-                git_ref: None,
+                git_ref: origin.git_ref.clone(),
                 source_type: "github".into(),
-                skill_path: previous.and_then(|p| p.skill_path.clone()),
+                skill_path: path_or(previous.and_then(|p| p.skill_path.as_ref())),
                 computed_hash: lock_hash(files),
                 install_mode: None,
                 extra: Map::new(),
@@ -535,11 +613,12 @@ fn install_steps(
             source: source.to_owned(),
             source_type: "github".into(),
             source_url: format!("https://github.com/{source}.git"),
-            git_ref: None,
-            skill_path: previous.and_then(|p| p.skill_path.clone()),
-            // The CLI's update check needs a GitHub tree SHA we don't have;
-            // SkillsMate tracks updates with its own baseline instead.
-            skill_folder_hash: String::new(),
+            git_ref: origin.git_ref.clone(),
+            skill_path: path_or(previous.and_then(|p| p.skill_path.as_ref())),
+            // The CLI's update check compares a GitHub tree SHA, known only
+            // for a skill fetched from its repo; SkillsMate tracks updates
+            // with its own baseline.
+            skill_folder_hash: origin.folder_hash.clone(),
             installed_at: previous.map_or_else(|| now.clone(), |p| p.installed_at.clone()),
             updated_at: now,
             plugin_name: None,
@@ -2153,6 +2232,55 @@ mod tests {
             );
         }
         assert!(list_backups(&e).is_empty());
+    }
+
+    #[test]
+    fn repo_install_is_recorded_like_the_cli_and_local_one_is_not() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let origin = Origin {
+            source: "o/r".into(),
+            git_ref: Some("dev".into()),
+            skill_path: Some("skills/pdf/SKILL.md".into()),
+            folder_hash: "abc123".into(),
+        };
+        let out = install_from(&e, &origin, &named("pdf", "1"), &[]).expect("install");
+        let lock = read_global(&e)
+            .expect("lock")
+            .into_writable()
+            .expect("lock");
+        let entry = lock.skills.get("pdf").expect("entry");
+        assert_eq!(entry.source, "o/r");
+        assert_eq!(entry.source_type, "github");
+        assert_eq!(entry.source_url, "https://github.com/o/r.git");
+        assert_eq!(entry.git_ref.as_deref(), Some("dev"));
+        assert_eq!(entry.skill_path.as_deref(), Some("skills/pdf/SKILL.md"));
+        assert_eq!(entry.skill_folder_hash, "abc123");
+
+        // A skills.sh update keeps the recorded path.
+        install(&e, "o/r", &named("pdf", "2"), &[]).expect("update");
+        let lock = read_global(&e)
+            .expect("lock")
+            .into_writable()
+            .expect("lock");
+        let entry = lock.skills.get("pdf").expect("entry");
+        assert_eq!(entry.skill_path.as_deref(), Some("skills/pdf/SKILL.md"));
+        let _ = out;
+
+        // A local folder: files copied, nothing in the lockfile, undone as one.
+        let mut local = named("mine", "1");
+        local.insert("notes/a.txt".into(), b"hi".to_vec());
+        let out = install_local(&e, &local, &[]).expect("local");
+        let dir = canonical_skills_dir(&e, &Scope::Global).join("mine");
+        assert!(dir.join("notes/a.txt").is_file());
+        assert_eq!(lock_names(&e), ["pdf"]);
+        assert!(matches!(
+            install_local(&e, &local, &[]),
+            Err(Error::Refused(_))
+        ));
+        undo(&e, &out.backup_id).expect("undo");
+        assert!(!dir.exists());
+        assert_eq!(lock_names(&e), ["pdf"]);
     }
 
     #[test]
