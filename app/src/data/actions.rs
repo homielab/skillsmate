@@ -640,6 +640,24 @@ pub async fn prepare_update(state: &AppState, key: String) -> Result<Option<Conf
     confirm_install(state, &env, source, files, Some(facts), vec![None]).map(Some)
 }
 
+/// "Update" on a skill: asks to update it, comparing it with skills.sh first
+/// when no check covered it. That asks skills.sh about this skill alone.
+pub async fn prepare_update_checking(
+    state: &AppState,
+    key: String,
+) -> Result<(Confirm, crate::data::library::LibraryView), String> {
+    let confirm = match prepare_update(state, key.clone()).await? {
+        Some(confirm) => confirm,
+        None => {
+            crate::data::health::check_skill(state, &key).await?;
+            prepare_update(state, key.clone())
+                .await?
+                .ok_or_else(|| format!("{key} changed while it was checked. Try again."))?
+        }
+    };
+    Ok((confirm, crate::data::library::library_view(&state.lock())))
+}
+
 /// A project skill and its entry in the project's `skills-lock.json`.
 fn project_skill(
     env: &Env,
@@ -978,10 +996,10 @@ async fn confirm_many(
     pending: Pending,
     skip: Vec<String>,
 ) -> Result<String, String> {
-    let (done_word, removing) = match &pending {
-        Pending::UpdateMany(_) => ("Updated", false),
-        Pending::InstallMany(_) | Pending::InstallFrom(_) => ("Installed", false),
-        _ => ("Removed", true),
+    let done_word = match &pending {
+        Pending::UpdateMany(_) => "Updated",
+        Pending::InstallMany(_) | Pending::InstallFrom(_) => "Installed",
+        _ => "Removed",
     };
     let skills = state.lock().library.skills.clone();
     let outcome = blocking(move || match pending {
@@ -1044,10 +1062,8 @@ async fn confirm_many(
         .map(|(name, e)| format!("{name} ({e})"))
         .collect();
     let mut st = state.lock();
-    if !removing {
-        for o in &outcome.done {
-            st.updates.results.remove(&o.skill);
-        }
+    for o in &outcome.done {
+        st.updates.forget(&o.skill);
     }
     if let Some(id) = outcome.backup_id {
         st.actions.last_backup = Some(id);
@@ -1604,7 +1620,7 @@ pub async fn confirm_pending(
     st.actions.last_backup = Some(outcome.backup_id);
     // The installed copy now matches what was published.
     if done != "Fixed" && into.is_none() {
-        st.updates.results.remove(&outcome.skill);
+        st.updates.forget(&outcome.skill);
     }
     Ok(text)
 }
@@ -2077,6 +2093,7 @@ mod tests {
                 diff: Default::default(),
                 remote,
                 source: testkit::SOURCE.to_owned(),
+                local: String::new(),
             },
         );
         let confirm = testkit::run(prepare_update(&state, key.to_owned()))
@@ -2122,6 +2139,7 @@ mod tests {
                     diff: Default::default(),
                     remote: FileMap::new(),
                     source: testkit::SOURCE.to_owned(),
+                    local: String::new(),
                 },
             );
         }

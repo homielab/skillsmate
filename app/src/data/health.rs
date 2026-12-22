@@ -1,11 +1,11 @@
 //! The Health page: local findings, online update checks, and one-click fixes.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skills_core::directory::{to_skill_slug, DirectoryClient};
-use skills_core::files::{diff, read_skill_files, FileDiff, FileMap};
+use skills_core::files::{content_hash, diff, read_skill_files, FileDiff, FileMap};
 use skills_core::health::{round_k, Finding, Fix, Severity};
 use skills_core::manage::{compare, load_baselines, UpdateState};
 use skills_core::stats::format_bytes;
@@ -13,8 +13,8 @@ use skills_core::Env;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::data::library::{display_name, library_view, Attention, LibraryState, LibraryView};
-use crate::data::state::{plural, AppState, State};
+use crate::data::library::{display_name, library_view, LibraryState, LibraryView};
+use crate::data::state::{blocking, plural, AppState, State};
 
 const CONCURRENCY: usize = 4;
 pub const MAX_DIFF_LINES: usize = 400;
@@ -26,6 +26,14 @@ pub struct UpdateInfo {
     /// The published files, kept so "Update" doesn't download again.
     pub remote: FileMap,
     pub source: String,
+    /// Content hash of the installed copy the check compared; a copy that
+    /// reads differently now was never checked.
+    pub local: String,
+}
+
+/// The content hash of the skill folder `dir` as it is now.
+pub(crate) fn local_hash(dir: &Path) -> String {
+    content_hash(&read_skill_files(dir).unwrap_or_default())
 }
 
 impl UpdateInfo {
@@ -50,11 +58,13 @@ impl UpdateInfo {
 #[derive(Default)]
 pub struct UpdatesState {
     pub results: HashMap<String, UpdateInfo>,
+    /// How many skills the last check of the whole library covered; 0 until
+    /// one ran.
     pub checked: usize,
     /// Skills skills.sh has no published copy of.
-    pub unavailable: usize,
+    pub unavailable: HashSet<String>,
     /// Skills that couldn't be fetched, offline for example.
-    pub failed: usize,
+    pub failed: HashSet<String>,
     /// A skill was put back or edited since the check, so what it found no
     /// longer covers every skill.
     pub stale: bool,
@@ -64,8 +74,37 @@ impl UpdatesState {
     /// `skill` (or, after undoing a batch, some skills) changed to a version
     /// the last check didn't see.
     pub fn changed_since(&mut self, skill: &str) {
-        self.results.remove(skill);
+        self.forget(skill);
         self.stale = self.checked > 0;
+    }
+
+    /// `skill` was updated or removed: what the check said about it is over.
+    pub fn forget(&mut self, skill: &str) {
+        self.results.remove(skill);
+        self.unavailable.remove(skill);
+        self.failed.remove(skill);
+    }
+
+    /// After a rescan: keeps what is about a skill still installed and, where
+    /// `hashes` has its content hash as it is now, unchanged since the check.
+    pub fn keep_current(&mut self, installed: &HashSet<&str>, hashes: &HashMap<String, String>) {
+        let mut changed = false;
+        self.results.retain(|name, u| {
+            let same = hashes.get(name).is_none_or(|now| *now == u.local);
+            changed |= !same && installed.contains(name.as_str());
+            same && installed.contains(name.as_str())
+        });
+        self.unavailable.retain(|n| installed.contains(n.as_str()));
+        self.failed.retain(|n| installed.contains(n.as_str()));
+        self.stale |= changed && self.checked > 0;
+    }
+
+    /// Updates that lose nothing.
+    pub fn available(&self) -> usize {
+        self.results
+            .values()
+            .filter(|u| u.state == UpdateState::UpdateAvailable)
+            .count()
     }
 }
 
@@ -73,16 +112,16 @@ impl UpdatesState {
 fn nothing_listed(u: &UpdatesState) -> String {
     if u.checked == 0 {
         "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.".to_owned()
-    } else if u.failed > 0 {
+    } else if !u.failed.is_empty() {
         format!(
             "{} couldn't be checked. Check your connection and try again.",
-            plural(u.failed, "skill", "skills")
+            plural(u.failed.len(), "skill", "skills")
         )
     } else if u.stale {
         "Your skills changed since this check. Check again to compare them.".to_owned()
-    } else if u.unavailable >= u.checked {
+    } else if u.unavailable.len() >= u.checked {
         "skills.sh has no published copy of your skills to compare with.".to_owned()
-    } else if u.unavailable > 0 {
+    } else if !u.unavailable.is_empty() {
         "Every other skill matches its published version.".to_owned()
     } else {
         "Every skill from skills.sh matches its published version.".to_owned()
@@ -268,7 +307,7 @@ pub fn health_view(st: &State) -> HealthView {
             .filter(|u| u.state == state)
             .count()
     };
-    let available = count(UpdateState::UpdateAvailable);
+    let available = updates.available();
 
     let mut parts = Vec::new();
     if problems > 0 {
@@ -340,11 +379,11 @@ pub fn health_view(st: &State) -> HealthView {
         if differs > 0 {
             parts.push(format!("{differs} differ from skills.sh"));
         }
-        if updates.unavailable > 0 {
-            parts.push(format!("{} not on skills.sh", updates.unavailable));
+        if !updates.unavailable.is_empty() {
+            parts.push(format!("{} not on skills.sh", updates.unavailable.len()));
         }
-        if updates.failed > 0 {
-            parts.push(format!("{} not checked", updates.failed));
+        if !updates.failed.is_empty() {
+            parts.push(format!("{} not checked", updates.failed.len()));
         }
         if updates.stale {
             parts.push("changed since the check".to_owned());
@@ -378,100 +417,138 @@ pub struct UpdatesChecked {
     pub note: Option<String>,
 }
 
+/// The skills a check asks skills.sh about, one request each: every
+/// skills.sh skill, or with `only` that skill alone.
+fn targets(st: &State, only: Option<&str>) -> Vec<Target> {
+    let lib = &st.library;
+    lib.skills
+        .iter()
+        .zip(&lib.facts)
+        .filter(|(s, _)| only.is_none_or(|key| s.meta.name == key))
+        .filter_map(|(s, f)| {
+            let source = f.source.clone()?;
+            // Only GitHub owner/repo sources have downloadable snapshots.
+            if source.matches('/').count() != 1 {
+                return None;
+            }
+            let mut slugs = vec![s.dir_name.clone()];
+            let alt = to_skill_slug(&s.meta.name);
+            if !slugs.contains(&alt) {
+                slugs.push(alt);
+            }
+            Some(Target {
+                name: s.meta.name.clone(),
+                source,
+                slugs,
+                path: s.primary_path().to_path_buf(),
+            })
+        })
+        .collect()
+}
+
 /// Compares every skills.sh skill with its published version. Sends the names
 /// of those skills to skills.sh, so it only runs when the user asks.
 pub async fn check_updates(state: &AppState) -> Result<UpdatesChecked, String> {
     let client = state.directory()?;
     let env = state.env()?;
-    let targets: Vec<Target> = {
-        let st = state.lock();
-        let lib = &st.library;
-        lib.skills
-            .iter()
-            .zip(&lib.facts)
-            .filter_map(|(s, f)| {
-                let source = f.source.clone()?;
-                // Only GitHub owner/repo sources have downloadable snapshots.
-                if source.matches('/').count() != 1 {
-                    return None;
-                }
-                let mut slugs = vec![s.dir_name.clone()];
-                let alt = to_skill_slug(&s.meta.name);
-                if !slugs.contains(&alt) {
-                    slugs.push(alt);
-                }
-                Some(Target {
-                    name: s.meta.name.clone(),
-                    source,
-                    slugs,
-                    path: s.primary_path().to_path_buf(),
-                })
-            })
-            .collect()
-    };
+    let targets = targets(&state.lock(), None);
     if targets.is_empty() {
         return Ok(UpdatesChecked {
             library: library_view(&state.lock()),
             note: Some("No skills from skills.sh to check.".into()),
         });
     }
-
     let results = check_all(client, env, targets).await;
-
-    let mut guard = state.lock();
-    let st = &mut *guard;
-    let u = &mut st.updates;
-    u.checked = results.len();
-    u.unavailable = 0;
-    u.failed = 0;
-    u.stale = false;
-    for (name, r) in results {
-        match r {
-            Checked::Done(info) => {
-                u.results.insert(name, info);
-            }
-            Checked::Unavailable => {
-                u.unavailable += 1;
-                u.results.remove(&name);
-            }
-            Checked::Failed => {
-                u.failed += 1;
-                u.results.remove(&name);
-            }
-        }
-    }
-    let available = u
-        .results
-        .values()
-        .filter(|i| i.state == UpdateState::UpdateAvailable)
-        .count();
-    // Surface the result on the Overview too.
-    let attention = &mut st.library.overview.attention;
-    attention
-        .retain(|a| !a.text.contains("update available") && !a.text.contains("updates available"));
-    if available > 0 {
-        attention.insert(
-            0,
-            Attention {
-                text: format!(
-                    "{} available. See Health.",
-                    plural(available, "update", "updates")
-                ),
-                kind: 1,
-            },
-        );
-    }
+    finish(state, results, true).await?;
     Ok(UpdatesChecked {
-        library: library_view(st),
+        library: library_view(&state.lock()),
         note: None,
     })
 }
 
-async fn check_all(
-    client: DirectoryClient,
-    env: Arc<Env>,
-    targets: Vec<Target>,
-) -> Vec<(String, Checked)> {
+/// Compares one skill with its published version, for "Update" on a skill no
+/// check covered. Sends that skill's name and source to skills.sh, nothing
+/// about the others.
+pub async fn check_skill(state: &AppState, key: &str) -> Result<(), String> {
+    let client = state.directory()?;
+    let env = state.env()?;
+    let targets = targets(&state.lock(), Some(key));
+    if targets.is_empty() {
+        return Err(format!(
+            "{key} didn't come from skills.sh, so there is no published version to update to."
+        ));
+    }
+    let results = check_all(client, env, targets).await;
+    finish(state, results, false).await?;
+    let st = state.lock();
+    if st.updates.results.contains_key(key) {
+        Ok(())
+    } else if st.updates.unavailable.contains(key) {
+        Err(format!("skills.sh has no published copy of {key}."))
+    } else if st.updates.failed.contains(key) {
+        Err(format!(
+            "Couldn't check {key}. Check your connection and try again."
+        ))
+    } else {
+        Err(format!("{key} changed while it was checked. Try again."))
+    }
+}
+
+/// Takes in a check's results. The check ran without the lock, so a result
+/// about a skill that was removed or changed meanwhile is dropped: it
+/// describes a copy that is gone. `whole` = every skill was checked, so
+/// these results replace all earlier ones.
+async fn finish(state: &AppState, results: Vec<Done>, whole: bool) -> Result<(), String> {
+    let results = blocking(move || {
+        results
+            .into_iter()
+            .filter(|r| match &r.checked {
+                Checked::Done(info) => r.path.is_dir() && local_hash(&r.path) == info.local,
+                _ => r.path.is_dir(),
+            })
+            .collect::<Vec<_>>()
+    })
+    .await?;
+    let mut guard = state.lock();
+    let st = &mut *guard;
+    let u = &mut st.updates;
+    if whole {
+        *u = UpdatesState::default();
+    }
+    let mut taken = 0;
+    for r in results {
+        let mut installed = st.library.skills.iter();
+        if !installed.any(|s| s.meta.name == r.name && s.primary_path() == r.path) {
+            continue;
+        }
+        taken += 1;
+        u.forget(&r.name);
+        match r.checked {
+            Checked::Done(info) => {
+                u.results.insert(r.name, info);
+            }
+            Checked::Unavailable => {
+                u.unavailable.insert(r.name);
+            }
+            Checked::Failed => {
+                u.failed.insert(r.name);
+            }
+        }
+    }
+    if whole {
+        u.checked = taken;
+    }
+    Ok(())
+}
+
+/// What a check found for the skill `name` installed at `path`.
+struct Done {
+    name: String,
+    path: PathBuf,
+    checked: Checked,
+}
+
+async fn check_all(client: DirectoryClient, env: Arc<Env>, targets: Vec<Target>) -> Vec<Done> {
     let baselines = Arc::new(
         tokio::task::spawn_blocking(move || load_baselines(&env))
             .await
@@ -498,12 +575,16 @@ async fn check_all(
                 }
             }
             let Some(remote) = remote else {
-                let why = if failed {
+                let checked = if failed {
                     Checked::Failed
                 } else {
                     Checked::Unavailable
                 };
-                return (t.name, why);
+                return Done {
+                    name: t.name,
+                    path: t.path,
+                    checked,
+                };
             };
             let path = t.path.clone();
             let local = tokio::task::spawn_blocking(move || read_skill_files(&path))
@@ -513,15 +594,17 @@ async fn check_all(
                 .unwrap_or_default();
             let state = compare(&local, &remote, baselines.get(&t.name).map(String::as_str));
             let diff = diff(&local, &remote, MAX_DIFF_LINES);
-            (
-                t.name,
-                Checked::Done(UpdateInfo {
+            Done {
+                checked: Checked::Done(UpdateInfo {
                     state,
                     diff,
                     remote,
                     source: t.source,
+                    local: content_hash(&local),
                 }),
-            )
+                name: t.name,
+                path: t.path,
+            }
         });
     }
     let mut out = Vec::new();
@@ -551,6 +634,7 @@ mod tests {
             diff: FileDiff::default(),
             remote: FileMap::new(),
             source: SOURCE.to_owned(),
+            local: String::new(),
         }
     }
 
@@ -629,10 +713,11 @@ mod tests {
             let v = health_view(&state.lock());
             (v.updates_status, v.updates_note)
         };
+        let names = |n: usize| (0..n).map(|i| format!("skill-{i}")).collect();
         let checked = |unavailable, failed, stale| UpdatesState {
             checked: 2,
-            unavailable,
-            failed,
+            unavailable: names(unavailable),
+            failed: names(failed),
             stale,
             ..Default::default()
         };
@@ -667,7 +752,7 @@ mod tests {
         {
             let mut st = state.lock();
             st.updates.checked = 3;
-            st.updates.unavailable = 1;
+            st.updates.unavailable.insert("elsewhere".to_owned());
             let results = &mut st.updates.results;
             results.insert(MANAGED[1].to_owned(), info(UpdateState::UpdateAvailable));
             results.insert(MANAGED[0].to_owned(), info(UpdateState::EditedLocally));
@@ -688,7 +773,7 @@ mod tests {
         // Everything current: a status line, nothing to list.
         {
             let mut st = state.lock();
-            st.updates.unavailable = 0;
+            st.updates.unavailable.clear();
             st.updates
                 .results
                 .retain(|_, u| u.state == UpdateState::UpToDate);
@@ -696,5 +781,133 @@ mod tests {
         let view = health_view(&state.lock());
         assert!(view.updates.is_empty() && !view.updates_status.is_empty());
         assert_eq!(view.badge, before);
+    }
+
+    /// What a check that read the installed copy of `key` just now reports.
+    fn checked_now(state: &AppState, key: &str, update: UpdateState) -> Done {
+        let st = state.lock();
+        let skill = st.library.skills.iter().find(|s| s.meta.name == key);
+        let path = skill.expect("installed").primary_path().to_path_buf();
+        Done {
+            name: key.to_owned(),
+            checked: Checked::Done(UpdateInfo {
+                local: local_hash(&path),
+                ..info(update)
+            }),
+            path,
+        }
+    }
+
+    #[test]
+    fn update_on_one_skill_asks_skills_sh_about_that_skill_only() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let st = state.lock();
+        let all = targets(&st, None);
+        assert_eq!(all.len(), MANAGED.len());
+        let one = targets(&st, Some(MANAGED[0]));
+        let [only] = one.as_slice() else {
+            panic!("one request, got {}", one.len());
+        };
+        assert_eq!(
+            (only.name.as_str(), only.source.as_str()),
+            (MANAGED[0], SOURCE)
+        );
+        assert!(only.slugs.iter().all(|slug| slug == MANAGED[0]));
+        // A skill that isn't from skills.sh is never asked about.
+        assert!(targets(&st, Some(testkit::LOCAL)).is_empty());
+    }
+
+    #[test]
+    fn a_result_about_a_skill_that_changed_meanwhile_is_dropped() {
+        use crate::data::actions::update_all_keys;
+        let available = UpdateState::UpdateAvailable;
+
+        // Updated (its files changed) while the check ran.
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let results = vec![
+            checked_now(&state, MANAGED[0], available),
+            checked_now(&state, MANAGED[1], available),
+        ];
+        let dir = results[0].path.clone();
+        testkit::write(
+            &dir.join("SKILL.md"),
+            &testkit::skill_md(MANAGED[0], "New."),
+        );
+        testkit::run(finish(&state, results, true)).expect("finish");
+        assert_eq!(update_all_keys(&state.lock()), [MANAGED[1]]);
+        assert_eq!(state.lock().updates.checked, 1);
+
+        // Removed while the check ran, with and without a result.
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let mut results = vec![
+            checked_now(&state, MANAGED[0], available),
+            checked_now(&state, MANAGED[1], available),
+        ];
+        results[1].checked = Checked::Failed;
+        for r in &results {
+            std::fs::remove_dir_all(&r.path).expect("remove");
+        }
+        testkit::run(finish(&state, results, true)).expect("finish");
+        let st = state.lock();
+        assert!(update_all_keys(&st).is_empty());
+        assert!(st.updates.results.is_empty() && st.updates.failed.is_empty());
+        assert!(health_view(&st).updates.is_empty());
+    }
+
+    #[test]
+    fn a_rescan_keeps_only_what_the_check_still_knows() {
+        use crate::data::library::refresh;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let results = vec![
+            checked_now(&state, MANAGED[0], UpdateState::UpToDate),
+            checked_now(&state, MANAGED[1], UpdateState::UpdateAvailable),
+        ];
+        let (current, failed) = (results[0].path.clone(), results[1].path.clone());
+        testkit::run(finish(&state, results, true)).expect("finish");
+
+        // Nothing changed: the results, and the Overview's line, stay.
+        let before = library_view(&state.lock());
+        let after = testkit::run(refresh(&state)).expect("refresh");
+        let lines = |v: &LibraryView| -> Vec<String> {
+            v.overview
+                .attention
+                .iter()
+                .map(|a| a.text.clone())
+                .collect()
+        };
+        assert_eq!(lines(&after), lines(&before));
+        assert_eq!(after.health.updates.len(), 1);
+        state.lock().updates = UpdatesState::default();
+        let without = library_view(&state.lock());
+        assert_eq!(lines(&without).len() + 1, lines(&before).len());
+
+        // A skill that couldn't be checked is removed: no longer counted.
+        let results = vec![
+            checked_now(&state, MANAGED[0], UpdateState::UpToDate),
+            Done {
+                checked: Checked::Failed,
+                ..checked_now(&state, MANAGED[1], UpdateState::UpToDate)
+            },
+        ];
+        testkit::run(finish(&state, results, true)).expect("finish");
+        assert_eq!(state.lock().updates.failed.len(), 1);
+        let said = health_view(&state.lock()).updates_status;
+        std::fs::remove_dir_all(&failed).expect("remove");
+        testkit::run(refresh(&state)).expect("refresh");
+        assert!(state.lock().updates.failed.is_empty());
+        assert_ne!(health_view(&state.lock()).updates_status, said);
+
+        // The up-to-date skill is edited outside the app: not checked anymore.
+        assert!(state.lock().updates.results.contains_key(MANAGED[0]));
+        assert!(!state.lock().updates.stale);
+        let edited = testkit::skill_md(MANAGED[0], "Edited by hand.");
+        testkit::write(&current.join("SKILL.md"), &edited);
+        testkit::run(refresh(&state)).expect("refresh");
+        let st = state.lock();
+        assert!(st.updates.results.is_empty() && st.updates.stale);
     }
 }

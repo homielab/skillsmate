@@ -549,11 +549,14 @@ impl Store {
     pub fn update_skill(&mut self, key: String, cx: &mut Context<Self>) {
         self.spawn(
             cx,
-            |s| async move { actions::prepare_update(&s, key).await },
+            // Not checked yet: this compares that one skill first.
+            |s| async move { actions::prepare_update_checking(&s, key).await },
             |this, result, cx| match result {
-                Ok(Some(confirm)) => this.dialog = Some(Rc::new(confirm)),
-                // Not checked yet: find out what's published first.
-                Ok(None) => this.check_updates(cx),
+                Ok((confirm, library)) => {
+                    this.set_library(library);
+                    this.dialog = Some(Rc::new(confirm));
+                    cx.notify();
+                }
                 Err(e) => this.error(e, cx),
             },
         );

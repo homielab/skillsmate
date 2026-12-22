@@ -2,7 +2,7 @@
 //! Installed and Agents pages.
 
 use skills_core::watch::{fingerprint, watch_set, WatchSet};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use skills_core::usage::Usage;
 use skills_core::{Env, Scope};
 
 use crate::data::groups::{self, agent_names, GroupList};
-use crate::data::health::{health_view, HealthView};
+use crate::data::health::{health_view, local_hash, HealthView};
 use crate::data::state::{blocking, plural, AppState, State};
 
 const MAX_AGENT_BARS: usize = 8;
@@ -372,8 +372,23 @@ pub fn library_view(st: &State) -> LibraryView {
             ..row.clone()
         })
         .collect();
+    // Known from the last update check, so it outlives a rescan.
+    let mut overview = lib.overview.clone();
+    let available = st.updates.available();
+    if available > 0 {
+        overview.attention.insert(
+            0,
+            Attention {
+                text: format!(
+                    "{} available. See Health.",
+                    plural(available, "update", "updates")
+                ),
+                kind: 1,
+            },
+        );
+    }
     LibraryView {
-        overview: lib.overview.clone(),
+        overview,
         skills,
         status: lib.status.clone(),
         agents: lib.agents.clone(),
@@ -404,7 +419,7 @@ pub async fn refresh(state: &AppState) -> Result<LibraryView, String> {
         baseline,
         pending: None,
     };
-    Ok(store(state, library))
+    Ok(store(state, library).await)
 }
 
 /// What the disk looked like at the last scan.
@@ -450,7 +465,10 @@ pub async fn scan_usage(state: &AppState) -> Result<Option<LibraryView>, String>
     }
     let library = blocking(move || usage_blocking(&env)).await;
     USAGE_SCAN.store(false, Ordering::SeqCst);
-    Ok(library?.map(|library| store(state, library)))
+    Ok(match library? {
+        Some(library) => Some(store(state, library).await),
+        None => None,
+    })
 }
 
 /// Counts new uses and rescans, unless no count changed.
@@ -463,18 +481,36 @@ fn usage_blocking(env: &Env) -> Option<LibraryState> {
     (!usage.same_counts(&before)).then(|| scan(env))
 }
 
-fn store(state: &AppState, library: LibraryState) -> LibraryView {
+async fn store(state: &AppState, library: LibraryState) -> LibraryView {
+    // An update check's result is about the copy it read: one that reads
+    // differently now, changed by an agent or by hand, was never checked.
+    let checked: Vec<(String, PathBuf)> = {
+        let st = state.lock();
+        let skills = library.skills.iter();
+        skills
+            .filter(|s| st.updates.results.contains_key(&s.meta.name))
+            .map(|s| (s.meta.name.clone(), s.primary_path().to_path_buf()))
+            .collect()
+    };
+    let hashes = blocking(move || {
+        let hashed = checked.into_iter();
+        hashed
+            .map(|(name, dir)| (name, local_hash(&dir)))
+            .collect::<HashMap<_, _>>()
+    })
+    .await
+    .unwrap_or_default();
     let mut guard = state.lock();
     let st = &mut *guard;
     st.library = library;
-    // Update results for skills that are gone no longer apply.
+    // Nor do results for skills that are gone apply.
     let names: HashSet<&str> = st
         .library
         .skills
         .iter()
         .map(|s| s.meta.name.as_str())
         .collect();
-    st.updates.results.retain(|k, _| names.contains(k.as_str()));
+    st.updates.keep_current(&names, &hashes);
     library_view(st)
 }
 
@@ -1138,6 +1174,7 @@ mod tests {
             diff: Default::default(),
             remote: Default::default(),
             source: SOURCE.to_owned(),
+            local: String::new(),
         };
 
         let before = library_view(&state.lock());
