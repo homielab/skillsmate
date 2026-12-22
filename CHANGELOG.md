@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 - SkillsMate now speaks Vietnamese. It follows your system language, and About has a Language choice.
 - About (under Setup): the version, what is new in it, and links to check for updates, star the project, send feedback, share, donate and see more HomieLab apps. After an update that brings something new, About carries a "New" mark until you open it.

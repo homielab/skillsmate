@@ -1,5 +1,5 @@
-Preview a skill before you install it: its instructions, files, token cost and security findings.
-See every changed line before you confirm an update.
-Find skills you haven't used lately and turn them down together.
-Group your skills and switch whole groups on or off in each project.
-Install from GitHub or a folder, create your own skills, and restore any earlier version from Backups.
+Projects is a short list now: click a project to see its skills.
+Overview shows what your skills cost at the start of every session.
+Plugins you added on claude.ai show up under Plugins.
+SkillsMate is in Vietnamese too: pick the language on About.
+A new About page: what's new, feedback and updates in one place.
