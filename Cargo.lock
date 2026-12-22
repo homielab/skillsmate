@@ -6354,6 +6354,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures-util",
  "indexmap",
+ "jiff 1.1.1",
  "pulldown-cmark",
  "reqwest 0.13.5",
  "serde",

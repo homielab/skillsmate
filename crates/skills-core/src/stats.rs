@@ -238,13 +238,83 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Days since 1970-01-01 for today (UTC).
-pub fn today() -> i64 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    i64::try_from(secs / 86_400).unwrap_or(0)
+/// The current day where the user is, and how far their clock is from UTC:
+/// what "today", "yesterday" and a shown date are counted from. Stored
+/// timestamps stay UTC; only what is shown goes through this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Today {
+    day: i64,
+    offset: i64,
+}
+
+impl Today {
+    /// Now, in the computer's time zone (UTC when it can't be found).
+    pub fn now() -> Self {
+        let now = jiff::Timestamp::now();
+        let offset = jiff::tz::TimeZone::system().to_offset(now).seconds();
+        Self::at(
+            u64::try_from(now.as_second()).unwrap_or(0),
+            i64::from(offset),
+        )
+    }
+
+    /// `unix_secs` on a clock `offset_secs` east of UTC.
+    pub fn at(unix_secs: u64, offset_secs: i64) -> Self {
+        let today = Self {
+            day: 0,
+            offset: offset_secs,
+        };
+        Self {
+            day: today.day_of_unix(unix_secs),
+            offset: offset_secs,
+        }
+    }
+
+    /// The day numbered `day` (days since 1970-01-01), on a UTC clock.
+    pub const fn utc(day: i64) -> Self {
+        Self { day, offset: 0 }
+    }
+
+    /// Days since 1970-01-01.
+    pub fn day(self) -> i64 {
+        self.day
+    }
+
+    /// The day `unix_secs` falls on here.
+    pub fn day_of_unix(self, unix_secs: u64) -> i64 {
+        let secs = i64::try_from(unix_secs).unwrap_or(0);
+        secs.saturating_add(self.offset).div_euclid(86_400)
+    }
+
+    /// The day an ISO-8601 UTC timestamp falls on here. A bare date is that
+    /// day.
+    pub fn day_of(self, iso: &str) -> Option<i64> {
+        let day = parse_iso_date(iso)?;
+        match seconds_into_day(iso) {
+            Some(secs) => Some((day * 86_400 + secs + self.offset).div_euclid(86_400)),
+            None => Some(day),
+        }
+    }
+
+    /// The date an ISO-8601 UTC timestamp falls on here, as `2026-12-23`.
+    pub fn date_of(self, iso: &str) -> Option<String> {
+        let (y, m, d) = civil_from_days(self.day_of(iso)?);
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    }
+
+    /// [`relative_date`] of a UTC timestamp, by the days here.
+    pub fn relative(self, iso: &str) -> Option<String> {
+        Some(relative_days(self.day - self.day_of(iso)?))
+    }
+}
+
+/// The time of day of an ISO-8601 timestamp (`…T04:05:06…`), in seconds.
+fn seconds_into_day(iso: &str) -> Option<i64> {
+    let time = iso.get(10..19)?.strip_prefix('T')?;
+    let mut parts = time.split(':').map(|p| p.parse::<i64>().ok());
+    let (h, m, s) = (parts.next()??, parts.next()??, parts.next()??);
+    ((0..24).contains(&h) && (0..60).contains(&m) && (0..=60).contains(&s))
+        .then_some(h * 3600 + m * 60 + s)
 }
 
 /// Parses the date part of an ISO-8601 timestamp into days since 1970-01-01.
@@ -262,7 +332,11 @@ pub fn parse_iso_date(iso: &str) -> Option<i64> {
 
 /// `today`, `yesterday`, `3 days ago`, `2 weeks ago`, `5 months ago`, `2 years ago`.
 pub fn relative_date(iso: &str, today: i64) -> Option<String> {
-    let days = (today - parse_iso_date(iso)?).max(0);
+    Some(relative_days(today - parse_iso_date(iso)?))
+}
+
+fn relative_days(days: i64) -> String {
+    let days = days.max(0);
     let plural = |n: i64, unit: &str| {
         if n == 1 {
             format!("1 {unit} ago")
@@ -270,14 +344,14 @@ pub fn relative_date(iso: &str, today: i64) -> Option<String> {
             format!("{n} {unit}s ago")
         }
     };
-    Some(match days {
+    match days {
         0 => "today".into(),
         1 => "yesterday".into(),
         2..=13 => plural(days, "day"),
         14..=59 => plural(days / 7, "week"),
         60..=729 => plural(days / 30, "month"),
         _ => plural(days / 365, "year"),
-    })
+    }
 }
 
 /// Current UTC time as an ISO-8601 timestamp, e.g. `2026-11-03T04:05:06.000Z`
@@ -364,6 +438,43 @@ mod tests {
             installed_at: source.map(|_| updated.to_owned()),
             updated_at: source.map(|_| updated.to_owned()),
         }
+    }
+
+    #[test]
+    fn days_are_counted_where_the_user_is() {
+        // 2026-12-22T17:25:00Z: 00:25 the next day at UTC+7.
+        let now = 1_797_960_300;
+        let iso = iso_from_unix(now);
+        let (utc, east, west) = (
+            Today::at(now, 0),
+            Today::at(now, 7 * 3600),
+            Today::at(now, -18 * 3600),
+        );
+        assert_eq!(east.day(), utc.day() + 1);
+        assert_eq!(west.day(), utc.day() - 1);
+        assert_eq!(utc.date_of(&iso).as_deref(), Some("2026-12-22"));
+        assert_eq!(east.date_of(&iso).as_deref(), Some("2026-12-23"));
+        assert_eq!(west.date_of(&iso).as_deref(), Some("2026-12-21"));
+        for here in [utc, east, west] {
+            assert_eq!(here.day_of(&iso), Some(here.day()));
+            assert_eq!(here.day_of_unix(now), here.day());
+            assert_eq!(here.relative(&iso), relative_date("2000-01-01", 10_957));
+        }
+        // 16:59 UTC is 23:59 at UTC+7: the day before there.
+        let before = iso_from_unix(now - 26 * 60);
+        assert_eq!(east.day_of(&before), Some(east.day() - 1));
+        assert_eq!(utc.day_of(&before), Some(utc.day()));
+        // A bare date is that day everywhere; other forms the CLI writes
+        // are read too.
+        assert_eq!(east.day_of("2026-12-22"), utc.day_of("2026-12-22"));
+        assert_eq!(east.day_of("2026-12-22T17:25:00Z"), Some(east.day()));
+        assert_eq!(Today::utc(11_017).day_of("2000-03-01"), Some(11_017));
+        assert_eq!(east.day_of("garbage"), None);
+        assert_eq!(east.date_of("garbage"), None);
+        // Before 1970 in a zone west of UTC.
+        assert_eq!(Today::at(0, -3600).day(), -1);
+        // The computer's own zone can be read.
+        assert!(Today::now().day() > 20_000);
     }
 
     #[test]

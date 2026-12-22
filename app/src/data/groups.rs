@@ -15,7 +15,7 @@ use skills_core::projects::{known_projects, scan_projects, ProjectSkills};
 use skills_core::scan::InstalledSkill;
 use skills_core::security::{self, Level};
 use skills_core::skill_md::SkillMeta;
-use skills_core::stats::{format_count, parse_iso_date, relative_date};
+use skills_core::stats::{format_count, Today};
 use skills_core::usage::{SkillUse, Usage};
 use skills_core::Env;
 
@@ -121,7 +121,7 @@ pub const GLOBAL_SCOPE: &str = "global";
 
 /// Blocking: scans every known project and installed plugin. `global` is the
 /// result of the global scan.
-pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: i64) -> Groups {
+pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: Today) -> Groups {
     let used = Used { usage, today };
     let known = known_projects(env).len();
     let scanned = scan_projects(env);
@@ -136,7 +136,7 @@ pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: i64) -> 
 /// Claude Code's and Codex's use counts and the day to count back from.
 struct Used<'a> {
     pub usage: &'a Usage,
-    pub today: i64,
+    pub today: Today,
 }
 
 impl Used<'_> {
@@ -163,7 +163,7 @@ pub fn usage_agents(skill: &InstalledSkill) -> (bool, bool) {
 /// "used 14 times, last 3 days ago", "used 9 times (Claude Code 6, Codex
 /// 3), last today", "never used by Claude Code", or "" when no transcripts
 /// of the agents that have the skill (`claude`, `codex`) were read yet.
-pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool) -> String {
+pub fn usage_note(usage: &Usage, name: &str, today: Today, claude: bool, codex: bool) -> String {
     let mut agents: Vec<(&str, Option<&SkillUse>)> = Vec::new();
     if claude && usage.has_history() {
         agents.push(("Claude Code", usage.skills.get(name)));
@@ -200,7 +200,7 @@ pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bo
         }
     };
     let last = used.iter().filter_map(|(_, u)| u.last.as_deref()).max();
-    match last.and_then(|d| relative_date(d, today)) {
+    match last.and_then(|d| today.relative(d)) {
         Some(when) => t!("used {}{}, last {}", times, split, when),
         None => t!("used {}{}", times, split),
     }
@@ -219,9 +219,9 @@ pub fn unused_lately(
     usage: &Usage,
     skill: &InstalledSkill,
     installed: Option<i64>,
-    today: i64,
+    today: Today,
 ) -> bool {
-    let recent = |day: i64| today - day < UNUSED_DAYS;
+    let recent = |day: i64| today.day() - day < UNUSED_DAYS;
     if installed.is_none_or(recent) {
         return false;
     }
@@ -235,14 +235,17 @@ pub fn unused_lately(
         let Some(since) = since.as_deref().filter(|_| has) else {
             continue;
         };
-        if parse_iso_date(since).is_none_or(|day| today - day < MIN_HISTORY_DAYS) {
+        if today
+            .day_of(since)
+            .is_none_or(|day| today.day() - day < MIN_HISTORY_DAYS)
+        {
             return false;
         }
         if let Some(u) = used.filter(|u| u.count > 0) {
             // A use without a date may be a recent one.
             if u.last
                 .as_deref()
-                .and_then(parse_iso_date)
+                .and_then(|at| today.day_of(at))
                 .is_none_or(recent)
             {
                 return false;
@@ -1030,7 +1033,8 @@ mod tests {
     use skills_core::usage::SkillUse;
     use skills_core::Scope;
 
-    const TODAY: i64 = 20_000;
+    const DAY: i64 = 20_000;
+    const TODAY: Today = Today::utc(DAY);
 
     fn groups(home: &tempfile::TempDir, usage: &Usage) -> Groups {
         let env = testkit::env(home);
@@ -1364,10 +1368,10 @@ mod tests {
         let skills = scan_scope(&testkit::env(&home), &Scope::Global).skills;
         let skill = &skills[0];
         let day = |days_ago: i64| {
-            let secs = u64::try_from(TODAY - days_ago).expect("day") * 86_400;
+            let secs = u64::try_from(DAY - days_ago).expect("day") * 86_400;
             Some(skills_core::stats::iso_from_unix(secs))
         };
-        let old = Some(TODAY - 90);
+        let old = Some(DAY - 90);
         let usage = |since: i64, last: Option<i64>| {
             let mut u = Usage::default();
             u.since = day(since);
@@ -1390,7 +1394,7 @@ mod tests {
         assert!(!unused_lately(
             &usage(60, None),
             skill,
-            Some(TODAY - 2),
+            Some(DAY - 2),
             TODAY
         ));
         assert!(!unused_lately(&usage(60, None), skill, None, TODAY));

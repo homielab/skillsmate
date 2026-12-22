@@ -7,7 +7,7 @@ use skills_core::markdown::{blocks, BlockKind};
 use skills_core::sanitize::visible_line;
 use skills_core::scan::{InstalledSkill, LinkKind};
 use skills_core::security::{is_risky_line, Risk};
-use skills_core::stats::{format_bytes, relative_date, today, SkillFacts};
+use skills_core::stats::{format_bytes, SkillFacts, Today};
 use skills_core::Scope;
 
 use crate::data::actions::install_agents;
@@ -240,18 +240,14 @@ fn build(input: Input) -> Detail {
         Vec::new()
     };
 
-    let today = today();
+    let today = Today::now();
     let (update_label, _, update_summary, diff, can_update) = match update {
         Some(u) => {
             let can = u.label != t!("Up to date");
             (u.label, u.kind, u.summary, u.diff, can)
         }
         None => {
-            let note = match facts
-                .updated_at
-                .as_deref()
-                .and_then(|d| relative_date(d, today))
-            {
+            let note = match facts.updated_at.as_deref().and_then(|d| today.relative(d)) {
                 Some(r) => t!("Updated {}", r),
                 None if facts.source.is_some() => t!("Not checked yet").into(),
                 None => t!("Installed by hand").into(),

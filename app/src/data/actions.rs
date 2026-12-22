@@ -1203,7 +1203,7 @@ pub async fn prepare_restore(state: &AppState, id: String) -> Result<Confirm, St
     }
     let skill = sanitize_display(&b.skill);
     let what = crate::data::backups::action_label(&b.action).to_lowercase();
-    let when = crate::data::backups::when(&b, skills_core::stats::today());
+    let when = crate::data::backups::when(&b, skills_core::stats::Today::now());
     Ok(ask(
         state,
         t!("Restore {}?", skill),
@@ -1229,7 +1229,7 @@ pub async fn prepare_delete_backup(state: &AppState, id: String) -> Result<Confi
         t!(
             "The backup of {} from {} is deleted for good. This can't be undone.",
             skill,
-            crate::data::backups::when(&b, skills_core::stats::today())
+            crate::data::backups::when(&b, skills_core::stats::Today::now())
         ),
         t!("Delete"),
         true,

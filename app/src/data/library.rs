@@ -13,9 +13,7 @@ use skills_core::listing::{ListingSettings, Override};
 use skills_core::lock::{read_global, LockState};
 use skills_core::scan::{scan_scope, InstalledSkill};
 use skills_core::skillset::install_command;
-use skills_core::stats::{
-    format_bytes, parse_iso_date, relative_date, skill_facts, summarize, today, SkillFacts, Summary,
-};
+use skills_core::stats::{format_bytes, skill_facts, summarize, SkillFacts, Summary, Today};
 use skills_core::usage::Usage;
 use skills_core::{Env, Scope};
 
@@ -203,8 +201,9 @@ pub fn unused_note(rows: &[SkillRow]) -> String {
 
 /// The day a skill was installed: from the lockfile, else when its SKILL.md
 /// was last written.
-fn installed_day(skill: &InstalledSkill, facts: &SkillFacts) -> Option<i64> {
-    if let Some(day) = facts.installed_at.as_deref().and_then(parse_iso_date) {
+fn installed_day(skill: &InstalledSkill, facts: &SkillFacts, today: Today) -> Option<i64> {
+    let recorded = facts.installed_at.as_deref();
+    if let Some(day) = recorded.and_then(|at| today.day_of(at)) {
         return Some(day);
     }
     let written = std::fs::metadata(skill.primary_path().join("SKILL.md"))
@@ -214,7 +213,7 @@ fn installed_day(skill: &InstalledSkill, facts: &SkillFacts) -> Option<i64> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_secs();
-    i64::try_from(secs / 86_400).ok()
+    Some(today.day_of_unix(secs))
 }
 
 #[derive(Debug, Clone)]
@@ -558,7 +557,7 @@ fn scan(env: &Env) -> LibraryState {
         detected.len(),
         display_name,
     );
-    let today = today();
+    let today = Today::now();
     let usage = Usage::load(env);
 
     let listed = ListingSettings::read(env, None);
@@ -573,7 +572,7 @@ fn scan(env: &Env) -> LibraryState {
             let updated = f
                 .updated_at
                 .as_deref()
-                .and_then(|d| relative_date(d, today))
+                .and_then(|d| today.relative(d))
                 .map(|r| t!(" · updated {}", r))
                 .unwrap_or_default();
             let (claude, codex) = groups::usage_agents(skill);
@@ -592,7 +591,7 @@ fn scan(env: &Env) -> LibraryState {
                 usage_short: usage_short(&usage, &skill.meta.name, today, claude, codex),
                 // Already turned down in Claude Code: nothing left to clean.
                 unused: listed.state(&skill.meta.name) == Override::On
-                    && groups::unused_lately(&usage, skill, installed_day(skill, f), today),
+                    && groups::unused_lately(&usage, skill, installed_day(skill, f, today), today),
                 claude,
                 startup_tokens: startup_tokens(&skill.meta),
             }
@@ -754,7 +753,7 @@ pub fn display_name(id: &str) -> &'static str {
 
 /// "used 4×, last 6 weeks ago" or "never used": `groups::usage_note` without
 /// the agents, which the skill's page names.
-fn usage_short(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool) -> String {
+fn usage_short(usage: &Usage, name: &str, today: Today, claude: bool, codex: bool) -> String {
     let mut seen = Vec::new();
     if claude && usage.has_history() {
         seen.push(usage.skills.get(name));
@@ -771,7 +770,7 @@ fn usage_short(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool)
         return t!("never used").to_owned();
     }
     let last = used.iter().filter_map(|u| u.last.as_deref()).max();
-    match last.and_then(|d| relative_date(d, today)) {
+    match last.and_then(|d| today.relative(d)) {
         Some(when) => t!("used {}×, last {}", total, when),
         None => t!("used {}×", total),
     }
@@ -807,7 +806,7 @@ fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
         .collect()
 }
 
-fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usize) -> Overview {
+fn overview(s: &Summary, today: Today, lock_note: Option<Attention>, startup: usize) -> Overview {
     let skills_note = if s.total == 0 {
         t!("Nothing installed yet").to_owned()
     } else {
@@ -816,7 +815,7 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usiz
     let updated = s
         .recent
         .first()
-        .and_then(|r| Some((relative_date(&r.updated_at, today)?, r.name.clone())));
+        .and_then(|r| Some((today.relative(&r.updated_at)?, r.name.clone())));
     let (updated, updated_note) =
         updated.unwrap_or_else(|| ("—".into(), t!("No tracked updates").into()));
 
@@ -856,7 +855,7 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usiz
         .map(|r| RecentRow {
             name: r.name.clone(),
             source: r.source.clone(),
-            when: relative_date(&r.updated_at, today).unwrap_or_default(),
+            when: today.relative(&r.updated_at).unwrap_or_default(),
         })
         .collect();
 
@@ -957,18 +956,18 @@ mod tests {
     fn short_usage_counts_every_agent_that_has_the_skill() {
         use skills_core::usage::SkillUse;
         let mut usage = Usage::default();
-        assert!(usage_short(&usage, "pdf", 0, true, true).is_empty());
+        assert!(usage_short(&usage, "pdf", Today::utc(0), true, true).is_empty());
         usage.since = Some("2026-01-01T00:00:00Z".into());
         usage.codex_since = usage.since.clone();
-        let never = usage_short(&usage, "pdf", 0, true, true);
+        let never = usage_short(&usage, "pdf", Today::utc(0), true, true);
         assert!(!never.is_empty());
         for (map, count) in [(&mut usage.skills, 3), (&mut usage.codex, 4)] {
             map.insert("pdf".into(), SkillUse { count, last: None });
         }
-        let both = usage_short(&usage, "pdf", 0, true, true);
+        let both = usage_short(&usage, "pdf", Today::utc(0), true, true);
         assert!(both.contains('7') && both != never, "{both}");
         // Codex doesn't have it, so its uses don't count.
-        assert!(usage_short(&usage, "pdf", 0, true, false).contains('3'));
+        assert!(usage_short(&usage, "pdf", Today::utc(0), true, false).contains('3'));
     }
 
     #[test]
