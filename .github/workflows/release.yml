@@ -101,7 +101,13 @@ jobs:
           foreach ($dll in "VCRUNTIME140", "MSVCP140", "api-ms-win-crt-") {
             if ($exe.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "skillsmate.exe needs $dll" }
           }
+          # What Properties shows, and what a code signing certificate is issued for.
+          $info = (Get-Item target/release/skillsmate.exe).VersionInfo
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          if ($info.ProductName -ne "SkillsMate") { throw "skillsmate.exe: product name '$($info.ProductName)'" }
+          if ("${{ github.ref_type }}" -eq "tag" -and $info.ProductVersion -ne $version) { throw "skillsmate.exe: product version '$($info.ProductVersion)', tag $version" }
           $setup = Get-Item target/release/SkillsMate_*-setup.exe
+          Write-Host "Installer: '$($setup.VersionInfo.ProductName)' $($setup.VersionInfo.ProductVersion)"
           Start-Process $setup -ArgumentList "/S" -Wait
           $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Recurse -Depth 2 -Filter skillsmate.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $app) { throw "The installer didn't install skillsmate.exe" }
@@ -174,3 +180,4 @@ jobs:
             dist/SkillsMate*
             dist/SHA256SUMS
           generate_release_notes: true
+          body: "[Code signing policy](https://github.com/homielab/skillsmate#code-signing-policy)"

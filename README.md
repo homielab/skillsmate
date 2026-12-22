@@ -145,6 +145,17 @@ Unlike the CLI, SkillsMate never silently discards a lockfile it can't read, and
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and report security issues privately as described in [SECURITY.md](SECURITY.md).
 
+## Code signing policy
+
+The Windows installer isn't signed yet: SkillsMate has applied to the SignPath Foundation's program for open source projects, and this policy applies once the application is approved.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- Authors and reviewers: the [members](https://github.com/orgs/homielab/people) of the HomieLab organization. A change from anyone else comes as a pull request and is reviewed by a member before it is merged.
+- Approvers: the [owners](https://github.com/orgs/homielab/people?query=role%3Aowner) of the HomieLab organization, who approve each signing request by hand.
+- Signed files are built by GitHub Actions from this repository's source ([release.yml](.github/workflows/release.yml)).
+- Privacy policy: [PRIVACY.md](PRIVACY.md). SkillsMate contacts skills.sh and GitHub only for the features that need them, and the downloadable versions ask GitHub for the latest release when they start; nothing else leaves your computer.
+
 ## License
 
 SkillsMate is released under the [MIT License](LICENSE). Copyright © 2026 HomieLab.com.

@@ -14,6 +14,7 @@
 - An update check no longer offers an update for a skill you removed, updated or edited while it ran or since; a skill changed outside SkillsMate reads as not checked instead of up to date.
 - "not checked" and "not on skills.sh" on Health count only skills that are still installed.
 - Overview keeps its "updates available" line after the list refreshes.
+- On Windows, the app file's properties show SkillsMate as the product name.
 
 ## [0.5.1] - 2026-12-22
 
