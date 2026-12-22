@@ -6,8 +6,16 @@
 # (AppxManifest.xml) is the one Partner Center shows under Product identity.
 #
 # -Install signs a copy with a certificate made here, trusts that certificate
-# on this computer, installs the copy, checks that the app starts, and removes
-# all three again.
+# on this computer, installs the copy, checks that the app starts and that
+# skills work from inside the package, and removes all of it again. It leaves
+# a picture of the screen with the app open in target/msix/screenshot.png.
+#
+# Windows keeps what a packaged app creates under AppData to that app, so
+# "skills work" is checked from outside: a small program
+# (crates/skills-core/examples/package_check.rs, not in the package) installs,
+# updates and removes a skill and undoes the removal, each as its own run
+# inside the package and in a folder made for it, and after each run this
+# script looks for the skill's files and backups on disk.
 param([switch]$Install)
 
 $ErrorActionPreference = "Stop"
@@ -57,6 +65,50 @@ Write-Host "Built $msix as $identity $version, $publisher"
 
 if (-not $Install) { return }
 
+Push-Location $root
+try { Run cargo build --release --locked -p skills-core --example package_check } finally { Pop-Location }
+$check = Join-Path $root "target/release/examples/package_check.exe"
+# Beside the real skills (~/.agents, ~/.claude, ~/.skillsmate), outside AppData.
+$testHome = Join-Path $env:USERPROFILE "skillsmate-package-check-$PID"
+# Where the check program's probe would be if it didn't run in the package.
+$probe = Join-Path $env:LOCALAPPDATA "skillsmate-package-check"
+$skill = Join-Path $testHome ".agents\skills\package-check\SKILL.md"
+$linked = Join-Path $testHome ".claude\skills\package-check\SKILL.md"
+$backups = Join-Path $testHome ".skillsmate\backups"
+
+# Runs one step of the check program inside the package and waits for its
+# answer, a file it writes when it is done.
+function InPackage($step) {
+    $answer = Join-Path $testHome "$step.result"
+    Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId "SkillsMate" -Command $check -Args "`"$testHome`" $step"
+    $deadline = (Get-Date).AddSeconds(60)
+    while (-not (Test-Path $answer) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (-not (Test-Path $answer)) { throw "${step}: no answer in $testHome after 60 s. It didn't run, or what it writes can't be seen outside the package" }
+    $text = [IO.File]::ReadAllText($answer)
+    if ($text -ne "ok") { throw "${step} inside the package: $text" }
+}
+
+# Seen from here, outside the package.
+function Holds($file, $text) {
+    (Test-Path $file) -and [IO.File]::ReadAllText($file).Contains($text)
+}
+
+function BackedUp($action, $text) {
+    $found = Get-ChildItem $backups -Directory -Filter "*-$action-package-check" -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName "manifest.json") }
+    if ($text) {
+        $found = $found | Where-Object {
+            Get-ChildItem $_.FullName -Recurse -File -Filter SKILL.md | Where-Object { Holds $_.FullName $text }
+        }
+    }
+    [bool]$found
+}
+
+function Expect($ok, $what) {
+    if (-not $ok) { throw "Not on disk outside the package: $what" }
+    Write-Host "On disk: $what"
+}
+
 $copy = Join-Path $out "test-signed.msix"
 $cer = Join-Path $out "test.cer"
 Copy-Item $msix $copy
@@ -89,6 +141,41 @@ try {
     if (-not $app) { throw "The installed app didn't start" }
     if ($app.MainWindowTitle -ne "SkillsMate") { throw "The app runs, but its window is '$($app.MainWindowTitle)', not 'SkillsMate'" }
     Write-Host "Started from the package, window: '$($app.MainWindowTitle)'"
+
+    New-Item -ItemType Directory -Path $testHome | Out-Null
+    InPackage "probe"
+    if (Test-Path $probe) { throw "The check program didn't run inside the package: its probe is in $probe for everyone" }
+    Write-Host "The check program runs inside the package"
+
+    InPackage "install"
+    Expect (Holds $skill "version 1") "the installed skill"
+    Expect (Holds $linked "version 1") "the skill in Claude Code's folder"
+    Expect (BackedUp "install") "the install's backup"
+
+    InPackage "update"
+    Expect (Holds $skill "version 2") "the updated skill"
+    Expect (Holds $linked "version 2") "the updated skill in Claude Code's folder"
+    Expect (BackedUp "update" "version 1") "the backup of the version before the update"
+
+    InPackage "remove"
+    Expect (-not (Test-Path $skill) -and -not (Test-Path $linked)) "the skill is gone from both folders"
+    Expect (BackedUp "remove" "version 2") "the backup of the removed skill"
+
+    # A new run that knows only what is on disk, like the app after a restart.
+    InPackage "undo"
+    Expect (Holds $skill "version 2") "the skill, back after Undo"
+    Expect (Holds $linked "version 2") "the skill in Claude Code's folder, back after Undo"
+
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+        $bitmap.Save((Join-Path $out "screenshot.png"), [Drawing.Imaging.ImageFormat]::Png)
+    }
+    finally { $graphics.Dispose(); $bitmap.Dispose() }
+    Write-Host "Screenshot: $(Join-Path $out "screenshot.png")"
 }
 finally {
     if ($app) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; $app.WaitForExit(10000) | Out-Null }
@@ -96,4 +183,5 @@ finally {
     if ($trusted) { Remove-Item "Cert:\LocalMachine\TrustedPeople\$($trusted.Thumbprint)" }
     Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)"
     Remove-Item $copy, $cer -ErrorAction SilentlyContinue
+    Remove-Item $testHome, $probe -Recurse -Force -ErrorAction SilentlyContinue
 }

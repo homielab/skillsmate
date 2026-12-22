@@ -139,7 +139,8 @@ jobs:
       # After the installer's check: this rebuilds skillsmate.exe as the Store
       # build. The package is unsigned (the Store signs it), so it is kept with
       # the run for the Partner Center upload, not published with the release.
-      # -Install installs a test-signed copy and starts the app.
+      # -Install installs a test-signed copy, starts the app, and installs,
+      # updates, removes and restores a skill from inside the package.
       - name: Build and check the Microsoft Store package
         if: runner.os == 'Windows'
         shell: powershell
@@ -151,6 +152,14 @@ jobs:
         with:
           name: windows-store
           path: target/msix/SkillsMate_*.msix
+          if-no-files-found: error
+
+      # The app as it looked on this machine, started from the package.
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: windows-store-screenshot
+          path: target/msix/screenshot.png
           if-no-files-found: error
 
       # macOS: sign with the Developer ID certificate, notarize the app and

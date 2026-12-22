@@ -79,7 +79,7 @@ The Store build (`--features ms-store`) has no update check, because the Store u
 
 The package's identity in `packaging/windows/AppxManifest.xml` is the one Partner Center shows under Product identity; the Store refuses any other.
 
-To try the package on a Windows computer, run `packaging/windows/build-msix.ps1 -Install` as administrator: it installs a copy signed with a certificate made on the spot, checks that the app starts, and removes the copy and the certificate again. To keep it installed, turn on Developer Mode, extract the `.msix` (it is a zip) and run `Add-AppxPackage -Register AppxManifest.xml` in the extracted folder.
+To try the package on a Windows computer, run `packaging/windows/build-msix.ps1 -Install` as administrator: it installs a copy signed with a certificate made on the spot, checks that the app starts and that a skill can be installed, updated, removed and restored from inside the package (`crates/skills-core/examples/package_check.rs`, in a folder of its own, not your skills), saves a picture of the screen as `target/msix/screenshot.png`, and removes the copy and the certificate again. To keep it installed, turn on Developer Mode, extract the `.msix` (it is a zip) and run `Add-AppxPackage -Register AppxManifest.xml` in the extracted folder.
 
 ### Mac App Store
 
