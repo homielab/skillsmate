@@ -66,9 +66,11 @@ pub fn md_blocks(body: &str) -> Vec<MdBlock> {
                 BlockKind::Bullet => 4,
                 BlockKind::Code => 5,
                 BlockKind::Quote => 6,
+                BlockKind::Table => 7,
             },
             text: b.text,
             depth: b.depth,
+            rows: b.rows,
         })
         .collect()
 }
@@ -106,10 +108,12 @@ pub fn diff_rows(diff: &FileDiff, found: &[Risk]) -> Vec<DiffRow> {
 }
 
 pub struct MdBlock {
-    /// 0 h1, 1 h2, 2 h3, 3 paragraph, 4 bullet, 5 code, 6 quote
+    /// 0 h1, 1 h2, 2 h3, 3 paragraph, 4 bullet, 5 code, 6 quote, 7 table
     pub kind: u8,
     pub text: String,
     pub depth: usize,
+    /// A table's rows of cells, the header first.
+    pub rows: Vec<Vec<String>>,
 }
 
 pub struct FileRow {

@@ -20,6 +20,7 @@
 - Icons across the app: every page in the sidebar, the buttons, the numbers at the top of a page, section titles and empty lists.
 
 ### Fixed
+- Tables in a skill's instructions show as tables, on skill details and in the preview before installing, instead of one paragraph of `| … |` text. Cells wrap, so a wide table never widens the page.
 - Dates follow your computer's time zone: Backups, Installed, Overview and skill details no longer show yesterday's date and "yesterday" for something done just after midnight.
 - Update keeps a skill where the `skills` CLI put it: one installed as a copy for a single agent (`skills add -a <agent>`) is updated in that agent's folder, and is no longer moved to `.agents/skills` where other agents would load it too. Its backup is listed as an update, and what the CLI recorded about it in the lockfile stays.
 - Undo keeps what you changed after the action: the version it takes away is saved under Setup › Backups ("Undone"), where you can restore it. Undoing many skills at once no longer pushes older backups out, and a folder that can't be fully removed is still saved whole.

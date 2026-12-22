@@ -10,7 +10,7 @@ use crate::data::actions;
 use crate::data::detail::{self, Detail, MdBlock};
 use crate::ui::icons::Ic;
 use crate::ui::store::Store;
-use crate::ui::theme::{pal, GAP};
+use crate::ui::theme::{pal, Palette, GAP};
 use crate::ui::widgets::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,10 +276,41 @@ pub(super) fn markdown(blocks: &[MdBlock], cx: &App) -> AnyElement {
                     .border_color(p.border)
                     .text_color(p.muted)
                     .child(b.text.clone()),
+                7 => table(&b.rows, b.depth, &p),
                 _ => div().text_color(p.body).child(b.text.clone()),
             }
         }))
         .into_any_element()
+}
+
+/// A table as rows of equal columns. Cells wrap, so a wide table grows
+/// down instead of widening the page.
+fn table(rows: &[Vec<String>], depth: usize, p: &Palette) -> Div {
+    div()
+        .ml(px(depth as f32 * 16.))
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border)
+        .overflow_hidden()
+        .text_size(px(13.))
+        .children(rows.iter().enumerate().map(|(i, row)| {
+            div()
+                .flex()
+                .when(i > 0, |d| d.border_t_1().border_color(p.border))
+                .when(i == 0, |d| d.bg(p.subtle).font_weight(FontWeight::SEMIBOLD))
+                .text_color(p.body)
+                .children(row.iter().map(|cell| {
+                    div()
+                        .flex_1()
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .px_3()
+                        .py_2()
+                        .child(cell.clone())
+                }))
+        }))
 }
 
 impl Render for DetailPage {

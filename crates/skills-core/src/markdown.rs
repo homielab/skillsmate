@@ -1,13 +1,16 @@
 //! Turns SKILL.md bodies into a flat list of display blocks the UI can render
-//! with plain text widgets: headings, paragraphs, list items, code and quotes.
+//! with plain text widgets: headings, paragraphs, list items, code, quotes and
+//! tables.
 //! Inline formatting is flattened to text; links keep their label. HTML is
 //! shown as text, never interpreted.
 
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::sanitize::sanitize_display;
 
 const MAX_BLOCKS: usize = 400;
+/// The most rows kept of one table, the header included.
+const MAX_TABLE_ROWS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
@@ -19,6 +22,8 @@ pub enum BlockKind {
     Bullet,
     Code,
     Quote,
+    /// A table; its cells are in `rows`, the header row first.
+    Table,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +31,8 @@ pub struct Block {
     pub kind: BlockKind,
     pub text: String,
     pub depth: usize,
+    /// The rows of a table, each with as many cells as the header.
+    pub rows: Vec<Vec<String>>,
 }
 
 pub fn blocks(markdown: &str) -> Vec<Block> {
@@ -34,6 +41,8 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut kind: Option<BlockKind> = None;
     let mut list_depth = 0usize;
     let mut quote = false;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
 
     let flush = |out: &mut Vec<Block>, text: &mut String, kind: BlockKind, depth: usize| {
         let t = if kind == BlockKind::Code {
@@ -51,12 +60,13 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                 kind,
                 text: t,
                 depth,
+                rows: Vec::new(),
             });
         }
         text.clear();
     };
 
-    for event in Parser::new(markdown) {
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 kind = Some(match level {
@@ -85,6 +95,36 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
             Event::Start(Tag::BlockQuote(_)) => quote = true,
             Event::End(TagEnd::BlockQuote(_)) => quote = false,
             Event::Start(Tag::CodeBlock(_)) => kind = Some(BlockKind::Code),
+            Event::Start(Tag::Table(_)) => {
+                if let Some(k) = kind.take() {
+                    flush(&mut out, &mut text, k, list_depth.saturating_sub(1));
+                }
+            }
+            Event::End(TagEnd::TableCell) => {
+                row.push(sanitize_display(&text));
+                text.clear();
+            }
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                let cells = std::mem::take(&mut row);
+                if rows.len() < MAX_TABLE_ROWS {
+                    rows.push(cells);
+                }
+            }
+            Event::End(TagEnd::Table) => {
+                let mut rows = std::mem::take(&mut rows);
+                let columns = rows.first().map_or(0, Vec::len);
+                for r in &mut rows {
+                    r.resize(columns, String::new());
+                }
+                if columns > 0 && out.len() < MAX_BLOCKS {
+                    out.push(Block {
+                        kind: BlockKind::Table,
+                        text: String::new(),
+                        depth: list_depth.saturating_sub(1),
+                        rows,
+                    });
+                }
+            }
             Event::End(
                 TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::Item | TagEnd::CodeBlock,
             ) => {
@@ -136,6 +176,37 @@ mod tests {
         assert_eq!(b[5].text, "nested");
         assert_eq!(b[5].depth, 1);
         assert_eq!(b[6].text, "ls -la\necho hi");
+    }
+
+    #[test]
+    fn reads_a_table_as_rows_of_cells() {
+        let md = "Before\n\n| Option | What it **does** |\n|---|---|\n| `a \\| b` | either [one](http://x) |\n| short |\n\nAfter\n";
+        let b = blocks(md);
+        let kinds: Vec<BlockKind> = b.iter().map(|x| x.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![BlockKind::Paragraph, BlockKind::Table, BlockKind::Paragraph]
+        );
+        assert_eq!(
+            b[1].rows,
+            vec![
+                vec!["Option", "What it does"],
+                vec!["a | b", "either one"],
+                vec!["short", ""],
+            ]
+        );
+        assert_eq!(b[2].text, "After");
+    }
+
+    #[test]
+    fn a_malformed_table_stays_a_paragraph() {
+        // No delimiter row, and a delimiter row with the wrong column count.
+        for md in ["| a | b |\n| c | d |\n", "| a | b |\n|---|\n| c | d |\n"] {
+            let b = blocks(md);
+            assert_eq!(b.len(), 1, "{md}");
+            assert_eq!(b[0].kind, BlockKind::Paragraph, "{md}");
+            assert!(b[0].text.contains("| a | b |"), "{md}");
+        }
     }
 
     #[test]
