@@ -203,7 +203,6 @@ jobs:
             dist/SkillsMate*
             dist/SHA256SUMS
           generate_release_notes: true
-          body: "[Code signing policy](https://github.com/homielab/skillsmate#code-signing-policy)"
 
   # Ubuntu's PPA gets the .deb published above, as a signed source package.
   ppa:

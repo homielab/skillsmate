@@ -40,7 +40,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 - **App updates:** shows the version and checks GitHub releases for a newer SkillsMate each time it starts (not in the Mac App Store version).
 - Light and dark mode follow the system; set `SKILLSMATE_THEME=dark` or `light` to override.
 
-Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. If you want updates found for you, tick "Check when SkillsMate starts" under Updates on Health: it is off by default and checks at most once a day, then Health and Overview show how many skills have an update. Installing from a GitHub repo contacts GitHub only when you ask for that repo. SkillsMate sends no telemetry.
+Online checks (updates, audits) run only when you ask, since they send the names of your skills to skills.sh. If you want updates found for you, tick "Check when SkillsMate starts" under Updates on Health: it is off by default and checks at most once a day, then Health and Overview show how many skills have an update. Installing from a GitHub repo contacts GitHub only when you ask for that repo. The downloadable versions ask GitHub for the latest SkillsMate release when they start, at most once a day; About can turn that off. Nothing else leaves your computer, and SkillsMate sends no telemetry: see the [privacy policy](PRIVACY.md).
 
 ## Install
 
@@ -144,17 +144,6 @@ Unlike the CLI, SkillsMate never silently discards a lockfile it can't read, and
 ## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and report security issues privately as described in [SECURITY.md](SECURITY.md).
-
-## Code signing policy
-
-The Windows installer isn't signed yet: SkillsMate has applied to the SignPath Foundation's program for open source projects, and this policy applies once the application is approved.
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- Authors and reviewers: the [members](https://github.com/orgs/homielab/people) of the HomieLab organization. A change from anyone else comes as a pull request and is reviewed by a member before it is merged.
-- Approvers: the [owners](https://github.com/orgs/homielab/people?query=role%3Aowner) of the HomieLab organization, who approve each signing request by hand.
-- Signed files are built by GitHub Actions from this repository's source ([release.yml](.github/workflows/release.yml)).
-- Privacy policy: [PRIVACY.md](PRIVACY.md). SkillsMate contacts skills.sh and GitHub only for the features that need them, and the downloadable versions ask GitHub for the latest release when they start; nothing else leaves your computer.
 
 ## License
 
