@@ -1343,6 +1343,60 @@ pub async fn prepare_visibility(
     ))
 }
 
+/// Asks to list several global skills by name only, or to turn them off, in
+/// every project. Skills Claude Code doesn't have are left out.
+pub async fn prepare_visibility_many(
+    state: &AppState,
+    keys: Vec<String>,
+    off: bool,
+) -> Result<Confirm, String> {
+    let env = state.env()?;
+    let (project, place) = visibility_target(&env, GLOBAL_SCOPE)?;
+    let skills: Vec<String> = {
+        let st = state.lock();
+        keys.into_iter()
+            .filter(|k| st.library.rows.iter().any(|r| &r.key == k && r.claude))
+            .collect()
+    };
+    if skills.is_empty() {
+        return Err(
+            "Claude Code has none of these skills, so there's no listing to change.".into(),
+        );
+    }
+    let count = plural(skills.len(), "skill", "skills");
+    let names: Vec<String> = skills.iter().map(|s| sanitize_display(s)).collect();
+    let (to, title, effect, confirm) = if off {
+        (
+            manage::Visibility::Off,
+            format!("Turn {count} off?"),
+            "Claude Code will hide them from the model and from the / menu. Their files stay where they are, and other agents keep them.",
+            "Turn off",
+        )
+    } else {
+        (
+            manage::Visibility::NameOnly,
+            format!("List {count} by name only?"),
+            "Claude Code will tell the model only their names, so they take almost no room. You can still run them. Other agents aren't affected.",
+            "Name only",
+        )
+    };
+    Ok(ask(
+        state,
+        title,
+        format!(
+            "{}. {effect} This applies {place}, which is backed up first so you can undo. Running sessions pick it up when they restart.",
+            list_names(&names)
+        ),
+        confirm,
+        false,
+        Pending::Visibility {
+            project,
+            changes: skills.into_iter().map(|s| (s, to)).collect(),
+            label: format!("how Claude Code lists {count}"),
+        },
+    ))
+}
+
 /// Asks to list by name only the skills Claude Code never used, where its
 /// listing is over budget.
 pub async fn prepare_trim(state: &AppState, scope: String) -> Result<Confirm, String> {
@@ -1906,6 +1960,24 @@ mod tests {
         testkit::run(undo(&state)).expect("undo");
         let restored = std::fs::read_to_string(&file).expect("settings");
         assert!(!restored.contains(MANAGED[0]) && restored.contains("enabledPlugins"));
+    }
+
+    #[test]
+    fn several_skills_are_turned_down_together_and_undone() {
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+        let file = overrides_file(&testkit::env(&home), None);
+        let before = std::fs::read_to_string(&file).expect("settings");
+        assert!(testkit::run(prepare_visibility_many(&state, vec!["gone".into()], true)).is_err());
+        let keys = vec![MANAGED[0].to_owned(), LOCAL.to_owned(), "gone".to_owned()];
+        let confirm = testkit::run(prepare_visibility_many(&state, keys, false)).expect("confirm");
+        assert!(confirm.title.contains('2'), "{}", confirm.title);
+        testkit::run(confirm_pending(&state, 0, Vec::new())).expect("save");
+        let saved = std::fs::read_to_string(&file).expect("settings");
+        assert!(saved.contains(MANAGED[0]) && saved.contains(LOCAL));
+        assert!(!saved.contains("gone"));
+        testkit::run(undo(&state)).expect("undo");
+        assert_eq!(std::fs::read_to_string(&file).expect("settings"), before);
     }
 
     #[test]

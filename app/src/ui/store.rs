@@ -669,6 +669,15 @@ impl Store {
         });
     }
 
+    /// Asks to list several skills by name only, or to turn them off.
+    pub fn turn_down(&mut self, keys: Vec<String>, off: bool, cx: &mut Context<Self>) {
+        self.act(cx, move |s| async move {
+            actions::prepare_visibility_many(&s, keys, off)
+                .await
+                .map(Some)
+        });
+    }
+
     /// Asks where to save the global skills.sh skills, then saves them.
     pub fn export_set(&mut self, cx: &mut Context<Self>) {
         let Ok(env) = self.state.env() else {

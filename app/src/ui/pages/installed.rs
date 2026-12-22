@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use super::observe;
 use crate::data::actions::{self, NewSkillCheck};
-use crate::data::library::{Filter, SkillRow};
+use crate::data::library::{unused_note, Filter, SkillRow};
 use crate::data::source::SourceList;
 use crate::ui::store::{Page, Store};
 use crate::ui::theme::{pal, GAP, PAD};
@@ -634,6 +634,26 @@ impl InstalledPage {
                         .into_any_element(),
                 );
             }
+            if self
+                .shown
+                .iter()
+                .any(|r| self.selected.contains(&r.key) && r.claude)
+            {
+                for (id, label, off) in [
+                    ("name-only-selected", "Name only", false),
+                    ("off-selected", "Turn off", true),
+                ] {
+                    let store = store.clone();
+                    out.push(
+                        button(id, label)
+                            .on_click(listen(cx, move |this, _, cx| {
+                                let keys = this.take_selected(cx);
+                                store.update(cx, |s, cx| s.turn_down(keys, off, cx));
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
             out.push(
                 button("remove-selected", format!("Remove {n}…"))
                     .danger()
@@ -769,6 +789,27 @@ impl Render for InstalledPage {
             );
         }
         let page = page.child(toolbar(tools));
+        let page = if active == Filter::Unused && !self.shown.is_empty() {
+            page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(GAP))
+                    .mb(px(GAP))
+                    .child(small(unused_note(&self.shown), cx).flex_1().min_w_0())
+                    .child(
+                        button("select-unused", "Select all")
+                            .small()
+                            .disabled(self.selected.len() == self.shown.len())
+                            .on_click(listen(cx, |this, _, cx| {
+                                this.selected = this.shown.iter().map(|r| r.key.clone()).collect();
+                                cx.notify();
+                            })),
+                    ),
+            )
+        } else {
+            page
+        };
 
         if self.shown.is_empty() {
             let this = cx.entity().downgrade();

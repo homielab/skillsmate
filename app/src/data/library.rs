@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use skills_core::agents::{detected_agents, Agent};
-use skills_core::health::{self, HealthReport, Severity};
+use skills_core::health::{self, round_k, startup_tokens, HealthReport, Severity};
 use skills_core::listing::{ListingSettings, Override};
 use skills_core::lock::{read_global, LockState};
 use skills_core::scan::{scan_scope, InstalledSkill};
 use skills_core::skillset::install_command;
 use skills_core::stats::{
-    format_bytes, relative_date, skill_facts, summarize, today, SkillFacts, Summary,
+    format_bytes, parse_iso_date, relative_date, skill_facts, summarize, today, SkillFacts, Summary,
 };
 use skills_core::usage::Usage;
 use skills_core::{Env, Scope};
@@ -67,6 +67,12 @@ pub struct SkillRow {
     pub visible: bool,
     /// How often Claude Code and Codex used it; "" when unknown or not theirs.
     pub usage: String,
+    /// No use seen lately, and Claude Code still lists its description.
+    pub unused: bool,
+    /// Claude Code has it, so its listing can be changed.
+    pub claude: bool,
+    /// Tokens its name and description take at every session start.
+    pub startup_tokens: usize,
 }
 
 /// Where a skill is on disk and how to install it again: what "Open
@@ -116,15 +122,17 @@ pub enum Filter {
     Changed,
     Managed,
     Local,
+    Unused,
     Hidden,
 }
 
 /// The chips in order, with their labels.
-pub const FILTERS: [(Filter, &str); 5] = [
+pub const FILTERS: [(Filter, &str); 6] = [
     (Filter::All, "All"),
     (Filter::Changed, "Changed"),
     (Filter::Managed, "From skills.sh"),
     (Filter::Local, "Local"),
+    (Filter::Unused, "Unused lately"),
     (Filter::Hidden, "Not visible to agents"),
 ];
 
@@ -135,6 +143,7 @@ impl Filter {
             Filter::Changed => !s.update.is_empty(),
             Filter::Managed => s.managed,
             Filter::Local => !s.managed,
+            Filter::Unused => s.unused,
             Filter::Hidden => !s.visible,
         }
     }
@@ -174,6 +183,33 @@ impl Filter {
             .cloned()
             .collect()
     }
+}
+
+/// What the Unused lately filter found, and what it can't know.
+pub fn unused_note(rows: &[SkillRow]) -> String {
+    let tokens: usize = rows.iter().map(|r| r.startup_tokens).sum();
+    format!(
+        "Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.",
+        if rows.len() == 1 { "this skill" } else { "these skills" },
+        groups::UNUSED_DAYS,
+        round_k(tokens)
+    )
+}
+
+/// The day a skill was installed: from the lockfile, else when its SKILL.md
+/// was last written.
+fn installed_day(skill: &InstalledSkill, facts: &SkillFacts) -> Option<i64> {
+    if let Some(day) = facts.installed_at.as_deref().and_then(parse_iso_date) {
+        return Some(day);
+    }
+    let written = std::fs::metadata(skill.primary_path().join("SKILL.md"))
+        .and_then(|m| m.modified())
+        .ok()?;
+    let secs = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    i64::try_from(secs / 86_400).ok()
 }
 
 #[derive(Debug, Clone)]
@@ -490,6 +526,8 @@ fn scan(env: &Env) -> LibraryState {
     let today = today();
     let usage = Usage::load(env);
 
+    let listed = ListingSettings::read(env, None);
+
     let rows = report
         .skills
         .iter()
@@ -517,6 +555,11 @@ fn scan(env: &Env) -> LibraryState {
                     let (claude, codex) = groups::usage_agents(skill);
                     groups::usage_note(&usage, &skill.meta.name, today, claude, codex)
                 },
+                // Already turned down in Claude Code: nothing left to clean.
+                unused: listed.state(&skill.meta.name) == Override::On
+                    && groups::unused_lately(&usage, skill, installed_day(skill, f), today),
+                claude: groups::usage_agents(skill).0,
+                startup_tokens: startup_tokens(&skill.meta),
             }
         })
         .collect();
@@ -592,7 +635,6 @@ fn scan(env: &Env) -> LibraryState {
     let mut health = health::check(&report, env.home(), display_name);
     // An overlap is settled once Claude Code no longer shows one of the
     // descriptions (by name only, or off), as chosen from Compare.
-    let listed = ListingSettings::read(env, None);
     health.drop_overlaps(|name| {
         matches!(
             listed.overrides.get(name),
@@ -930,6 +972,9 @@ mod tests {
             managed,
             visible,
             usage: String::new(),
+            unused: false,
+            claude: true,
+            startup_tokens: 10,
         }
     }
 

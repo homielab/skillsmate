@@ -15,6 +15,7 @@ A fast, safe desktop app for managing the [skills.sh](https://www.skills.sh/) sk
 
 - **Overview:** skills installed, agents using them, disk used, last update, skills per agent, top sources, recent updates, and a "needs attention" list. With nothing installed yet, it welcomes you with the agents it found, popular official skills to install in one click, and a link to Discover; with no agent found, it names the supported agents and the folders it looks for.
 - **Installed:** every global skill, filtered as you type and by kind: changed, from skills.sh, local, or not visible to any agent.
+- **Unused skills:** on Installed, **Unused lately** lists the skills Claude Code and Codex didn't use in the last 30 days and what they cost at every session start. Select them all to list them by name only, turn them off in Claude Code or remove them, with one Undo. New installs are left out, and nothing is listed until there is at least two weeks of history. Other agents keep no history SkillsMate can read, so their use isn't counted.
 - **Projects:** the skills inside every project you opened in Claude Code or Codex, with the agents that load them and what they add to each session.
 - **Always current:** skills added, removed or edited outside the app (the skills CLI, an agent, an editor) show up within about two seconds, without a manual refresh.
 - **Plugins:** the skills that Claude Code plugins bring along, which sit in no skills folder: which plugins are enabled, where, and what their skills cost at every session start.

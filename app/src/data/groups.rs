@@ -15,7 +15,7 @@ use skills_core::projects::{known_projects, scan_projects, ProjectSkills};
 use skills_core::scan::InstalledSkill;
 use skills_core::security::{self, Level};
 use skills_core::skill_md::SkillMeta;
-use skills_core::stats::{format_count, relative_date};
+use skills_core::stats::{format_count, parse_iso_date, relative_date};
 use skills_core::usage::{SkillUse, Usage};
 use skills_core::Env;
 
@@ -198,6 +198,53 @@ pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bo
         Some(when) => format!("used {times}{split}, last {when}"),
         None => format!("used {times}{split}"),
     }
+}
+
+/// How far back a skill counts as used lately, in days.
+pub const UNUSED_DAYS: i64 = 30;
+/// The least history "not used lately" can be judged on. Claude Code deletes
+/// transcripts after 30 days, so a first scan rarely sees more than that.
+const MIN_HISTORY_DAYS: i64 = 14;
+
+/// Whether no use of `skill` was seen lately by the agents that have it and
+/// keep transcripts. False when that can't be known: neither agent has it,
+/// the history is too short, or it was installed (`installed`, a day) lately.
+pub fn unused_lately(
+    usage: &Usage,
+    skill: &InstalledSkill,
+    installed: Option<i64>,
+    today: i64,
+) -> bool {
+    let recent = |day: i64| today - day < UNUSED_DAYS;
+    if installed.is_none_or(recent) {
+        return false;
+    }
+    let (claude, codex) = usage_agents(skill);
+    let name = skill.meta.name.as_str();
+    let mut judged = false;
+    for (has, since, used) in [
+        (claude, &usage.since, usage.skills.get(name)),
+        (codex, &usage.codex_since, usage.codex.get(name)),
+    ] {
+        let Some(since) = since.as_deref().filter(|_| has) else {
+            continue;
+        };
+        if parse_iso_date(since).is_none_or(|day| today - day < MIN_HISTORY_DAYS) {
+            return false;
+        }
+        if let Some(u) = used.filter(|u| u.count > 0) {
+            // A use without a date may be a recent one.
+            if u.last
+                .as_deref()
+                .and_then(parse_iso_date)
+                .is_none_or(recent)
+            {
+                return false;
+            }
+        }
+        judged = true;
+    }
+    judged
 }
 
 /// One line per serious risk in a skill's folder, for a group's problems.
@@ -988,6 +1035,45 @@ mod tests {
         // Only what the skill's agents did counts.
         let one = usage_note(&both, "pdf", TODAY, false, true);
         assert!(one.contains('3') && !one.contains('6'), "{one}");
+    }
+
+    #[test]
+    fn unused_needs_enough_history_and_an_old_install() {
+        let home = testkit::home();
+        let skills = scan_scope(&testkit::env(&home), &Scope::Global).skills;
+        let skill = &skills[0];
+        let day = |days_ago: i64| {
+            let secs = u64::try_from(TODAY - days_ago).expect("day") * 86_400;
+            Some(skills_core::stats::iso_from_unix(secs))
+        };
+        let old = Some(TODAY - 90);
+        let usage = |since: i64, last: Option<i64>| {
+            let mut u = Usage::default();
+            u.since = day(since);
+            if let Some(last) = last {
+                u.skills.insert(
+                    skill.meta.name.clone(),
+                    SkillUse {
+                        count: 1,
+                        last: day(last),
+                    },
+                );
+            }
+            u
+        };
+        assert!(unused_lately(&usage(60, None), skill, old, TODAY));
+        assert!(unused_lately(&usage(60, Some(45)), skill, old, TODAY));
+
+        assert!(!unused_lately(&usage(60, Some(3)), skill, old, TODAY));
+        assert!(!unused_lately(&usage(5, None), skill, old, TODAY), "short");
+        assert!(!unused_lately(
+            &usage(60, None),
+            skill,
+            Some(TODAY - 2),
+            TODAY
+        ));
+        assert!(!unused_lately(&usage(60, None), skill, None, TODAY));
+        assert!(!unused_lately(&Usage::default(), skill, old, TODAY));
     }
 
     #[test]
