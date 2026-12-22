@@ -230,8 +230,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: repo
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
             packaging/update-manifest.sh
+            app/src/data/self_update.rs
             app/whats-new.md
             app/whats-new.vi.md
             Cargo.toml

@@ -8,10 +8,14 @@
 #   SkillsMate_<version>_x64-setup.exe          Windows
 # The notes are that version's lines in app/whats-new.md and whats-new.vi.md.
 #
+# Each signature is checked against that public half, so a wrong secret stops
+# the release instead of shipping files no copy of the app accepts.
+#
 # Needs minisign and jq. The secret key comes from $UPDATE_SIGN_KEY (the
 # base64 of a minisign key file without a password); its public half is PUBKEY
 # in app/src/data/self_update.rs.
 set -euo pipefail
+shopt -s inherit_errexit
 
 DIR="${1:?usage: packaging/update-manifest.sh <dir> <version>}"
 VERSION="${2:?usage: packaging/update-manifest.sh <dir> <version>}"
@@ -23,6 +27,9 @@ BASE="https://github.com/homielab/skillsmate/releases/download/v$VERSION"
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
 (umask 077 && printf '%s' "$UPDATE_SIGN_KEY" | base64 --decode >"$work/key")
+sed -n 's/.*const PUBKEY: &str = "\([^"]*\)".*/\1/p' "$ROOT/app/src/data/self_update.rs" |
+  base64 --decode >"$work/pub"
+[ -s "$work/pub" ] || { echo "PUBKEY not found in app/src/data/self_update.rs" >&2; exit 1; }
 
 # The lines of "## <version>" in a What's New file, without their dashes.
 notes() {
@@ -37,6 +44,7 @@ entry() {
   local file="$1" format="$2"
   minisign -S -s "$work/key" -m "$DIR/$file" -x "$work/$file.sig" \
     -t "SkillsMate $VERSION $file" >/dev/null </dev/null
+  minisign -V -q -p "$work/pub" -m "$DIR/$file" -x "$work/$file.sig" >&2
   jq -n --arg url "$BASE/$file" --arg format "$format" \
     --arg signature "$(base64 <"$work/$file.sig" | tr -d '\n')" \
     '{url: $url, format: $format, signature: $signature}'

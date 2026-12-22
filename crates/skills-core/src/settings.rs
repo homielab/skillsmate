@@ -45,17 +45,18 @@ impl Settings {
     /// The saved settings; the defaults when nothing was saved or it can't be
     /// read.
     pub fn load(env: &Env) -> Self {
-        std::fs::read_to_string(env.data_dir().join(FILE))
+        std::fs::read(env.data_dir().join(FILE))
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
     /// Whether a settings file is there that can't be read. Its choices are
     /// unknown, so nothing they would have turned off may run.
     pub fn unreadable(env: &Env) -> bool {
-        std::fs::read_to_string(env.data_dir().join(FILE))
-            .is_ok_and(|text| serde_json::from_str::<Self>(&text).is_err())
+        // Bytes, not text: a file that isn't UTF-8 is unreadable too.
+        std::fs::read(env.data_dir().join(FILE))
+            .is_ok_and(|bytes| serde_json::from_slice::<Self>(&bytes).is_err())
     }
 
     /// Changes the saved settings: loads them, lets `change` edit them and

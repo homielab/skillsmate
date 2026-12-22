@@ -1063,6 +1063,11 @@ impl Store {
             cx,
             |_| async move { self_update::download().await },
             |this, result, cx| match result {
+                // "Later" or "Skip" came first: nothing is kept.
+                Ok(_) if this.app_update.version.is_empty() => {
+                    this.update_step = UpdateStep::Idle;
+                    this.install_when_ready = false;
+                }
                 Ok(downloaded) => {
                     this.downloaded = Some(downloaded);
                     this.update_step = UpdateStep::Ready;
@@ -1083,6 +1088,9 @@ impl Store {
 
     /// "Skip this version": the check at start stops telling about it.
     pub fn skip_app_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_step == UpdateStep::Installing {
+            return;
+        }
         let version = std::mem::take(&mut self.app_update).version;
         self.forget_app_update();
         if version.is_empty() {
@@ -1100,6 +1108,9 @@ impl Store {
 
     /// "Later": nothing more about it until the next check.
     pub fn later_app_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_step == UpdateStep::Installing {
+            return;
+        }
         self.forget_app_update();
         cx.notify();
     }

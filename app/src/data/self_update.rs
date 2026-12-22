@@ -19,8 +19,12 @@ pub enum Restart {
 }
 
 /// Whether the copy at `exe` is one the app can replace. `appimage` is the
-/// AppImage it runs from, if any.
-fn replaceable(exe: &str, appimage: Option<&std::path::Path>) -> bool {
+/// AppImage a program runs from and `appdir` where it is mounted, if any.
+fn replaceable(
+    exe: &str,
+    appimage: Option<&std::path::Path>,
+    appdir: Option<&std::path::Path>,
+) -> bool {
     if cfg!(target_os = "macos") {
         // Not a copy macOS runs from a random read-only place (opened in
         // Downloads or from the disk image).
@@ -31,7 +35,10 @@ fn replaceable(exe: &str, appimage: Option<&std::path::Path>) -> bool {
         // Scoop keeps its own record of what it installed.
         !exe.to_lowercase().contains("\\scoop\\")
     } else {
+        // Started from inside another program's AppImage, the app inherits
+        // that one's variables: only its own mounted copy counts.
         appimage.is_some_and(std::path::Path::is_file)
+            && appdir.is_some_and(|dir| std::path::Path::new(exe).starts_with(dir))
     }
 }
 
@@ -41,8 +48,14 @@ pub fn can_install() -> bool {
         return false;
     }
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
-    std::env::current_exe()
-        .is_ok_and(|exe| replaceable(&exe.to_string_lossy(), appimage.as_deref()))
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    std::env::current_exe().is_ok_and(|exe| {
+        replaceable(
+            &exe.to_string_lossy(),
+            appimage.as_deref(),
+            appdir.as_deref(),
+        )
+    })
 }
 
 #[cfg(feature = "self-update")]
@@ -168,24 +181,42 @@ mod tests {
     fn only_an_installed_copy_is_replaced() {
         if cfg!(target_os = "macos") {
             let app = "/Applications/SkillsMate.app/Contents/MacOS/skillsmate";
-            assert!(replaceable(app, None));
-            assert!(!replaceable("/Users/me/code/target/debug/skillsmate", None));
-            assert!(!replaceable(&format!("/Volumes/SkillsMate{app}"), None));
+            assert!(replaceable(app, None, None));
+            assert!(!replaceable(
+                "/Users/me/code/target/debug/skillsmate",
+                None,
+                None
+            ));
+            assert!(!replaceable(
+                &format!("/Volumes/SkillsMate{app}"),
+                None,
+                None
+            ));
             let moved = "/private/var/folders/x/AppTranslocation/1/d/SkillsMate.app/Contents/MacOS/skillsmate";
-            assert!(!replaceable(moved, None));
+            assert!(!replaceable(moved, None, None));
         } else if cfg!(windows) {
             assert!(replaceable(
                 "C:\\Users\\me\\AppData\\Local\\SkillsMate\\skillsmate.exe",
+                None,
                 None
             ));
             assert!(!replaceable(
                 "C:\\Users\\me\\scoop\\apps\\skillsmate\\current\\skillsmate.exe",
+                None,
                 None
             ));
         } else {
             let here = std::env::current_exe().expect("exe");
-            assert!(replaceable("/tmp/.mount_x/usr/bin/skillsmate", Some(&here)));
-            assert!(!replaceable("/usr/bin/skillsmate", None));
+            let mounted = std::path::Path::new("/tmp/.mount_x");
+            let own = "/tmp/.mount_x/usr/bin/skillsmate";
+            assert!(replaceable(own, Some(&here), Some(mounted)));
+            assert!(!replaceable("/usr/bin/skillsmate", None, None));
+            // The .deb copy started from another program's AppImage.
+            assert!(!replaceable(
+                "/usr/bin/skillsmate",
+                Some(&here),
+                Some(mounted)
+            ));
         }
     }
 }
