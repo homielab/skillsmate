@@ -10,7 +10,7 @@ use skills_core::Scope;
 
 use crate::data::actions::install_agents;
 use crate::data::health::FindingRow;
-use crate::data::library::display_name;
+use crate::data::library::{display_name, SkillLinks};
 use crate::data::state::{blocking, plural, AppState};
 
 /// Everything the detail view needs from the state, gathered under the lock
@@ -68,6 +68,7 @@ pub struct Detail {
     pub source: String,
     pub managed: bool,
     pub location: String,
+    pub links: SkillLinks,
     pub size: String,
     pub files_count: String,
     pub active_tokens: String,
@@ -261,6 +262,7 @@ fn build(input: Input) -> Detail {
         source: facts.source.clone().unwrap_or_else(|| "Local".into()),
         managed: facts.source.is_some(),
         location: pretty_path(skill.primary_path(), &home),
+        links: SkillLinks::new(&skill, facts.source.as_deref()),
         size: format_bytes(facts.size_bytes),
         files_count: plural(profile.files.max(files.len()), "file", "files"),
         active_tokens: format!("~{}", round_k(profile.body_tokens)),

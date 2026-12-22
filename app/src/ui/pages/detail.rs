@@ -586,6 +586,17 @@ impl Render for DetailPage {
         };
         let facts = section("Details", "", vec![], cx)
             .child(fact("Location", &d.location, true))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(skill_file_buttons(
+                        &Rc::new(d.links.clone()),
+                        &store,
+                        |_, _| {},
+                    )),
+            )
             .when(!d.license.is_empty(), |el| {
                 el.child(fact("License", &d.license, false))
             })

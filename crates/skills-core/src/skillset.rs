@@ -116,17 +116,22 @@ pub fn to_script(set: &SkillSet) -> String {
         "#!/bin/sh\n# Installs these skills globally with the skills CLI (https://skills.sh).\nset -e\n",
     );
     for s in &set.skills {
-        text.push_str(&format!(
-            "npx skills add {} --skill {} -g",
-            quote(&s.source),
-            quote(&s.name)
-        ));
+        text.push_str(&install_command(&s.source, &s.name));
         for a in &s.agents {
             text.push_str(&format!(" -a {}", quote(a)));
         }
         text.push_str(" -y\n");
     }
     text
+}
+
+/// The CLI command that installs one skill globally, quoted for a POSIX shell.
+pub fn install_command(source: &str, name: &str) -> String {
+    format!(
+        "npx skills add {} --skill {} -g",
+        quote(source),
+        quote(name)
+    )
 }
 
 /// Single-quotes `s` for a POSIX shell unless it is plainly safe.

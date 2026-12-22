@@ -1,6 +1,8 @@
 //! App-level data: startup facts, home folder access, the app's own update
 //! check, and which links may be opened.
 
+use std::path::PathBuf;
+
 use skills_core::app_update::{github_repo, is_newer, latest_release};
 use skills_core::settings::{now_unix, Settings};
 
@@ -146,6 +148,40 @@ pub async fn set_auto_check(state: &AppState, on: bool) -> Result<bool, String> 
     .await?
 }
 
+/// Checks a skill's SKILL.md before the system opens it: a real Markdown
+/// file, also after following links, so a link named SKILL.md can't start
+/// something else. Returns the file to open.
+pub async fn checked_skill_md(path: PathBuf) -> Result<PathBuf, String> {
+    blocking(move || {
+        let real = std::fs::canonicalize(&path)
+            .map_err(|_| "This skill has no SKILL.md to open.".to_owned())?;
+        let markdown = real
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+        if real.is_file() && markdown {
+            Ok(real)
+        } else {
+            Err("SKILL.md isn't a Markdown file, so it wasn't opened.".to_owned())
+        }
+    })
+    .await?
+}
+
+/// `path` as a `file://` link. macOS opens it through the workspace, which
+/// also works in the sandboxed App Store build (starting `open` may not).
+#[cfg(any(target_os = "macos", test))]
+pub fn file_url(path: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
 /// Checks a link before it is opened in the default browser. Only skills.sh
 /// pages and this app's GitHub releases are allowed, since URLs are built
 /// from network data.
@@ -193,6 +229,33 @@ mod tests {
             assert!(!set_auto_check(&state, false).await.expect("off"));
             let off = start_auto_check(&state).await.expect("start");
             assert_eq!(off, AutoCheck::default());
+        });
+    }
+
+    #[test]
+    fn file_links_escape_what_a_link_cannot_hold() {
+        let url = file_url(std::path::Path::new("/Users/me/my skills/é#1/SKILL.md"));
+        assert_eq!(url, "file:///Users/me/my%20skills/%C3%A9%231/SKILL.md");
+    }
+
+    #[test]
+    fn only_a_real_markdown_file_is_opened() {
+        let home = testkit::home();
+        let skill = testkit::claude_skills(&home).join(testkit::LOCAL);
+        testkit::run(async {
+            let ok = checked_skill_md(skill.join("SKILL.md")).await;
+            assert!(ok.is_ok_and(|p| p.is_file()));
+            assert!(checked_skill_md(skill.join("missing.md")).await.is_err());
+            assert!(checked_skill_md(skill.clone()).await.is_err(), "a folder");
+
+            #[cfg(unix)]
+            {
+                let tool = home.path().join("tool.sh");
+                std::fs::write(&tool, "#!/bin/sh\n").expect("write");
+                let link = home.path().join("SKILL.md");
+                std::os::unix::fs::symlink(&tool, &link).expect("link");
+                assert!(checked_skill_md(link).await.is_err(), "a link to a script");
+            }
         });
     }
 }

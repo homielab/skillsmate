@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::store::Store;
 use super::theme::{pal, GAP, PAD, RADIUS, TITLEBAR};
 use crate::data::explore::SkillCard;
-use crate::data::library::Bar;
+use crate::data::library::{Bar, SkillLinks};
 
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Called with the value a control changed to.
@@ -209,6 +209,49 @@ pub fn tick(on: bool, label: impl Into<SharedString>, cx: &App) -> Div {
                 .when(on, |el| el.child("✓")),
         )
         .child(small(label, cx))
+}
+
+/// The file actions of an installed skill: open SKILL.md, show the folder,
+/// copy the path and, for a skill from skills.sh, copy its install command.
+/// `after` runs after each one (the menu closes itself with it).
+pub fn skill_file_buttons(
+    links: &Rc<SkillLinks>,
+    store: &Entity<Store>,
+    after: fn(&mut Store, &mut Context<Store>),
+) -> Vec<AnyElement> {
+    let reveal = if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(target_os = "windows") {
+        "Show in Explorer"
+    } else {
+        "Show in file manager"
+    };
+    type Run = fn(&mut Store, &SkillLinks, &mut Context<Store>);
+    let mut items: Vec<(&'static str, &'static str, Run)> = vec![
+        ("file-open", "Open SKILL.md", Store::open_skill_md),
+        ("file-reveal", reveal, Store::reveal_skill),
+        ("file-copy-path", "Copy path", Store::copy_skill_path),
+    ];
+    if !links.command.is_empty() {
+        items.push((
+            "file-copy-command",
+            "Copy install command",
+            Store::copy_install_command,
+        ));
+    }
+    items
+        .into_iter()
+        .map(|(id, label, run)| {
+            let links = links.clone();
+            button(id, label)
+                .small()
+                .on_click(on_store(store, move |s, cx| {
+                    run(s, &links, cx);
+                    after(s, cx);
+                }))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// Round status marker: 0 fine, 1 warning, 2 problem, 3 neutral, 4 tip. Only

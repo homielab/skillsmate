@@ -3,6 +3,7 @@
 
 use skills_core::watch::{fingerprint, watch_set, WatchSet};
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use skills_core::health::{self, HealthReport, Severity};
 use skills_core::listing::{ListingSettings, Override};
 use skills_core::lock::{read_global, LockState};
 use skills_core::scan::{scan_scope, InstalledSkill};
+use skills_core::skillset::install_command;
 use skills_core::stats::{
     format_bytes, relative_date, skill_facts, summarize, today, SkillFacts, Summary,
 };
@@ -65,6 +67,46 @@ pub struct SkillRow {
     pub visible: bool,
     /// How often Claude Code and Codex used it; "" when unknown or not theirs.
     pub usage: String,
+}
+
+/// Where a skill is on disk and how to install it again: what "Open
+/// SKILL.md", "Show in folder" and the two Copy actions use.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillLinks {
+    pub name: String,
+    pub folder: PathBuf,
+    pub skill_md: PathBuf,
+    /// The folder's full path, as copied.
+    pub path: String,
+    /// The skills CLI command that installs it; "" when it isn't from
+    /// skills.sh or GitHub.
+    pub command: String,
+}
+
+impl SkillLinks {
+    pub fn new(skill: &InstalledSkill, source: Option<&str>) -> Self {
+        let folder = skill.primary_path().to_path_buf();
+        SkillLinks {
+            name: skill.meta.display_name(),
+            skill_md: folder.join("SKILL.md"),
+            path: folder.display().to_string(),
+            command: source
+                .map(|s| install_command(s, &skill.meta.name))
+                .unwrap_or_default(),
+            folder,
+        }
+    }
+}
+
+/// The links of the installed skill `key`, from the last scan.
+pub fn skill_links(state: &AppState, key: &str) -> Option<SkillLinks> {
+    let st = state.lock();
+    let lib = &st.library;
+    let i = lib.skills.iter().position(|s| s.meta.name == key)?;
+    Some(SkillLinks::new(
+        &lib.skills[i],
+        lib.facts.get(i).and_then(|f| f.source.as_deref()),
+    ))
 }
 
 /// A filter chip of the Installed page.
@@ -756,6 +798,26 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn links_point_at_the_skill_and_only_managed_skills_get_a_command() {
+        use crate::data::testkit;
+        let home = testkit::home();
+        let state = testkit::scanned(&home);
+
+        let managed = skill_links(&state, testkit::MANAGED[0]).expect("managed");
+        assert!(managed.skill_md.is_file());
+        assert_eq!(managed.skill_md.parent(), Some(managed.folder.as_path()));
+        assert_eq!(managed.path, managed.folder.display().to_string());
+        assert!(managed.command.contains(testkit::SOURCE));
+        assert!(managed.command.contains(testkit::MANAGED[0]));
+
+        let local = skill_links(&state, testkit::LOCAL).expect("local");
+        assert!(local.skill_md.is_file());
+        assert!(local.command.is_empty());
+
+        assert!(skill_links(&state, "no-such-skill").is_none());
+    }
 
     /// What `refresh` does off the UI thread.
     fn refresh_blocking(env: &Env) -> LibraryState {

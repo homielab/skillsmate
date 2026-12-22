@@ -347,6 +347,7 @@ impl Render for Shell {
         let s = self.store.read(cx);
         let toast = s.toast.clone();
         let dialog = s.dialog.clone();
+        let skill_menu = s.skill_menu.clone();
 
         root.key_context("Shell")
             .track_focus(&self.focus)
@@ -379,6 +380,9 @@ impl Render for Shell {
                     .child(div().flex_1().min_h_0().child(content))
                     .when_some(toast, |el, t| el.child(overlays::toast(t, &self.store, cx))),
             )
+            .when_some(skill_menu, |el, links| {
+                el.child(overlays::skill_menu(links, &self.store, cx))
+            })
             .when_some(dialog, |el, d| {
                 el.child(overlays::confirm_dialog(d, &self.store, cx))
             })

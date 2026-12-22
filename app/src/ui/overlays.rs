@@ -12,6 +12,7 @@ use super::store::{pages, Page, Store, Toast};
 use super::theme::{pal, RADIUS};
 use super::widgets::*;
 use crate::data::actions::Confirm;
+use crate::data::library::SkillLinks;
 use crate::data::state::AppState;
 
 fn scrim(cx: &App) -> Div {
@@ -75,6 +76,67 @@ fn agent_picker(confirm: &Confirm, store: &Entity<Store>, cx: &App) -> Option<St
                     })
             })),
     )
+}
+
+/// The file actions of one installed skill, opened with a right click.
+pub fn skill_menu(links: Rc<SkillLinks>, store: &Entity<Store>, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let dismiss = store.clone();
+    deferred(
+        scrim(cx)
+            .id("skill-menu-scrim")
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(move |_, _, cx| dismiss.update(cx, |s, cx| s.close_skill_menu(cx)))
+            .child(
+                div()
+                    .id("skill-menu")
+                    .w(px(440.))
+                    .max_w(relative(0.9))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded(px(14.))
+                    .shadow_lg()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(links.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono(cx))
+                            .text_size(px(12.))
+                            .text_color(p.body)
+                            .child(links.path.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(skill_file_buttons(&links, store, |s, cx| {
+                                s.close_skill_menu(cx)
+                            })),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            button("skill-menu-close", "Close")
+                                .on_click(on_store(store, |s, cx| s.close_skill_menu(cx))),
+                        ),
+                    ),
+            ),
+    )
+    .with_priority(1)
+    .into_any_element()
 }
 
 pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> AnyElement {

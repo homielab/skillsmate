@@ -14,7 +14,7 @@ use crate::data::actions::{self, Confirm};
 use crate::data::app::{self, AppUpdate, Bootstrap};
 use crate::data::audits::{self, AuditsView};
 use crate::data::health;
-use crate::data::library::{self, LibraryView};
+use crate::data::library::{self, LibraryView, SkillLinks};
 use crate::data::skillset;
 use crate::data::source::{self, SourceList};
 use crate::data::state::{plural, AppState};
@@ -113,6 +113,8 @@ pub struct Store {
     pub skill: Option<String>,
 
     pub dialog: Option<Rc<Confirm>>,
+    /// The open "skill files" menu (right click on an installed skill).
+    pub skill_menu: Option<Rc<SkillLinks>>,
     /// The chosen entry of the dialog's `places`.
     pub place: usize,
     /// Ids of the agents left out of the dialog's `agents`.
@@ -156,6 +158,7 @@ impl Store {
             page: Page::Overview,
             skill: None,
             dialog: None,
+            skill_menu: None,
             place: 0,
             skipped: Vec::new(),
             toast: None,
@@ -434,6 +437,50 @@ impl Store {
             Ok(url) => cx.open_url(url),
             Err(e) => self.error(e, cx),
         }
+    }
+
+    // ------------------------------------------------------ skill files
+
+    /// Opens the menu with a skill's file actions.
+    pub fn open_skill_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.skill_menu = library::skill_links(&self.state, key).map(Rc::new);
+        cx.notify();
+    }
+
+    pub fn close_skill_menu(&mut self, cx: &mut Context<Self>) {
+        self.skill_menu = None;
+        cx.notify();
+    }
+
+    /// Opens a skill's SKILL.md in the system's editor for Markdown.
+    pub fn open_skill_md(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
+        let path = links.skill_md.clone();
+        self.spawn(
+            cx,
+            |_| async move { app::checked_skill_md(path).await },
+            |this, result, cx| match result {
+                #[cfg(target_os = "macos")]
+                Ok(path) => cx.open_url(&app::file_url(&path)),
+                #[cfg(not(target_os = "macos"))]
+                Ok(path) => cx.open_with_system(&path),
+                Err(e) => this.error(e, cx),
+            },
+        );
+    }
+
+    /// Shows a skill's folder in Finder, Explorer or the file manager.
+    pub fn reveal_skill(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
+        cx.reveal_path(&links.folder);
+    }
+
+    pub fn copy_skill_path(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(links.path.clone()));
+        self.notify("Path copied.", cx);
+    }
+
+    pub fn copy_install_command(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(links.command.clone()));
+        self.notify("Install command copied.", cx);
     }
 
     // ---------------------------------------------------------- actions

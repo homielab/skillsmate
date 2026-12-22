@@ -542,9 +542,15 @@ impl InstalledPage {
             .border_color(p.separator)
             .cursor_pointer()
             .hover(move |s| s.bg(p.subtle))
-            .on_click(move |_, _, cx| {
-                let key = key.clone();
-                store.update(cx, |s, cx| s.open_skill(key, cx))
+            .on_click({
+                let (key, store) = (key.clone(), store.clone());
+                move |_, _, cx| {
+                    let key = key.clone();
+                    store.update(cx, |s, cx| s.open_skill(key, cx))
+                }
+            })
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                store.update(cx, |s, cx| s.open_skill_menu(&key, cx))
             })
             .child(check)
             .child(
