@@ -249,7 +249,16 @@ pub fn unused_lately(
 
 /// One line per serious risk in a skill's folder, for a group's problems.
 fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
-    let files = read_skill_files(dir).unwrap_or_default();
+    let files = match read_skill_files(dir) {
+        Ok(files) => files,
+        // Not checked isn't clean.
+        Err(_) => {
+            return vec![format!(
+                "{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.",
+                meta.display_name()
+            )]
+        }
+    };
     security::scan(&files, Some(meta))
         .into_iter()
         .filter(|r| r.rule.level() == Level::High)
@@ -919,6 +928,21 @@ mod tests {
         assert_eq!(plugin.skills.len(), 1);
         assert!(plugin.skills[0].name.contains(PLUGIN_SKILL));
         assert!(plugin.skills[0].control.is_none() && plugin.skills[0].project.is_none());
+    }
+
+    #[test]
+    fn a_project_skill_that_cant_be_read_is_not_shown_as_clean() {
+        let home = testkit::home();
+        let clean = groups(&home, &Usage::default());
+        assert!(clean.projects.groups[0].problems.is_empty());
+        let deep = testkit::project(&home)
+            .join(".claude/skills")
+            .join(PROJECT_SKILL)
+            .join("d/".repeat(13));
+        std::fs::create_dir_all(deep).expect("deep folder");
+        let g = groups(&home, &Usage::default());
+        assert_eq!(g.projects.groups[0].problems.len(), 1);
+        assert!(g.projects.groups[0].problems[0].contains(PROJECT_SKILL));
     }
 
     #[test]
