@@ -160,30 +160,30 @@ pub(crate) fn ask(
     let busy = match &pending {
         Pending::Install {
             name, update: true, ..
-        } => format!("Updating {name}…"),
-        Pending::Install { name, .. } => format!("Installing {name}…"),
-        Pending::Remove(key) => format!("Removing {key}…"),
-        Pending::RemoveProject { name, .. } => format!("Removing {name}…"),
+        } => t!("Updating {}…", name),
+        Pending::Install { name, .. } => t!("Installing {}…", name),
+        Pending::Remove(key) => t!("Removing {}…", key),
+        Pending::RemoveProject { name, .. } => t!("Removing {}…", name),
         Pending::UpdateMany(items) => {
-            format!("Updating {}…", plural(items.len(), "skill", "skills"))
+            t!("Updating {}…", plural(items.len(), "skill", "skills"))
         }
-        Pending::RemoveMany(keys) => format!("Removing {}…", plural(keys.len(), "skill", "skills")),
+        Pending::RemoveMany(keys) => t!("Removing {}…", plural(keys.len(), "skill", "skills")),
         Pending::InstallMany(items) => {
-            format!("Installing {}…", plural(items.len(), "skill", "skills"))
+            t!("Installing {}…", plural(items.len(), "skill", "skills"))
         }
         Pending::InstallFrom(items) => {
-            format!("Installing {}…", plural(items.len(), "skill", "skills"))
+            t!("Installing {}…", plural(items.len(), "skill", "skills"))
         }
-        Pending::Restore(_, skill) => format!("Restoring {skill}…"),
+        Pending::Restore(_, skill) => t!("Restoring {}…", skill),
         Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_) => {
-            "Deleting…".to_owned()
+            t!("Deleting…").to_owned()
         }
-        Pending::Fix(_) => "Fixing…".to_owned(),
-        Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
-        Pending::Visibility { .. } => "Saving…".to_owned(),
-        Pending::Create { name, .. } => format!("Creating {name}…"),
-        Pending::Agent { add: true, .. } => "Adding…".to_owned(),
-        Pending::Agent { .. } => "Removing…".to_owned(),
+        Pending::Fix(_) => t!("Fixing…").to_owned(),
+        Pending::FixAllLinks(_) => t!("Removing broken links…").to_owned(),
+        Pending::Visibility { .. } => t!("Saving…").to_owned(),
+        Pending::Create { name, .. } => t!("Creating {}…", name),
+        Pending::Agent { add: true, .. } => t!("Adding…").to_owned(),
+        Pending::Agent { .. } => t!("Removing…").to_owned(),
     };
     // Deleted backups and groups are gone for good.
     let undo = !matches!(
@@ -259,12 +259,14 @@ pub async fn prepare_add_to_project(state: &AppState, key: String) -> Result<Con
             .iter()
             .zip(&lib.facts)
             .find(|(s, _)| s.meta.name == key)
-            .ok_or("That skill is no longer installed.")?;
+            .ok_or(t!("That skill is no longer installed."))?;
         let source = facts
             .source
             .clone()
             .filter(|s| s.matches('/').count() == 1)
-            .ok_or("Only skills installed from skills.sh can be added to a project.")?;
+            .ok_or(t!(
+                "Only skills installed from skills.sh can be added to a project."
+            ))?;
         (source, slugs(&skill.dir_name, &skill.meta.name))
     };
     let files = download(&client, &source, &slugs).await?;
@@ -297,12 +299,13 @@ pub(crate) async fn download(
         match client.download(source, slug).await {
             Ok(Some(files)) => return Ok(files),
             Ok(None) => {}
-            Err(e) => return Err(format!("Download failed: {e}")),
+            Err(e) => return Err(t!("Download failed: {}", e)),
         }
     }
     let slug = slugs.first().map(String::as_str).unwrap_or_default();
-    Err(format!(
-        "skills.sh has no downloadable copy of {slug}. Use View to install it another way."
+    Err(t!(
+        "skills.sh has no downloadable copy of {}. Use View to install it another way.",
+        slug
     ))
 }
 
@@ -316,7 +319,7 @@ fn targets(env: &Env, place: Where) -> Result<Vec<Option<PathBuf>>, String> {
     };
     if out.is_empty() {
         return Err(
-            "SkillsMate knows no projects yet. It lists the projects you opened in Claude Code and Codex."
+            t!("SkillsMate knows no projects yet. It lists the projects you opened in Claude Code and Codex.")
                 .into(),
         );
     }
@@ -329,7 +332,7 @@ fn places(env: &Env, targets: &[Option<PathBuf>]) -> Vec<Place> {
         .iter()
         .map(|t| match t {
             None => Place {
-                label: "Global, for every project".into(),
+                label: t!("Global, for every project").into(),
                 note: "~/.agents/skills".into(),
             },
             Some(dir) => Place {
@@ -413,7 +416,7 @@ pub(crate) fn risk_note(intro: &str, risks: &[Risk]) -> String {
     }
     let lines: Vec<String> = risks
         .iter()
-        .map(|r| format!("• {}. {}", r.rule.title(), r.evidence()))
+        .map(|r| format!("• {}. {}", crate::i18n::tr(r.rule.title()), r.evidence()))
         .collect();
     format!("\n\n{intro}\n{}", lines.join("\n"))
 }
@@ -431,35 +434,28 @@ fn confirm_install(
         .get("SKILL.md")
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
-    let meta =
-        skill_md::parse(&md).map_err(|e| format!("This skill's SKILL.md is invalid: {e}"))?;
+    let meta = skill_md::parse(&md).map_err(|e| t!("This skill's SKILL.md is invalid: {}", e))?;
     let who = match targets.as_slice() {
         [None] if install_agents(env).is_empty() => {
-            "No coding agents were detected; it will be saved to ~/.agents/skills.".to_owned()
+            t!("No coding agents were detected; it will be saved to ~/.agents/skills.").to_owned()
         }
-        [None] => "It is saved to ~/.agents/skills, for the agents you choose.".to_owned(),
-        [Some(dir)] => format!(
-            "It goes into {}/.agents/skills and is recorded in its skills-lock.json.",
-            pretty_path(dir, env.home())
-        ),
-        _ => "Choose where it goes: globally, for every project, or into one project, where it is recorded in skills-lock.json so everyone working on it gets it.".to_owned(),
+        [None] => t!("It is saved to ~/.agents/skills, for the agents you choose.").to_owned(),
+        [Some(dir)] => t!("It goes into {}/.agents/skills and is recorded in its skills-lock.json.", pretty_path(dir, env.home())),
+        _ => t!("Choose where it goes: globally, for every project, or into one project, where it is recorded in skills-lock.json so everyone working on it gets it.").to_owned(),
     };
     let scripts = script_files(&files);
     let scripts_note = if scripts.is_empty() {
         String::new()
     } else {
-        format!(
-            "\n\nIt includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.",
-            scripts.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
-        )
+        t!("\n\nIt includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.", scripts.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
     };
     let found = security::scan(&files, Some(&meta));
     let risks_note = match &update {
         Some(u) => risk_note(
-            "This version adds something your copy doesn't have. Read it first:",
+            t!("This version adds something your copy doesn't have. Read it first:"),
             &security::added(&u.risks, &found),
         ),
-        None => risk_note("SkillsMate found things worth reading first:", &found),
+        None => risk_note(t!("SkillsMate found things worth reading first:"), &found),
     };
     let name = meta.display_name();
     if let Some(u) = update {
@@ -467,7 +463,7 @@ fn confirm_install(
         let rows = diff_rows(&u.diff, &found);
         let warning = match update_state {
             UpdateState::EditedLocally | UpdateState::Diverged | UpdateState::Differs => {
-                "\n\nYour copy has changes that aren't on skills.sh. They'll be replaced, but kept in a backup you can restore."
+                t!("\n\nYour copy has changes that aren't on skills.sh. They'll be replaced, but kept in a backup you can restore.")
             }
             _ => "",
         };
@@ -478,11 +474,15 @@ fn confirm_install(
         };
         let mut confirm = ask(
             state,
-            format!("Update {name}?"),
-            format!(
-                "{summary}Your current version is backed up first, so you can undo.{warning}{scripts_note}{risks_note}"
+            t!("Update {}?", name),
+            t!(
+                "{}Your current version is backed up first, so you can undo.{}{}{}",
+                summary,
+                warning,
+                scripts_note,
+                risks_note
             ),
-            "Update",
+            t!("Update"),
             false,
             Pending::Install {
                 source,
@@ -496,9 +496,14 @@ fn confirm_install(
         Ok(confirm)
     } else {
         let replaces = replaces_note(state, &meta.name, &name, &targets);
-        let message = format!(
-            "From {source}, {}. {who}{replaces}{scripts_note}{risks_note}",
-            plural(files.len(), "file", "files")
+        let message = t!(
+            "From {}, {}. {}{}{}{}",
+            source,
+            plural(files.len(), "file", "files"),
+            who,
+            replaces,
+            scripts_note,
+            risks_note
         );
         let choices = if targets.len() > 1 {
             places(env, &targets)
@@ -508,9 +513,9 @@ fn confirm_install(
         let agents = agent_choices(env, &targets);
         let mut confirm = ask(
             state,
-            format!("Install {name}?"),
+            t!("Install {}?", name),
             message,
-            "Install",
+            t!("Install"),
             false,
             Pending::Install {
                 source,
@@ -550,13 +555,8 @@ fn replaces_note(state: &AppState, key: &str, name: &str, targets: &[Option<Path
         .collect();
     match (taken.as_slice(), targets.len()) {
         ([], _) => String::new(),
-        (_, 1) => format!(
-            "\n\nReplaces the installed {name}; the current copy goes to Backups."
-        ),
-        _ => format!(
-            "\n\n{name} is already installed {}. Installing it there replaces that copy, which goes to Backups.",
-            taken.join(", ")
-        ),
+        (_, 1) => t!("\n\nReplaces the installed {}; the current copy goes to Backups.", name),
+        _ => t!("\n\n{} is already installed {}. Installing it there replaces that copy, which goes to Backups.", name, taken.join(", ")),
     }
 }
 
@@ -614,21 +614,25 @@ pub async fn prepare_create(
     })
     .await??;
     let who = if agents.first().is_some_and(|a| !a.is_empty()) {
-        ", for the agents you choose"
+        t!(", for the agents you choose")
     } else {
         ""
     };
     let message = if targets.len() > 1 {
-        "It is saved as SKILL.md in the skills folder of the place you choose. Undo removes it."
+        t!("It is saved as SKILL.md in the skills folder of the place you choose. Undo removes it.")
             .to_owned()
     } else {
-        format!("It is saved as ~/.agents/skills/{name}/SKILL.md{who}. Undo removes it.")
+        t!(
+            "It is saved as ~/.agents/skills/{}/SKILL.md{}. Undo removes it.",
+            name,
+            who
+        )
     };
     let mut confirm = ask(
         state,
-        format!("Create {name}?"),
+        t!("Create {}?", name),
         message,
-        "Create",
+        t!("Create"),
         false,
         Pending::Create {
             name,
@@ -719,13 +723,13 @@ pub async fn prepare_update_checking(
             crate::data::health::check_skill(state, &key).await?;
             prepare_update(state, key.clone())
                 .await?
-                .ok_or_else(|| format!("{key} changed while it was checked. Try again."))?
+                .ok_or_else(|| t!("{} changed while it was checked. Try again.", key))?
         }
     };
     let ask = if same {
         // Not carried out, so its ticket is given back.
         cancel_pending(state, confirm.ticket).await?;
-        UpdateAsk::UpToDate(format!("{key} already matches its published version."))
+        UpdateAsk::UpToDate(t!("{} already matches its published version.", key))
     } else {
         UpdateAsk::Confirm(confirm)
     };
@@ -739,17 +743,17 @@ fn project_skill(
     name: &str,
 ) -> Result<(InstalledSkill, Option<skills_core::lock::LocalLockEntry>), String> {
     if !known_projects(env).iter().any(|p| p == project) {
-        return Err("SkillsMate doesn't know that project.".into());
+        return Err(t!("SkillsMate doesn't know that project.").into());
     }
     let skill = scan_scope(env, &Scope::Project(project.to_path_buf()))
         .skills
         .into_iter()
         .find(|s| s.meta.name == name)
-        .ok_or("That skill is no longer in the project.")?;
+        .ok_or(t!("That skill is no longer in the project."))?;
     let entry = match read_local(project) {
         Ok(LockState::Loaded(lock)) => lock.skills.get(name).cloned(),
         Ok(_) => None,
-        Err(e) => return Err(format!("The project's skills-lock.json can't be read: {e}")),
+        Err(e) => return Err(t!("The project's skills-lock.json can't be read: {}", e)),
     };
     Ok((skill, entry))
 }
@@ -771,7 +775,9 @@ pub async fn prepare_project_update(
     .await??;
     let entry = entry
         .filter(|e| e.source_type == "github" && e.source.matches('/').count() == 1)
-        .ok_or("Only skills recorded from GitHub in skills-lock.json can be updated here.")?;
+        .ok_or(t!(
+            "Only skills recorded from GitHub in skills-lock.json can be updated here."
+        ))?;
     let remote = download(
         &client,
         &entry.source,
@@ -788,7 +794,7 @@ pub async fn prepare_project_update(
     })
     .await?;
     if local == remote {
-        return Err(format!(
+        return Err(t!(
             "{} is already the same as on skills.sh.",
             skill.meta.display_name()
         ));
@@ -840,23 +846,29 @@ pub async fn prepare_project_remove(
     let shown = skill.meta.display_name();
     let folder = folder_name(&dir);
     let lock = if entry.is_some() {
-        format!(" It is taken out of {folder}'s skills-lock.json too.")
+        t!(" It is taken out of {}'s skills-lock.json too.", folder)
     } else {
         String::new()
     };
     let from = if agents.is_empty() {
         String::new()
     } else {
-        format!(
-            " Agents in {folder} won't have it anymore: {}.",
+        t!(
+            " Agents in {} won't have it anymore: {}.",
+            folder,
             join_names(&agents)
         )
     };
     Ok(ask(
         state,
-        format!("Remove {shown} from {folder}?"),
-        format!("{shown} is moved to a backup, not deleted, so you can undo this.{lock}{from}"),
-        "Remove",
+        t!("Remove {} from {}?", shown, folder),
+        t!(
+            "{} is moved to a backup, not deleted, so you can undo this.{}{}",
+            shown,
+            lock,
+            from
+        ),
+        t!("Remove"),
         true,
         Pending::RemoveProject { project: dir, name },
     ))
@@ -872,7 +884,7 @@ pub async fn prepare_remove(state: &AppState, key: String) -> Result<Confirm, St
             .skills
             .iter()
             .find(|s| s.meta.name == key)
-            .ok_or("That skill is no longer installed.")?;
+            .ok_or(t!("That skill is no longer installed."))?;
         let mut agents: Vec<&str> = skill
             .installs
             .iter()
@@ -886,13 +898,17 @@ pub async fn prepare_remove(state: &AppState, key: String) -> Result<Confirm, St
     let from = if agents.is_empty() {
         String::new()
     } else {
-        format!(" It will no longer be available to {agents}.")
+        t!(" It will no longer be available to {}.", agents)
     };
     Ok(ask(
         state,
-        format!("Remove {name}?"),
-        format!("{name} is moved to a backup, not deleted, so you can undo this.{from}"),
-        "Remove",
+        t!("Remove {}?", name),
+        t!(
+            "{} is moved to a backup, not deleted, so you can undo this.{}",
+            name,
+            from
+        ),
+        t!("Remove"),
         true,
         Pending::Remove(key),
     ))
@@ -919,8 +935,8 @@ pub(crate) fn list_names(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] if first.len() < 8 => format!("{} and {last}", first.join(", ")),
-        _ => format!("{} and {} more", names[..7].join(", "), names.len() - 7),
+        [first @ .., last] if first.len() < 8 => t!("{} and {}", first.join(", "), last),
+        _ => t!("{} and {} more", names[..7].join(", "), names.len() - 7),
     }
 }
 
@@ -928,7 +944,7 @@ pub(crate) fn list_names(names: &[String]) -> String {
 pub async fn prepare_update_all(state: &AppState) -> Result<Confirm, String> {
     let keys = update_all_keys(&state.lock());
     if keys.is_empty() {
-        return Err("Nothing to update. Check for updates first.".into());
+        return Err(t!("Nothing to update. Check for updates first.").into());
     }
     prepare_update_many(state, keys).await
 }
@@ -967,9 +983,9 @@ pub async fn prepare_update_many(state: &AppState, keys: Vec<String>) -> Result<
     };
     if items.is_empty() {
         return Err(if keys.len() == 1 {
-            "skills.sh has no newer version of that skill. Check for updates first.".into()
+            t!("skills.sh has no newer version of that skill. Check for updates first.").into()
         } else {
-            "skills.sh has no newer version of these skills. Check for updates first.".into()
+            t!("skills.sh has no newer version of these skills. Check for updates first.").into()
         });
     }
     // Skills whose new version adds something the local scan flags.
@@ -1001,12 +1017,12 @@ pub async fn prepare_update_many(state: &AppState, keys: Vec<String>) -> Result<
             .collect()
     };
     let skipped = keys.len() - items.len();
-    let mut message = format!(
+    let mut message = t!(
         "{} from skills.sh. Each is backed up first, and one Undo restores them all.",
         list_names(&names)
     );
     if skipped > 0 {
-        message.push_str(&format!(
+        message.push_str(&t!(
             " {} without a newer version {} left as {}.",
             plural(skipped, "skill", "skills"),
             if skipped == 1 { "is" } else { "are" },
@@ -1014,23 +1030,17 @@ pub async fn prepare_update_many(state: &AppState, keys: Vec<String>) -> Result<
         ));
     }
     if !edited.is_empty() {
-        message.push_str(&format!(
-            "\n\nYour changes to {} aren't on skills.sh. They'll be replaced, but kept in the backup.",
-            list_names(&edited)
-        ));
+        message.push_str(&t!("\n\nYour changes to {} aren't on skills.sh. They'll be replaced, but kept in the backup.", list_names(&edited)));
     }
     if !risky.is_empty() {
-        message.push_str(&format!(
-            "\n\nThe new version of {} adds something worth reading first. Open each skill to see what.",
-            list_names(&risky)
-        ));
+        message.push_str(&t!("\n\nThe new version of {} adds something worth reading first. Open each skill to see what.", list_names(&risky)));
     }
     let n = items.len();
     Ok(ask(
         state,
-        format!("Update {}?", plural(n, "skill", "skills")),
+        t!("Update {}?", plural(n, "skill", "skills")),
         message,
-        "Update",
+        t!("Update"),
         false,
         Pending::UpdateMany(items),
     ))
@@ -1046,18 +1056,14 @@ pub async fn prepare_remove_many(state: &AppState, keys: Vec<String>) -> Result<
             .collect()
     };
     if names.is_empty() {
-        return Err("Those skills are no longer installed.".into());
+        return Err(t!("Those skills are no longer installed.").into());
     }
     let n = names.len();
     Ok(ask(
         state,
-        format!("Remove {}?", plural(n, "skill", "skills")),
-        format!(
-            "{} {} moved to a backup, not deleted, and one Undo restores them all. Agents won't have them anymore.",
-            list_names(&names),
-            if n == 1 { "is" } else { "are" }
-        ),
-        "Remove",
+        t!("Remove {}?", plural(n, "skill", "skills")),
+        t!("{} {} moved to a backup, not deleted, and one Undo restores them all. Agents won't have them anymore.", list_names(&names), if n == 1 { "is" } else { "are" }),
+        t!("Remove"),
         true,
         Pending::RemoveMany(keys),
     ))
@@ -1071,9 +1077,9 @@ async fn confirm_many(
     skip: Vec<String>,
 ) -> Result<String, String> {
     let done_word = match &pending {
-        Pending::UpdateMany(_) => "Updated",
-        Pending::InstallMany(_) | Pending::InstallFrom(_) => "Installed",
-        _ => "Removed",
+        Pending::UpdateMany(_) => t!("Updated"),
+        Pending::InstallMany(_) | Pending::InstallFrom(_) => t!("Installed"),
+        _ => t!("Removed"),
     };
     let skills = state.lock().library.skills.clone();
     let outcome = blocking(move || match pending {
@@ -1122,13 +1128,13 @@ async fn confirm_many(
         Pending::RemoveMany(keys) => manage::batch(&env, &keys, Clone::clone, |key| {
             match skills.iter().find(|s| &s.meta.name == key) {
                 Some(s) => manage::remove(&env, s),
-                None => Err(skills_core::Error::Parse("no longer installed".into())),
+                None => Err(skills_core::Error::Parse(t!("no longer installed").into())),
             }
         }),
         _ => unreachable!("only batches come here"),
     })
     .await?
-    .map_err(|e| format!("Couldn't finish: {e}"))?;
+    .map_err(|e| t!("Couldn't finish: {}", e))?;
 
     let failed: Vec<String> = outcome
         .failed
@@ -1143,14 +1149,14 @@ async fn confirm_many(
         st.actions.last_backup = Some(id);
     }
     if outcome.done.is_empty() {
-        return Err(format!("Nothing changed. Failed: {}", failed.join("; ")));
+        return Err(t!("Nothing changed. Failed: {}", failed.join("; ")));
     }
     let mut text = format!(
         "{done_word} {}",
         plural(outcome.done.len(), "skill", "skills")
     );
     if !failed.is_empty() {
-        text.push_str(&format!(". Failed: {}", failed.join("; ")));
+        text.push_str(&t!(". Failed: {}", failed.join("; ")));
     }
     Ok(text)
 }
@@ -1161,7 +1167,7 @@ fn find_backup(env: &Env, id: &str) -> Result<manage::BackupInfo, String> {
     manage::list_backups(env)
         .into_iter()
         .find(|b| b.id == id)
-        .ok_or_else(|| "That backup is gone.".to_owned())
+        .ok_or_else(|| t!("That backup is gone.").to_owned())
 }
 
 /// Asks to put a skill back as it was before a backup's change.
@@ -1173,18 +1179,16 @@ pub async fn prepare_restore(state: &AppState, id: String) -> Result<Confirm, St
     })
     .await??;
     if !b.restorable {
-        return Err("This kind of change can only be undone right after it.".into());
+        return Err(t!("This kind of change can only be undone right after it.").into());
     }
     let skill = sanitize_display(&b.skill);
     let what = crate::data::backups::action_label(&b.action).to_lowercase();
     let when = crate::data::backups::when(&b, skills_core::stats::today());
     Ok(ask(
         state,
-        format!("Restore {skill}?"),
-        format!(
-            "{skill} goes back to how it was before it was {what} ({when}). What is there now is backed up first, so you can undo this."
-        ),
-        "Restore",
+        t!("Restore {}?", skill),
+        t!("{} goes back to how it was before it was {} ({}). What is there now is backed up first, so you can undo this.", skill, what, when),
+        t!("Restore"),
         false,
         Pending::Restore(id, skill),
     ))
@@ -1201,12 +1205,13 @@ pub async fn prepare_delete_backup(state: &AppState, id: String) -> Result<Confi
     let skill = sanitize_display(&b.skill);
     Ok(ask(
         state,
-        "Delete this backup?".to_owned(),
-        format!(
-            "The backup of {skill} from {} is deleted for good. This can't be undone.",
+        t!("Delete this backup?").to_owned(),
+        t!(
+            "The backup of {} from {} is deleted for good. This can't be undone.",
+            skill,
             crate::data::backups::when(&b, skills_core::stats::today())
         ),
-        "Delete",
+        t!("Delete"),
         true,
         Pending::DeleteBackup(id, skill),
     ))
@@ -1229,18 +1234,19 @@ pub async fn prepare_prune_backups(state: &AppState, days: u64) -> Result<Confir
     })
     .await?;
     if count == 0 {
-        return Err(format!("No backups are older than {days} days."));
+        return Err(t!("No backups are older than {} days.", days));
     }
     Ok(ask(
         state,
-        format!("Delete {}?", plural(count, "backup", "backups")),
-        format!(
-            "{} older than {days} days {} deleted for good, freeing {}. This can't be undone.",
+        t!("Delete {}?", plural(count, "backup", "backups")),
+        t!(
+            "{} older than {} days {} deleted for good, freeing {}. This can't be undone.",
             plural(count, "backup", "backups"),
+            days,
             if count == 1 { "is" } else { "are" },
             skills_core::stats::format_bytes(bytes)
         ),
-        "Delete",
+        t!("Delete"),
         true,
         Pending::PruneBackups(days),
     ))
@@ -1254,11 +1260,11 @@ async fn confirm_backup(
 ) -> Result<String, String> {
     let last = state.lock().actions.last_backup.clone();
     let (text, backup, skill, last_gone) = blocking(move || -> Result<_, String> {
-        let fail = |e: skills_core::Error| format!("Couldn't finish: {e}");
+        let fail = |e: skills_core::Error| t!("Couldn't finish: {}", e);
         let (text, backup, skill) = match pending {
             Pending::Restore(id, skill) => {
                 let out = manage::restore(&env, &id).map_err(fail)?;
-                let mut text = format!("Restored {skill}");
+                let mut text = t!("Restored {}", skill);
                 if let Some(note) = out.note {
                     text.push_str(&format!(". {note}"));
                 }
@@ -1266,17 +1272,13 @@ async fn confirm_backup(
             }
             Pending::DeleteBackup(id, skill) => {
                 manage::delete_backup(&env, &id).map_err(fail)?;
-                (format!("Deleted the backup of {skill}"), None, None)
+                (t!("Deleted the backup of {}", skill), None, None)
             }
             Pending::PruneBackups(days) => {
                 let n = manage::delete_backups_older_than(&env, days).map_err(fail)?;
-                (
-                    format!("Deleted {}", plural(n, "backup", "backups")),
-                    None,
-                    None,
-                )
+                (t!("Deleted {}", plural(n, "backup", "backups")), None, None)
             }
-            _ => return Err("Not a backup action.".to_owned()),
+            _ => return Err(t!("Not a backup action.").to_owned()),
         };
         let last_gone = backup.is_none()
             && last.is_some_and(|id| !manage::list_backups(&env).iter().any(|b| b.id == id));
@@ -1304,26 +1306,22 @@ pub async fn prepare_fix(state: &AppState, index: usize) -> Result<Confirm, Stri
     let env = state.env()?;
     let finding = state.lock().library.health.findings.get(index).cloned();
     let Some(f) = finding else {
-        return Err("That finding is gone. Refresh and try again.".into());
+        return Err(t!("That finding is gone. Refresh and try again.").into());
     };
     let (Some(fix), Some(path)) = (f.fix, f.path.clone()) else {
-        return Err("Nothing to fix.".into());
+        return Err(t!("Nothing to fix.").into());
     };
     let path = pretty_path(&path, env.home());
     let (title, message, confirm) = match fix {
         Fix::RemoveBrokenLink => (
-            "Remove broken link?",
-            format!(
-                "{path} points to a skill that no longer exists. It will be removed; you can undo this."
-            ),
-            "Remove link",
+            t!("Remove broken link?"),
+            t!("{} points to a skill that no longer exists. It will be removed; you can undo this.", path),
+            t!("Remove link"),
         ),
         Fix::RelinkCopy => (
-            "Use the main copy?",
-            format!(
-                "{path} will be replaced with a link to the main copy, so this agent always uses the same version as the others. The old copy is kept in a backup you can restore."
-            ),
-            "Use main copy",
+            t!("Use the main copy?"),
+            t!("{} will be replaced with a link to the main copy, so this agent always uses the same version as the others. The old copy is kept in a backup you can restore.", path),
+            t!("Use main copy"),
         ),
     };
     Ok(ask(
@@ -1341,7 +1339,7 @@ pub async fn prepare_fix_all_links(state: &AppState) -> Result<Confirm, String> 
     let env = state.env()?;
     let paths = broken_links(&state.lock().library.health.findings);
     if paths.is_empty() {
-        return Err("There are no broken links to remove.".into());
+        return Err(t!("There are no broken links to remove.").into());
     }
     let shown: Vec<String> = paths
         .iter()
@@ -1350,17 +1348,14 @@ pub async fn prepare_fix_all_links(state: &AppState) -> Result<Confirm, String> 
         .collect();
     let more = match paths.len().saturating_sub(shown.len()) {
         0 => String::new(),
-        n => format!("\nand {n} more"),
+        n => t!("\nand {} more", n),
     };
     let n = paths.len();
     Ok(ask(
         state,
-        format!("Remove {n} broken links?"),
-        format!(
-            "These links point to skills that no longer exist:\n{}{more}\n\nThey'll be removed together; one Undo puts them all back.",
-            shown.join("\n")
-        ),
-        "Remove links",
+        t!("Remove {} broken links?", n),
+        t!("These links point to skills that no longer exist:\n{}{}\n\nThey'll be removed together; one Undo puts them all back.", shown.join("\n"), more),
+        t!("Remove links"),
         true,
         Pending::FixAllLinks(paths),
     ))
@@ -1376,7 +1371,7 @@ fn visibility_target(
     if scope == GLOBAL_SCOPE {
         return Ok((
             None,
-            format!(
+            t!(
                 "in every project. This is saved in {}",
                 pretty_path(&overrides_file(env, None), env.home())
             ),
@@ -1384,10 +1379,10 @@ fn visibility_target(
     }
     let dir = std::path::PathBuf::from(scope);
     if scope.is_empty() || !dir.is_absolute() {
-        return Err("That list can't be changed.".into());
+        return Err(t!("That list can't be changed.").into());
     }
     let file = pretty_path(&overrides_file(env, Some(&dir)), env.home());
-    let place = format!("in this project only. This is saved in {file}");
+    let place = t!("in this project only. This is saved in {}", file);
     Ok((Some(dir), place))
 }
 
@@ -1405,34 +1400,34 @@ pub async fn prepare_visibility(
     let (visibility, title, effect, confirm) = match to.as_str() {
         "on" => (
             manage::Visibility::On,
-            format!("List {name} in full?"),
-            "Claude Code will tell the model its name and description again",
-            "List in full",
+            t!("List {} in full?", name),
+            t!("Claude Code will tell the model its name and description again"),
+            t!("List in full"),
         ),
         "name-only" => (
             manage::Visibility::NameOnly,
-            format!("List {name} by name only?"),
-            "Claude Code will tell the model only its name, which frees room for other descriptions. You can still run it, and the model can still pick it by name. This applies",
-            "Name only",
+            t!("List {} by name only?", name),
+            t!("Claude Code will tell the model only its name, which frees room for other descriptions. You can still run it, and the model can still pick it by name. This applies"),
+            t!("Name only"),
         ),
         "off" => (
             manage::Visibility::Off,
-            format!("Turn {name} off?"),
-            "Claude Code will hide it from the model and from the / menu. The skill's files stay where they are. This applies",
-            "Turn off",
+            t!("Turn {} off?", name),
+            t!("Claude Code will hide it from the model and from the / menu. The skill's files stay where they are. This applies"),
+            t!("Turn off"),
         ),
-        _ => return Err("Unknown choice.".into()),
+        _ => return Err(t!("Unknown choice.").into()),
     };
     Ok(ask(
         state,
         title,
-        format!("{effect} {place}, which is backed up first so you can undo. Running sessions pick it up when they restart."),
+        t!("{} {}, which is backed up first so you can undo. Running sessions pick it up when they restart.", effect, place),
         confirm,
         false,
         Pending::Visibility {
             project,
             changes: vec![(skill, visibility)],
-            label: format!("how Claude Code lists {name}"),
+            label: t!("how Claude Code lists {}", name),
         },
     ))
 }
@@ -1454,7 +1449,7 @@ pub async fn prepare_visibility_many(
     };
     if skills.is_empty() {
         return Err(
-            "Claude Code has none of these skills, so there's no listing to change.".into(),
+            t!("Claude Code has none of these skills, so there's no listing to change.").into(),
         );
     }
     let count = plural(skills.len(), "skill", "skills");
@@ -1462,31 +1457,28 @@ pub async fn prepare_visibility_many(
     let (to, title, effect, confirm) = if off {
         (
             manage::Visibility::Off,
-            format!("Turn {count} off?"),
-            "Claude Code will hide them from the model and from the / menu. Their files stay where they are, and other agents keep them.",
-            "Turn off",
+            t!("Turn {} off?", count),
+            t!("Claude Code will hide them from the model and from the / menu. Their files stay where they are, and other agents keep them."),
+            t!("Turn off"),
         )
     } else {
         (
             manage::Visibility::NameOnly,
-            format!("List {count} by name only?"),
-            "Claude Code will tell the model only their names, so they take almost no room. You can still run them. Other agents aren't affected.",
-            "Name only",
+            t!("List {} by name only?", count),
+            t!("Claude Code will tell the model only their names, so they take almost no room. You can still run them. Other agents aren't affected."),
+            t!("Name only"),
         )
     };
     Ok(ask(
         state,
         title,
-        format!(
-            "{}. {effect} This applies {place}, which is backed up first so you can undo. Running sessions pick it up when they restart.",
-            list_names(&names)
-        ),
+        t!("{}. {} This applies {}, which is backed up first so you can undo. Running sessions pick it up when they restart.", list_names(&names), effect, place),
         confirm,
         false,
         Pending::Visibility {
             project,
             changes: skills.into_iter().map(|s| (s, to)).collect(),
-            label: format!("how Claude Code lists {count}"),
+            label: t!("how Claude Code lists {}", count),
         },
     ))
 }
@@ -1498,19 +1490,15 @@ pub async fn prepare_trim(state: &AppState, scope: String) -> Result<Confirm, St
     let (project, place) = visibility_target(&env, &scope)?;
     let skills = state.lock().library.listing.trim(&scope);
     if skills.is_empty() {
-        return Err("Nothing to change. Refresh and try again.".into());
+        return Err(t!("Nothing to change. Refresh and try again.").into());
     }
     let count = plural(skills.len(), "skill", "skills");
     let names: Vec<String> = skills.iter().map(|s| sanitize_display(s)).collect();
     Ok(ask(
         state,
-        format!("List {count} by name only?"),
-        format!(
-            "Claude Code never used {}: {}. It will tell the model only their names, which frees room for the descriptions of the skills you do use. You can still run them, and each can be listed in full again. This applies {place}, which is backed up first so you can undo.",
-            if skills.len() == 1 { "this skill" } else { "these skills" },
-            names.join(", ")
-        ),
-        "Name only",
+        t!("List {} by name only?", count),
+        t!("Claude Code never used {}: {}. It will tell the model only their names, which frees room for the descriptions of the skills you do use. You can still run them, and each can be listed in full again. This applies {}, which is backed up first so you can undo.", if skills.len() == 1 { "this skill" } else { "these skills" }, names.join(", "), place),
+        t!("Name only"),
         false,
         Pending::Visibility {
             project,
@@ -1518,7 +1506,7 @@ pub async fn prepare_trim(state: &AppState, scope: String) -> Result<Confirm, St
                 .into_iter()
                 .map(|s| (s, manage::Visibility::NameOnly))
                 .collect(),
-            label: format!("how Claude Code lists {count}"),
+            label: t!("how Claude Code lists {}", count),
         },
     ))
 }
@@ -1545,7 +1533,7 @@ pub async fn confirm_pending(
     let (pending, skill) = {
         let mut st = state.lock();
         let Some(pending) = st.actions.prepared.remove(&ticket) else {
-            return Err("There's nothing to confirm.".into());
+            return Err(t!("There's nothing to confirm.").into());
         };
         let skill = match &pending {
             Pending::Remove(key)
@@ -1583,27 +1571,29 @@ pub async fn confirm_pending(
         let gone = name.clone();
         blocking(move || skills_core::bundles::delete(&env, &gone))
             .await?
-            .map_err(|e| format!("Couldn't finish: {e}"))?;
-        return Ok(format!("Deleted the group {name}"));
+            .map_err(|e| t!("Couldn't finish: {}", e))?;
+        return Ok(t!("Deleted the group {}", name));
     }
     if let Pending::Agent { agent, add, .. } = pending {
         return confirm_agent(state, env, skill, agent, add).await;
     }
     let done = match &pending {
-        Pending::Install { update: true, .. } => "Updated",
-        Pending::Install { .. } => "Installed",
+        Pending::Install { update: true, .. } => t!("Updated"),
+        Pending::Install { .. } => t!("Installed"),
         Pending::Remove(_)
         | Pending::RemoveProject { .. }
         | Pending::FixAllLinks(_)
-        | Pending::RemoveMany(_) => "Removed",
-        Pending::UpdateMany(_) => "Updated",
-        Pending::InstallMany(_) | Pending::InstallFrom(_) => "Installed",
-        Pending::Restore(..) => "Restored",
-        Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_) => "Deleted",
-        Pending::Fix(_) => "Fixed",
-        Pending::Visibility { .. } => "Changed",
-        Pending::Create { .. } => "Created",
-        Pending::Agent { .. } => "Changed",
+        | Pending::RemoveMany(_) => t!("Removed"),
+        Pending::UpdateMany(_) => t!("Updated"),
+        Pending::InstallMany(_) | Pending::InstallFrom(_) => t!("Installed"),
+        Pending::Restore(..) => t!("Restored"),
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_) => {
+            t!("Deleted")
+        }
+        Pending::Fix(_) => t!("Fixed"),
+        Pending::Visibility { .. } => t!("Changed"),
+        Pending::Create { .. } => t!("Created"),
+        Pending::Agent { .. } => t!("Changed"),
     };
 
     // Where the change went: `None` = global skills.
@@ -1643,7 +1633,7 @@ pub async fn confirm_pending(
             }
             Pending::Remove(_) => match skill {
                 Some(s) => manage::remove(&env, &s),
-                None => return Err("That skill is no longer installed.".to_owned()),
+                None => return Err(t!("That skill is no longer installed.").to_owned()),
             },
             Pending::RemoveProject { project, name } => {
                 let (skill, _) = project_skill(&env, &project, &name)?;
@@ -1656,7 +1646,7 @@ pub async fn confirm_pending(
                         canonical_skills_dir(&env, &Scope::Global).join(sanitize_name(&name));
                     manage::relink_copy(&env, &p, &canonical, &name)
                 }
-                _ => return Err("Nothing to fix.".to_owned()),
+                _ => return Err(t!("Nothing to fix.").to_owned()),
             },
             Pending::FixAllLinks(paths) => manage::remove_broken_links(&env, &paths),
             Pending::Visibility {
@@ -1672,21 +1662,24 @@ pub async fn confirm_pending(
             | Pending::DeleteBackup(..)
             | Pending::PruneBackups(_)
             | Pending::DeleteGroup(_)
-            | Pending::Agent { .. } => return Err("Handled before.".to_owned()),
+            | Pending::Agent { .. } => return Err(t!("Handled before.").to_owned()),
         }
         .map_err(|e| e.to_string())
     })
     .await?
-    .map_err(|e| format!("Couldn't finish: {e}"))?;
+    .map_err(|e| t!("Couldn't finish: {}", e))?;
 
     let mut text = format!("{done} {}", outcome.skill);
     if let Some(folder) = &into {
-        let word = if done == "Removed" { "from" } else { "in" };
-        text.push_str(&format!(" {word} {folder}"));
+        text.push_str(&if done == t!("Removed") {
+            t!(" from {}", folder)
+        } else {
+            t!(" in {}", folder)
+        });
     }
     let linked = outcome.linked.len();
-    if (done == "Installed" || done == "Updated" || done == "Created") && linked > 0 {
-        text.push_str(&format!(" for {}", plural(linked, "agent", "agents")));
+    if (done == t!("Installed") || done == t!("Updated") || done == t!("Created")) && linked > 0 {
+        text.push_str(&t!(" for {}", plural(linked, "agent", "agents")));
     }
     if let Some(note) = &outcome.note {
         text.push_str(&format!(". {note}"));
@@ -1694,7 +1687,7 @@ pub async fn confirm_pending(
     let mut st = state.lock();
     st.actions.last_backup = Some(outcome.backup_id);
     // The installed copy now matches what was published.
-    if done != "Fixed" && into.is_none() {
+    if done != t!("Fixed") && into.is_none() {
         st.updates.forget(&outcome.skill);
     }
     Ok(text)
@@ -1711,7 +1704,7 @@ pub async fn prepare_agent(
     add: bool,
 ) -> Result<Confirm, String> {
     let env = state.env()?;
-    let who = Agent::by_id(&agent).ok_or("Unknown agent.")?;
+    let who = Agent::by_id(&agent).ok_or(t!("Unknown agent."))?;
     let skill = state
         .lock()
         .library
@@ -1719,7 +1712,7 @@ pub async fn prepare_agent(
         .iter()
         .find(|s| s.meta.name == key)
         .cloned()
-        .ok_or("That skill is no longer installed.")?;
+        .ok_or(t!("That skill is no longer installed."))?;
     let (name, agent_name) = (skill.meta.display_name(), who.display_name());
     if add {
         let folder = who
@@ -1728,9 +1721,12 @@ pub async fn prepare_agent(
             .unwrap_or_default();
         return Ok(ask(
             state,
-            format!("Add {name} to {agent_name}?"),
-            format!("A link to the skill in ~/.agents/skills is created in {folder}. You can undo this."),
-            "Add",
+            t!("Add {} to {}?", name, agent_name),
+            t!(
+                "A link to the skill in ~/.agents/skills is created in {}. You can undo this.",
+                folder
+            ),
+            t!("Add"),
             false,
             Pending::Agent { key, agent, add },
         ));
@@ -1740,9 +1736,9 @@ pub async fn prepare_agent(
     }
     Ok(ask(
         state,
-        format!("Remove {name} from {agent_name}?"),
-        format!("{agent_name} will no longer load it. Its link or copy there is moved to a backup, so you can undo this. The skill stays installed for your other agents."),
-        "Remove",
+        t!("Remove {} from {}?", name, agent_name),
+        t!("{} will no longer load it. Its link or copy there is moved to a backup, so you can undo this. The skill stays installed for your other agents.", agent_name),
+        t!("Remove"),
         true,
         Pending::Agent { key, agent, add },
     ))
@@ -1755,8 +1751,8 @@ async fn confirm_agent(
     agent: String,
     add: bool,
 ) -> Result<String, String> {
-    let skill = skill.ok_or("That skill is no longer installed.")?;
-    let who = Agent::by_id(&agent).ok_or("Unknown agent.")?;
+    let skill = skill.ok_or(t!("That skill is no longer installed."))?;
+    let who = Agent::by_id(&agent).ok_or(t!("Unknown agent."))?;
     let outcome = blocking(move || {
         if add {
             manage::link_agent(&env, &skill, who)
@@ -1765,11 +1761,11 @@ async fn confirm_agent(
         }
     })
     .await?
-    .map_err(|e| format!("Couldn't finish: {e}"))?;
+    .map_err(|e| t!("Couldn't finish: {}", e))?;
     let text = if add {
-        format!("Added {} to {}", outcome.skill, who.display_name())
+        t!("Added {} to {}", outcome.skill, who.display_name())
     } else {
-        format!("Removed {} from {}", outcome.skill, who.display_name())
+        t!("Removed {} from {}", outcome.skill, who.display_name())
     };
     state.lock().actions.last_backup = Some(outcome.backup_id);
     Ok(text)
@@ -1786,10 +1782,10 @@ pub async fn read_skill_md(state: &AppState, key: String) -> Result<String, Stri
         .iter()
         .find(|s| s.meta.name == key)
         .map(|s| s.primary_path().join(skill_md::SKILL_FILE))
-        .ok_or("That skill is no longer installed.")?;
+        .ok_or(t!("That skill is no longer installed."))?;
     blocking(move || std::fs::read_to_string(&path))
         .await?
-        .map_err(|e| format!("Couldn't open SKILL.md: {e}"))
+        .map_err(|e| t!("Couldn't open SKILL.md: {}", e))
 }
 
 /// Validates and saves an edited SKILL.md. The error is shown beside the
@@ -1803,7 +1799,7 @@ pub async fn save_skill_md(state: &AppState, key: String, text: String) -> Resul
         .iter()
         .find(|s| s.meta.name == key)
         .cloned()
-        .ok_or("That skill is no longer installed.")?;
+        .ok_or(t!("That skill is no longer installed."))?;
     // Check before touching disk so mistakes show inline.
     manage::validate_skill_md(&text, &skill.meta.name)?;
     let outcome = blocking(move || manage::edit_skill_md(&env, &skill, &text))
@@ -1812,7 +1808,7 @@ pub async fn save_skill_md(state: &AppState, key: String, text: String) -> Resul
     let mut st = state.lock();
     st.actions.last_backup = Some(outcome.backup_id);
     st.updates.changed_since(&outcome.skill);
-    Ok(format!("Saved {}", outcome.skill))
+    Ok(t!("Saved {}", outcome.skill))
 }
 
 // ------------------------------------------------------------------- undo
@@ -1825,7 +1821,7 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
         .actions
         .last_backup
         .take()
-        .ok_or("There's nothing to undo.")?;
+        .ok_or(t!("There's nothing to undo."))?;
     let (skill, content) = blocking(move || {
         // Links, settings and fixes leave the skills themselves as they are.
         let content = find_backup(&env, &id).is_ok_and(|b| {
@@ -1842,12 +1838,12 @@ pub async fn undo(state: &AppState) -> Result<String, String> {
     .map_err(|(e, id)| {
         // Still there to try again once the cause is gone.
         state.lock().actions.last_backup.get_or_insert(id);
-        format!("Couldn't undo: {e}")
+        t!("Couldn't undo: {}", e)
     })?;
     if content {
         state.lock().updates.changed_since(&skill);
     }
-    Ok(format!("Restored {skill}"))
+    Ok(t!("Restored {}", skill))
 }
 
 /// Agents to link a new global skill into: detected agents that support
@@ -1863,8 +1859,8 @@ fn join_names(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).to_owned(),
-        [first @ .., last] if first.len() < 4 => format!("{} and {last}", first.join(", ")),
-        _ => format!("{} and {} more", names[..3].join(", "), names.len() - 3),
+        [first @ .., last] if first.len() < 4 => t!("{} and {}", first.join(", "), last),
+        _ => t!("{} and {} more", names[..3].join(", "), names.len() - 3),
     }
 }
 

@@ -42,7 +42,7 @@ impl UpdateInfo {
     pub fn badge(&self) -> &'static str {
         match self.state {
             UpdateState::UpToDate => "",
-            s => s.label(),
+            s => crate::i18n::tr(s.label()),
         }
     }
 
@@ -115,20 +115,20 @@ impl UpdatesState {
 /// The line under Updates when there is no update to list.
 fn nothing_listed(u: &UpdatesState) -> String {
     if u.checked.is_empty() {
-        "Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.".to_owned()
+        t!("Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.").to_owned()
     } else if !u.failed.is_empty() {
-        format!(
+        t!(
             "{} couldn't be checked. Check your connection and try again.",
             plural(u.failed.len(), "skill", "skills")
         )
     } else if u.stale {
-        "Your skills changed since this check. Check again to compare them.".to_owned()
+        t!("Your skills changed since this check. Check again to compare them.").to_owned()
     } else if u.unavailable.len() >= u.checked.len() {
-        "skills.sh has no published copy of your skills to compare with.".to_owned()
+        t!("skills.sh has no published copy of your skills to compare with.").to_owned()
     } else if !u.unavailable.is_empty() {
-        "Every other skill matches its published version.".to_owned()
+        t!("Every other skill matches its published version.").to_owned()
     } else {
-        "Every skill from skills.sh matches its published version.".to_owned()
+        t!("Every skill from skills.sh matches its published version.").to_owned()
     }
 }
 
@@ -188,8 +188,8 @@ pub struct CompareSide {
 impl FindingRow {
     pub fn new(index: usize, f: &Finding, skill: String) -> Self {
         Self {
-            title: f.title.clone(),
-            detail: f.detail.clone(),
+            title: crate::i18n::tr(&f.title).to_owned(),
+            detail: crate::i18n::tr(&f.detail).to_owned(),
             skill,
             key: f.skill.clone().unwrap_or_default(),
             kind: match f.severity {
@@ -198,8 +198,8 @@ impl FindingRow {
                 Severity::Tip => 4,
             },
             fix_label: match f.fix {
-                Some(Fix::RemoveBrokenLink) => "Remove link",
-                Some(Fix::RelinkCopy) => "Use main copy",
+                Some(Fix::RemoveBrokenLink) => t!("Remove link"),
+                Some(Fix::RelinkCopy) => t!("Use main copy"),
                 None => "",
             }
             .to_owned(),
@@ -255,13 +255,13 @@ pub(crate) fn compare_side(lib: &LibraryState, key: &str) -> Option<CompareSide>
             format_bytes(facts.size_bytes),
             plural(profile.files, "file", "files")
         ),
-        tokens: format!(
+        tokens: t!(
             "~{} tokens at every session start · ~{} when used",
             round_k(profile.startup_tokens),
             round_k(profile.body_tokens)
         ),
         usage: if row.usage.is_empty() {
-            "No use recorded".to_owned()
+            t!("No use recorded").to_owned()
         } else {
             row.usage.clone()
         },
@@ -327,17 +327,17 @@ pub fn health_view(st: &State) -> HealthView {
         parts.push(plural(tips, "tip", "tips"));
     }
     let summary = if parts.is_empty() {
-        "Everything looks good".to_owned()
+        t!("Everything looks good").to_owned()
     } else {
         parts.join(" · ")
     };
 
     let (startup, startup_note) = match h.startup_by_agent.first() {
         Some((agent, tokens, n)) => (
-            format!("~{} tokens", round_k(*tokens)),
+            t!("~{} tokens", round_k(*tokens)),
             format!("{}, {}", display_name(agent), plural(*n, "skill", "skills")),
         ),
-        None => ("0".into(), "No agent sees any skills".into()),
+        None => ("0".into(), t!("No agent sees any skills").into()),
     };
 
     // Updates: anything not up to date, update-available first.
@@ -357,7 +357,7 @@ pub fn health_view(st: &State) -> HealthView {
             name: name_of(key),
             key: key.clone(),
             source: u.source.clone(),
-            label: u.state.label().to_owned(),
+            label: crate::i18n::tr(u.state.label()).to_owned(),
             kind: u.kind(),
             summary: u.diff.summary(),
         })
@@ -370,31 +370,31 @@ pub fn health_view(st: &State) -> HealthView {
         let mut parts: Vec<String> = Vec::new();
         let current = count(UpdateState::UpToDate);
         if current > 0 {
-            parts.push(format!("{current} up to date"));
+            parts.push(t!("{} up to date", current));
         }
         if available > 0 {
             parts.push(plural(available, "update", "updates"));
         }
         let edited = count(UpdateState::EditedLocally) + count(UpdateState::Diverged);
         if edited > 0 {
-            parts.push(format!("{edited} edited locally"));
+            parts.push(t!("{} edited locally", edited));
         }
         let differs = count(UpdateState::Differs);
         if differs > 0 {
-            parts.push(format!("{differs} differ from skills.sh"));
+            parts.push(t!("{} differ from skills.sh", differs));
         }
         if !updates.unavailable.is_empty() {
-            parts.push(format!("{} not on skills.sh", updates.unavailable.len()));
+            parts.push(t!("{} not on skills.sh", updates.unavailable.len()));
         }
         if !updates.failed.is_empty() {
-            parts.push(format!("{} not checked", updates.failed.len()));
+            parts.push(t!("{} not checked", updates.failed.len()));
         }
         if updates.stale {
-            parts.push("changed since the check".to_owned());
+            parts.push(t!("changed since the check").to_owned());
         }
         if parts.is_empty() {
             // Everything that differed has been updated since the check.
-            parts.push("All up to date".to_owned());
+            parts.push(t!("All up to date").to_owned());
         }
         parts.join(" · ")
     };
@@ -459,7 +459,7 @@ pub async fn check_updates(state: &AppState) -> Result<UpdatesChecked, String> {
     if targets.is_empty() {
         return Ok(UpdatesChecked {
             library: library_view(&state.lock()),
-            note: Some("No skills from skills.sh to check.".into()),
+            note: Some(t!("No skills from skills.sh to check.").into()),
         });
     }
     let results = check_all(client, env, targets).await;
@@ -488,8 +488,9 @@ where
 {
     let targets = targets(&state.lock(), Some(key));
     if targets.is_empty() {
-        return Err(format!(
-            "{key} didn't come from skills.sh, so there is no published version to update to."
+        return Err(t!(
+            "{} didn't come from skills.sh, so there is no published version to update to.",
+            key
         ));
     }
     let results = ask(targets).await;
@@ -498,13 +499,14 @@ where
     if st.updates.results.contains_key(key) {
         Ok(())
     } else if st.updates.unavailable.contains(key) {
-        Err(format!("skills.sh has no published copy of {key}."))
+        Err(t!("skills.sh has no published copy of {}.", key))
     } else if st.updates.failed.contains(key) {
-        Err(format!(
-            "Couldn't check {key}. Check your connection and try again."
+        Err(t!(
+            "Couldn't check {}. Check your connection and try again.",
+            key
         ))
     } else {
-        Err(format!("{key} changed while it was checked. Try again."))
+        Err(t!("{} changed while it was checked. Try again.", key))
     }
 }
 

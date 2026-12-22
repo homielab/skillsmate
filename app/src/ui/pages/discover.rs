@@ -33,7 +33,7 @@ pub struct DiscoverPage {
 
 impl DiscoverPage {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = search_input("Search skills, e.g. \"react\" or \"pdf\"", window, cx);
+        let query = search_input(t!("Search skills, e.g. \"react\" or \"pdf\""), window, cx);
         query.update(cx, |q, cx| q.focus(window, cx));
         let subs = vec![
             observe(&store, cx),
@@ -132,7 +132,7 @@ impl DiscoverPage {
                 }
                 this.recs = Some(result.unwrap_or_else(|_| CardList {
                     rows: vec![],
-                    status: "Couldn't reach skills.sh".into(),
+                    status: t!("Couldn't reach skills.sh").into(),
                 }))
             },
         ));
@@ -171,8 +171,8 @@ impl Render for DiscoverPage {
             .px(px(PAD))
             .pb(px(PAD))
             .child(page_header(
-                "Discover",
-                "Search the skills.sh directory",
+                t!("Discover"),
+                t!("Search the skills.sh directory"),
                 self.searching || (!typing && self.recs.is_none()),
                 None,
                 vec![],
@@ -184,7 +184,7 @@ impl Render for DiscoverPage {
             if !self.error.is_empty() {
                 return page.child(empty_state(
                     Ic::TriangleAlert,
-                    "Search failed",
+                    t!("Search failed"),
                     self.error.clone(),
                     vec![],
                     cx,
@@ -194,30 +194,30 @@ impl Render for DiscoverPage {
                 None => page.child(skeleton(5, cx)),
                 Some(r) if r.rows.is_empty() => page.child(empty_state(
                     Ic::Search,
-                    "No matches",
+                    t!("No matches"),
                     r.status.clone(),
                     vec![],
                     cx,
                 )),
-                Some(r) => page.children(self.cards("Results", r, cx)),
+                Some(r) => page.children(self.cards(t!("Results"), r, cx)),
             };
         }
         match &self.recs {
             None => page
                 .child(list_title(
-                    "Recommended for you",
-                    "Looking at what you have…",
+                    t!("Recommended for you"),
+                    t!("Looking at what you have…"),
                     cx,
                 ))
                 .child(skeleton(5, cx)),
             Some(r) if r.rows.is_empty() => page.child(empty_state(
                 Ic::Compass,
-                "No recommendations yet",
+                t!("No recommendations yet"),
                 r.status.clone(),
                 vec![],
                 cx,
             )),
-            Some(r) => page.children(self.cards("Recommended for you", r, cx)),
+            Some(r) => page.children(self.cards(t!("Recommended for you"), r, cx)),
         }
     }
 }

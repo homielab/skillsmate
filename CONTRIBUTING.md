@@ -30,6 +30,7 @@ To test against a throwaway setup instead of your real skills, point `HOME` and 
 - Never overwrite a lockfile that failed to parse or has an unknown schema version.
 - Treat SKILL.md files and skills.sh data as untrusted: limit sizes, sanitize names and displayed text, keep paths inside skill folders, and render content as text.
 - Back up before anything destructive (remove, update, edit, fix), so Undo works.
+- Text the user reads goes through `t!("…")` (`app/src/i18n.rs`) and gets its Vietnamese in `app/lang/vi.txt`; a test fails when one is missing. Set `SKILLSMATE_LANG=vi` to run a debug build in Vietnamese.
 
 ## Before you open a pull request
 
@@ -65,7 +66,7 @@ SkillsMate must install skills exactly where the [`skills` CLI](https://github.c
 
 ## Releasing (maintainers)
 
-1. Bump `version` in the root `Cargo.toml`. For a release with something to announce (not a patch), add its 3 to 5 plain lines to `app/whats-new.md`: About shows them, and they are the store's release notes. Commit.
+1. Bump `version` in the root `Cargo.toml`. For a release with something to announce (not a patch), add its 3 to 5 plain lines to `app/whats-new.md` and, in Vietnamese, to `app/whats-new.vi.md`: About shows them, and they are the store's release notes. Commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The Release workflow tests, builds the Linux `.deb` and AppImage, the macOS `.dmg` and the Windows installer, and publishes them with checksums. It also builds the Microsoft Store package (below), which is not published. It then uploads the published `.deb` to the Launchpad PPA (`ppa:homielab/skillsmate`) as a signed source package for each Ubuntu series in `.github/workflows/ppa.yml` (`packaging/build-source.sh`, `debian/`). Launchpad can't build the app itself (no network, older Rust), so the package carries the released binary.
 

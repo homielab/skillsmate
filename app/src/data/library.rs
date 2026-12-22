@@ -22,14 +22,15 @@ use skills_core::{Env, Scope};
 use crate::data::groups::{self, agent_names, GroupList};
 use crate::data::health::{health_view, local_hash, HealthView};
 use crate::data::state::{blocking, plural, AppState, State};
+use crate::i18n::tr;
 
 const MAX_AGENT_BARS: usize = 8;
 const MAX_SOURCE_BARS: usize = 6;
 /// The Overview's line when no local check found anything. Online audits
 /// run only when asked, so it doesn't speak for them.
-pub const NO_PROBLEMS: &str = "No problems found by the local checks.";
+pub const NO_PROBLEMS: &str = tk!("No problems found by the local checks.");
 /// The bar of skills that didn't come from skills.sh.
-const LOCAL_SOURCE: &str = "Local (not from skills.sh)";
+const LOCAL_SOURCE: &str = tk!("Local (not from skills.sh)");
 
 /// What the app keeps from the last scan.
 #[derive(Default)]
@@ -137,12 +138,12 @@ pub enum Filter {
 
 /// The chips in order, with their labels.
 pub const FILTERS: [(Filter, &str); 6] = [
-    (Filter::All, "All"),
-    (Filter::Changed, "Changed"),
-    (Filter::Managed, "From skills.sh"),
-    (Filter::Local, "Local"),
-    (Filter::Unused, "Unused lately"),
-    (Filter::Hidden, "Not visible to agents"),
+    (Filter::All, tk!("All")),
+    (Filter::Changed, tk!("Changed")),
+    (Filter::Managed, tk!("From skills.sh")),
+    (Filter::Local, tk!("Local")),
+    (Filter::Unused, tk!("Unused lately")),
+    (Filter::Hidden, tk!("Not visible to agents")),
 ];
 
 impl Filter {
@@ -172,7 +173,7 @@ impl Filter {
     pub fn chips(skills: &[SkillRow]) -> Vec<(Filter, &'static str, usize)> {
         FILTERS
             .iter()
-            .map(|(f, label)| (*f, *label, skills.iter().filter(|s| f.test(s)).count()))
+            .map(|(f, label)| (*f, tr(label), skills.iter().filter(|s| f.test(s)).count()))
             .filter(|(f, _, n)| *f == Filter::All || *n > 0)
             .collect()
     }
@@ -197,12 +198,7 @@ impl Filter {
 /// What the Unused lately filter found, and what it can't know.
 pub fn unused_note(rows: &[SkillRow]) -> String {
     let tokens: usize = rows.iter().map(|r| r.startup_tokens).sum();
-    format!(
-        "Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.",
-        if rows.len() == 1 { "this skill" } else { "these skills" },
-        groups::UNUSED_DAYS,
-        round_k(tokens)
-    )
+    t!("Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.", if rows.len() == 1 { "this skill" } else { "these skills" }, groups::UNUSED_DAYS, round_k(tokens))
 }
 
 /// The day a skill was installed: from the lockfile, else when its SKILL.md
@@ -310,9 +306,9 @@ fn welcome(env: &Env, detected: &[Agent]) -> Welcome {
         .map(|a| a.display_name().to_owned())
         .collect();
     let agents = if names.is_empty() {
-        "No supported coding agent found on this computer.".to_owned()
+        t!("No supported coding agent found on this computer.").to_owned()
     } else {
-        format!(
+        t!(
             "Found {} on this computer. Skills you install here work in {}.",
             crate::data::actions::list_names(&names),
             if names.len() == 1 {
@@ -337,13 +333,10 @@ fn welcome(env: &Env, detected: &[Agent]) -> Welcome {
             })
             .collect();
         let supported = Agent::all().filter(|a| a.id() != "universal").count();
-        format!(
-            "SkillsMate supports {supported} coding agents and finds each one by its folder, for example {}. Install an agent, then press Refresh. Agents lists every supported agent and its skills folder.",
-            crate::data::actions::list_names(&examples)
-        )
+        t!("SkillsMate supports {} coding agents and finds each one by its folder, for example {}. Install an agent, then press Refresh. Agents lists every supported agent and its skills folder.", supported, crate::data::actions::list_names(&examples))
     });
     Welcome {
-        text: "Skills teach your coding agents new workflows and know-how. Start with a popular one, or browse skills.sh in Discover.".into(),
+        text: t!("Skills teach your coding agents new workflows and know-how. Start with a popular one, or browse skills.sh in Discover.").into(),
         agents,
         no_agent,
     }
@@ -389,7 +382,7 @@ pub fn library_view(st: &State) -> LibraryView {
         overview.attention.insert(
             0,
             Attention {
-                text: format!(
+                text: t!(
                     "{} available. See Health.",
                     plural(available, "update", "updates")
                 ),
@@ -409,7 +402,7 @@ pub fn library_view(st: &State) -> LibraryView {
         listing: lib.listing.clone(),
         update_all: match crate::data::actions::update_all_keys(st).len() {
             0 => String::new(),
-            n => format!("Update all ({n})"),
+            n => t!("Update all ({})", n),
         },
     }
 }
@@ -533,25 +526,21 @@ fn scan(env: &Env) -> LibraryState {
         Ok(LockState::Outdated { version }) => (
             None,
             Some(Attention {
-                text: format!(
-                    "Your skills lockfile is from an older skills CLI (v{version}), so update history isn't available. SkillsMate leaves it untouched."
-                ),
+                text: t!("Your skills lockfile is from an older skills CLI (v{}), so update history isn't available. SkillsMate leaves it untouched.", version),
                 kind: 1,
             }),
         ),
         Ok(LockState::Newer { version, lock }) => (
             lock,
             Some(Attention {
-                text: format!(
-                    "Your skills lockfile is from a newer skills CLI (v{version}). SkillsMate reads it but won't change it; update SkillsMate to manage it again."
-                ),
+                text: t!("Your skills lockfile is from a newer skills CLI (v{}). SkillsMate reads it but won't change it; update SkillsMate to manage it again.", version),
                 kind: 1,
             }),
         ),
         Err(e) => (
             None,
             Some(Attention {
-                text: format!("Couldn't read the skills lockfile: {e}"),
+                text: t!("Couldn't read the skills lockfile: {}", e),
                 kind: 2,
             }),
         ),
@@ -585,7 +574,7 @@ fn scan(env: &Env) -> LibraryState {
                 .updated_at
                 .as_deref()
                 .and_then(|d| relative_date(d, today))
-                .map(|r| format!(" · updated {r}"))
+                .map(|r| t!(" · updated {}", r))
                 .unwrap_or_default();
             let (claude, codex) = groups::usage_agents(skill);
             SkillRow {
@@ -594,7 +583,7 @@ fn scan(env: &Env) -> LibraryState {
                 description: skill.meta.description.clone(),
                 agents,
                 path: health::pretty_path(skill.primary_path(), env.home()),
-                source: f.source.clone().unwrap_or_else(|| "Local".into()),
+                source: f.source.clone().unwrap_or_else(|| t!("Local").into()),
                 meta: format!("{}{updated}", format_bytes(f.size_bytes)),
                 update: String::new(),
                 managed: f.source.is_some(),
@@ -642,7 +631,7 @@ fn scan(env: &Env) -> LibraryState {
             let global_dir = a
                 .skills_dir(env, &Scope::Global)
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "No global skills directory".into());
+                .unwrap_or_else(|| t!("No global skills directory").into());
             let skills = summary
                 .per_agent
                 .iter()
@@ -671,11 +660,11 @@ fn scan(env: &Env) -> LibraryState {
     });
 
     let mut status = match summary.total {
-        0 => "No global skills found".to_owned(),
-        n => plural(n, "global skill", "global skills"),
+        0 => t!("No global skills found").to_owned(),
+        n => plural(n, t!("global skill"), t!("global skills")),
     };
     if summary.problems > 0 {
-        status.push_str(&format!(" · {} could not be read", summary.problems));
+        status.push_str(&t!(" · {} could not be read", summary.problems));
     }
 
     let mut health = health::check_listed(&report, env.home(), display_name, |agent, skill| {
@@ -707,14 +696,11 @@ fn scan(env: &Env) -> LibraryState {
     }
     health_attention(&mut overview.attention, &health);
     if listing.badge() > 0 {
-        overview.attention.retain(|a| a.text != NO_PROBLEMS);
+        overview.attention.retain(|a| a.text != tr(NO_PROBLEMS));
         overview.attention.insert(
             0,
             Attention {
-                text: format!(
-                    "Claude Code's skill listing is over budget in {}, so it stops seeing some skill descriptions. See Visibility.",
-                    plural(listing.badge(), "place", "places")
-                ),
+                text: t!("Claude Code's skill listing is over budget in {}, so it stops seeing some skill descriptions. See Visibility.", plural(listing.badge(), "place", "places")),
                 kind: 1,
             },
         );
@@ -752,18 +738,18 @@ fn health_attention(attention: &mut Vec<Attention>, health: &HealthReport) {
     if parts.is_empty() {
         return;
     }
-    attention.retain(|a| a.text != NO_PROBLEMS);
+    attention.retain(|a| a.text != tr(NO_PROBLEMS));
     attention.insert(
         0,
         Attention {
-            text: format!("Health found {}.", parts.join(" and ")),
+            text: t!("Health found {}.", parts.join(" and ")),
             kind: if problems > 0 { 2 } else { 1 },
         },
     );
 }
 
 pub fn display_name(id: &str) -> &'static str {
-    Agent::by_id(id).map_or("Unknown agent", Agent::display_name)
+    Agent::by_id(id).map_or(t!("Unknown agent"), Agent::display_name)
 }
 
 /// "used 4×, last 6 weeks ago" or "never used": `groups::usage_note` without
@@ -782,12 +768,12 @@ fn usage_short(usage: &Usage, name: &str, today: i64, claude: bool, codex: bool)
     let used: Vec<_> = seen.into_iter().flatten().filter(|u| u.count > 0).collect();
     let total: u64 = used.iter().map(|u| u.count).sum();
     if total == 0 {
-        return "never used".to_owned();
+        return t!("never used").to_owned();
     }
     let last = used.iter().filter_map(|u| u.last.as_deref()).max();
     match last.and_then(|d| relative_date(d, today)) {
-        Some(when) => format!("used {total}×, last {when}"),
-        None => format!("used {total}×"),
+        Some(when) => t!("used {}×, last {}", total, when),
+        None => t!("used {}×", total),
     }
 }
 
@@ -810,7 +796,7 @@ fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
             names.sort_unstable_by_key(|a| a.to_lowercase());
             let label = match names.len() {
                 0..=3 => names.join(", "),
-                many => format!("{} and {} more", names[..2].join(", "), many - 2),
+                many => t!("{} and {} more", names[..2].join(", "), many - 2),
             };
             Bar {
                 label,
@@ -823,16 +809,16 @@ fn agent_bars(per_agent: &[(skills_core::agents::AgentId, usize)]) -> Vec<Bar> {
 
 fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usize) -> Overview {
     let skills_note = if s.total == 0 {
-        "Nothing installed yet".to_owned()
+        t!("Nothing installed yet").to_owned()
     } else {
-        format!("{} from skills.sh · {} local", s.managed, s.unmanaged)
+        t!("{} from skills.sh · {} local", s.managed, s.unmanaged)
     };
     let updated = s
         .recent
         .first()
         .and_then(|r| Some((relative_date(&r.updated_at, today)?, r.name.clone())));
     let (updated, updated_note) =
-        updated.unwrap_or_else(|| ("—".into(), "No tracked updates".into()));
+        updated.unwrap_or_else(|| ("—".into(), t!("No tracked updates").into()));
 
     let per_agent = agent_bars(&s.per_agent);
     let per_agent_note = plural(s.per_agent.len(), "agent", "agents");
@@ -845,7 +831,7 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usiz
         .map(|c| (c.label.clone(), c.count))
         .collect();
     if s.unmanaged > 0 {
-        sources.push((LOCAL_SOURCE.to_owned(), s.unmanaged));
+        sources.push((tr(LOCAL_SOURCE).to_owned(), s.unmanaged));
         sources.sort_by_key(|s| std::cmp::Reverse(s.1));
     }
     let source_max = sources.first().map_or(1, |(_, n)| *n).max(1);
@@ -859,9 +845,9 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usiz
         })
         .collect();
     let per_source_note = match s.per_source.len() {
-        n if sources.len() > MAX_SOURCE_BARS => format!("top {MAX_SOURCE_BARS} · {n} on skills.sh"),
+        n if sources.len() > MAX_SOURCE_BARS => t!("top {} · {} on skills.sh", MAX_SOURCE_BARS, n),
         0 => String::new(),
-        n => format!("{n} on skills.sh"),
+        n => t!("{} on skills.sh", n),
     };
 
     let recent = s
@@ -878,9 +864,9 @@ fn overview(s: &Summary, today: i64, lock_note: Option<Attention>, startup: usiz
         skills: s.total.to_string(),
         skills_note,
         agents: s.agents_in_use.to_string(),
-        agents_note: format!("of {} detected", s.detected_agents),
-        startup: format!("~{} tokens", round_k(startup)),
-        startup_note: format!(
+        agents_note: t!("of {} detected", s.detected_agents),
+        startup: t!("~{} tokens", round_k(startup)),
+        startup_note: t!(
             "{} · {} on disk",
             plural(s.total, "description", "descriptions"),
             format_bytes(s.disk_bytes)
@@ -901,11 +887,14 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
     let row = |text: String, kind: u8| Attention { text, kind };
     let mut rows: Vec<Attention> = Vec::new();
     if s.detected_agents == 0 {
-        rows.push(row("No coding agents detected on this computer.".into(), 1));
+        rows.push(row(
+            t!("No coding agents detected on this computer.").into(),
+            1,
+        ));
     }
     if s.unlinked > 0 {
         rows.push(row(
-            format!(
+            t!(
                 "{} not visible to any detected agent.",
                 plural(s.unlinked, "skill is", "skills are")
             ),
@@ -914,7 +903,7 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
     }
     if s.problems > 0 {
         rows.push(row(
-            format!(
+            t!(
                 "{} an invalid SKILL.md and can't be loaded.",
                 plural(s.problems, "skill folder has", "skill folders have")
             ),
@@ -925,11 +914,11 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
         rows.push(note);
     }
     if !rows.iter().any(|r| r.kind == 1 || r.kind == 2) {
-        rows.insert(0, row(NO_PROBLEMS.into(), 0));
+        rows.insert(0, row(tr(NO_PROBLEMS).into(), 0));
     }
     if s.unmanaged > 0 {
         rows.push(row(
-            format!(
+            t!(
                 "{} installed outside skills.sh, so updates and audits aren't available for {}.",
                 plural(s.unmanaged, "skill was", "skills were"),
                 if s.unmanaged == 1 { "it" } else { "them" }
@@ -938,7 +927,7 @@ fn attention(s: &Summary, lock_note: Option<Attention>) -> Vec<Attention> {
         ));
     }
     if s.total == 0 {
-        rows.push(row("No skills installed yet.".into(), 3));
+        rows.push(row(t!("No skills installed yet.").into(), 3));
     }
     rows
 }

@@ -93,8 +93,7 @@ fn build(files: &FileMap) -> Result<Preview, String> {
         .get(skill_md::SKILL_FILE)
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
-    let meta =
-        skill_md::parse(&md).map_err(|e| format!("This skill's SKILL.md is invalid: {e}"))?;
+    let meta = skill_md::parse(&md).map_err(|e| t!("This skill's SKILL.md is invalid: {}", e))?;
     let bytes: usize = files.values().map(Vec::len).sum();
     let scripts = script_files(files).len();
     Ok(Preview {
@@ -106,7 +105,7 @@ fn build(files: &FileMap) -> Result<Preview, String> {
         active_tokens: format!("~{}", round_k(estimate_tokens(&meta.body))),
         startup_tokens: format!("~{}", round_k(startup_tokens(&meta))),
         scripts: if scripts == 0 {
-            "None".to_owned()
+            t!("None").to_owned()
         } else {
             plural(scripts, "file", "files")
         },
@@ -126,14 +125,14 @@ fn risk_row(risk: &Risk) -> RiskRow {
             Level::High => 1,
             Level::Review => 4,
         },
-        title: risk.rule.title().to_owned(),
-        detail: format!("{} {}", risk.rule.why(), risk.evidence()),
+        title: crate::i18n::tr(risk.rule.title()).to_owned(),
+        detail: format!("{} {}", crate::i18n::tr(risk.rule.why()), risk.evidence()),
     }
 }
 
 fn file_view(path: &str, bytes: &[u8]) -> FileView {
     let (lines, note) = match std::str::from_utf8(bytes) {
-        Err(_) => (Vec::new(), "Not a text file, so it can't be shown."),
+        Err(_) => (Vec::new(), t!("Not a text file, so it can't be shown.")),
         Ok(text) => {
             let mut lines = text.lines();
             let shown: Vec<String> = lines
@@ -147,7 +146,7 @@ fn file_view(path: &str, bytes: &[u8]) -> FileView {
                     .take(MAX_LINES)
                     .any(|l| l.chars().nth(MAX_LINE_CHARS).is_some());
             let note = if cut {
-                "Too long to show in full. View on skills.sh links to the source."
+                t!("Too long to show in full. View on skills.sh links to the source.")
             } else {
                 ""
             };

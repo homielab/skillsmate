@@ -26,6 +26,8 @@ pub struct Settings {
     pub last_app_update_check: Option<u64>,
     /// The version whose What's New the user has seen. `None` on a new setup.
     pub last_seen_whats_new: Option<String>,
+    /// The app's language (`en`, `vi`). `None` follows the system.
+    pub language: Option<String>,
 }
 
 impl Settings {

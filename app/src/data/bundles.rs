@@ -66,7 +66,7 @@ pub async fn view(state: &AppState) -> Result<BundlesView, String> {
     let env = state.env()?;
     let skills = claude_skills(state);
     blocking(move || {
-        let groups = bundles::load(&env).map_err(|e| format!("Couldn't read your groups: {e}"))?;
+        let groups = bundles::load(&env).map_err(|e| t!("Couldn't read your groups: {}", e))?;
         let rows = groups
             .iter()
             .map(|g| {
@@ -74,12 +74,12 @@ pub async fn view(state: &AppState) -> Result<BundlesView, String> {
                     g.skills.iter().partition(|s| skills.contains(s));
                 let here: Vec<String> = here.iter().map(|s| sanitize_display(s)).collect();
                 let mut note = if here.is_empty() {
-                    "None of its skills is installed for Claude Code".to_owned()
+                    t!("None of its skills is installed for Claude Code").to_owned()
                 } else {
                     list_names(&here)
                 };
                 if !gone.is_empty() && !here.is_empty() {
-                    note.push_str(&format!(" · {} not installed", gone.len()));
+                    note.push_str(&t!(" · {} not installed", gone.len()));
                 }
                 BundleRow {
                     name: g.name.clone(),
@@ -139,9 +139,9 @@ pub async fn save(
 pub async fn prepare_delete(state: &AppState, name: String) -> Result<Confirm, String> {
     Ok(ask(
         state,
-        format!("Delete the group {name}?"),
-        "Only the group goes away, and this can't be undone. Its skills stay installed, on or off as they are now.".to_owned(),
-        "Delete",
+        t!("Delete the group {}?", name),
+        t!("Only the group goes away, and this can't be undone. Its skills stay installed, on or off as they are now.").to_owned(),
+        t!("Delete"),
         true,
         Pending::DeleteGroup(name),
     ))
@@ -170,35 +170,36 @@ pub async fn prepare_switch(
     })
     .await??;
     if changes.is_empty() {
-        return Err(format!(
-            "Nothing to change: every skill of {name} is also in a group that is on here."
+        return Err(t!(
+            "Nothing to change: every skill of {} is also in a group that is on here.",
+            name
         ));
     }
     let names: Vec<String> = changes.iter().map(|(s, _)| sanitize_display(s)).collect();
     let folder = folder_name(&dir);
     let (title, effect, button) = if on {
         (
-            format!("Turn {name} on in {folder}?"),
-            "Claude Code will list these again in this project",
-            "Turn on",
+            t!("Turn {} on in {}?", name, folder),
+            t!("Claude Code will list these again in this project"),
+            t!("Turn on"),
         )
     } else {
         (
-            format!("Turn {name} off in {folder}?"),
-            "Claude Code will hide these from the model and from the / menu in this project only",
-            "Turn off",
+            t!("Turn {} off in {}?", name, folder),
+            t!("Claude Code will hide these from the model and from the / menu in this project only"),
+            t!("Turn off"),
         )
     };
     Ok(ask(
         state,
         title,
-        format!("{effect}: {}. This is saved in {file}, which is backed up first so you can undo. Running sessions pick it up when they restart.", list_names(&names)),
+        t!("{}: {}. This is saved in {}, which is backed up first so you can undo. Running sessions pick it up when they restart.", effect, list_names(&names), file),
         button,
         false,
         Pending::Visibility {
             project: Some(dir),
             changes,
-            label: format!("the group {name}"),
+            label: t!("the group {}", name),
         },
     ))
 }

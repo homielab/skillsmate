@@ -26,7 +26,7 @@ pub struct AgentsPage {
 
 impl AgentsPage {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = search_input("Filter agents", window, cx);
+        let query = search_input(t!("Filter agents"), window, cx);
         Self {
             _subs: vec![observe(&store, cx), on_input_change(&query, cx, |_, _| {})],
             store,
@@ -45,7 +45,7 @@ impl Render for AgentsPage {
         let subtitle = lib
             .as_ref()
             .map(|l| {
-                format!(
+                t!(
                     "{} of {} supported agents detected on this computer",
                     l.detected_agents,
                     l.agents.len()
@@ -58,7 +58,14 @@ impl Render for AgentsPage {
             .flex_col()
             .px(px(PAD))
             .pb(px(PAD))
-            .child(page_header("Agents", subtitle, s.loading, None, vec![], cx));
+            .child(page_header(
+                t!("Agents"),
+                subtitle,
+                s.loading,
+                None,
+                vec![],
+                cx,
+            ));
         let Some(lib) = lib else {
             return page.child(skeleton(5, cx));
         };
@@ -77,8 +84,12 @@ impl Render for AgentsPage {
                 "agents-show",
                 self.show,
                 vec![
-                    (Show::All, "All".into(), Some(lib.agents.len())),
-                    (Show::Detected, "Detected".into(), Some(lib.detected_agents)),
+                    (Show::All, t!("All").into(), Some(lib.agents.len())),
+                    (
+                        Show::Detected,
+                        t!("Detected").into(),
+                        Some(lib.detected_agents),
+                    ),
                 ],
                 on_change,
                 cx,
@@ -101,11 +112,11 @@ impl Render for AgentsPage {
         if shown.is_empty() {
             return page.child(empty_state(
                 Ic::Search,
-                "No matches",
+                t!("No matches"),
                 if self.show == Show::Detected && lib.detected_agents == 0 {
-                    "No coding agents were detected on this computer."
+                    t!("No coding agents were detected on this computer.")
                 } else {
-                    "Try a different filter."
+                    t!("Try a different filter.")
                 },
                 vec![],
                 cx,
@@ -149,7 +160,7 @@ impl Render for AgentsPage {
                                             .child(a.name.clone()),
                                     )
                                     .when(a.universal, |el| {
-                                        el.child(small("reads .agents/skills", cx))
+                                        el.child(small(t!("reads .agents/skills"), cx))
                                     }),
                             )
                             .child(

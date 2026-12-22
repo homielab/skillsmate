@@ -126,7 +126,7 @@ impl TopicsPage {
         } else {
             self.topic
                 .as_ref()
-                .map_or_else(|| "Loading…".to_owned(), |t| t.status.clone())
+                .map_or_else(|| t!("Loading…").to_owned(), |t| t.status.clone())
         };
         let url = format!("https://www.skills.sh/topic/{slug}");
         let page = div()
@@ -140,10 +140,10 @@ impl TopicsPage {
                 subtitle,
                 self.topic.is_none() && self.topic_error.is_empty(),
                 Some(Back {
-                    label: "Topics".into(),
+                    label: t!("Topics").into(),
                     on_click: listen(cx, |this, _, cx| this.open(None, cx)),
                 }),
-                vec![button("open-site", "Open on skills.sh")
+                vec![button("open-site", t!("Open on skills.sh"))
                     .icon(Ic::ExternalLink)
                     .ghost()
                     .on_click(on_store(&self.store, move |s, cx| s.open_url(&url, cx)))
@@ -153,7 +153,7 @@ impl TopicsPage {
         if !self.topic_error.is_empty() {
             return page.child(empty_state(
                 Ic::TriangleAlert,
-                "Couldn't load this topic",
+                t!("Couldn't load this topic"),
                 self.topic_error.clone(),
                 vec![],
                 cx,
@@ -196,15 +196,15 @@ impl Render for TopicsPage {
             .px(px(PAD))
             .pb(px(PAD))
             .child(page_header(
-                "Topics",
+                t!("Topics"),
                 if self.error.is_empty() {
-                    "Curated collections of skills by domain".to_owned()
+                    t!("Curated collections of skills by domain").to_owned()
                 } else {
                     self.error.clone()
                 },
                 self.loading,
                 None,
-                vec![button("reload", "Reload")
+                vec![button("reload", t!("Reload"))
                     .icon(Ic::RotateCw)
                     .disabled(self.loading)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
@@ -217,9 +217,9 @@ impl Render for TopicsPage {
             }
             return page.child(empty_state(
                 Ic::TriangleAlert,
-                "Couldn't load topics",
+                t!("Couldn't load topics"),
                 self.error.clone(),
-                vec![button("retry", "Try again")
+                vec![button("retry", t!("Try again"))
                     .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
@@ -229,8 +229,8 @@ impl Render for TopicsPage {
         if topics.is_empty() {
             return page.child(empty_state(
                 Ic::Tags,
-                "Topics",
-                "Curated collections of skills by domain.",
+                t!("Topics"),
+                t!("Curated collections of skills by domain."),
                 vec![],
                 cx,
             ));

@@ -96,14 +96,14 @@ impl OverviewPage {
         };
         let picks = match &self.starters {
             None if !self.suggest => ask(
-                "See a few popular official skills to start with. This loads a list from skills.sh."
+                t!("See a few popular official skills to start with. This loads a list from skills.sh.")
                     .into(),
-                "Show suggestions",
+                t!("Show suggestions"),
             ),
             None => skeleton(3, cx).into_any_element(),
-            Some(Err(e)) => ask(e.clone(), "Try again"),
+            Some(Err(e)) => ask(e.clone(), t!("Try again")),
             Some(Ok(list)) if list.rows.is_empty() => {
-                muted("No popular skills to suggest right now.", cx).into_any_element()
+                muted(t!("No popular skills to suggest right now."), cx).into_any_element()
             }
             Some(Ok(list)) => list_card(
                 list.rows
@@ -114,26 +114,26 @@ impl OverviewPage {
             )
             .into_any_element(),
         };
-        let mut actions = vec![button("open-discover", "Open Discover")
+        let mut actions = vec![button("open-discover", t!("Open Discover"))
             .icon(Ic::Compass)
             .on_click(on_store(store, |s, cx| s.go(Page::Discover, cx)))
             .into_any_element()];
         if w.no_agent.is_some() {
             actions.push(
-                button("open-agents", "See all agents")
+                button("open-agents", t!("See all agents"))
                     .icon(Ic::Bot)
                     .on_click(on_store(store, |s, cx| s.go(Page::Agents, cx)))
                     .into_any_element(),
             );
         }
         Some(
-            icon_section(Ic::Sparkles, "Welcome to SkillsMate", "", actions, cx)
+            icon_section(Ic::Sparkles, t!("Welcome to SkillsMate"), "", actions, cx)
                 .mb(px(GAP))
                 .child(body(w.text, cx))
                 .child(strong(w.agents))
                 .when_some(w.no_agent, |el, note| el.child(muted(note, cx)))
                 .when(self.suggest, |el| {
-                    el.child(small("Popular official skills", cx))
+                    el.child(small(t!("Popular official skills"), cx))
                 })
                 .child(picks)
                 .into_any_element(),
@@ -153,8 +153,8 @@ impl OverviewPage {
         let s = self.store.read(cx);
         let store = &self.store;
         let header = page_header(
-            "Overview",
-            "Global skills on this computer",
+            t!("Overview"),
+            t!("Global skills on this computer"),
             s.loading,
             None,
             {
@@ -175,7 +175,7 @@ impl OverviewPage {
                     );
                 }
                 actions_row.push(
-                    button("refresh", "Refresh")
+                    button("refresh", t!("Refresh"))
                         .icon(Ic::RefreshCw)
                         .disabled(s.loading)
                         .on_click(on_store(store, |s, cx| s.refresh(cx)))
@@ -198,7 +198,7 @@ impl OverviewPage {
             stat_tile(
                 "t-skills",
                 Ic::Package,
-                "Skills installed",
+                t!("Skills installed"),
                 o.skills.clone(),
                 o.skills_note.clone(),
                 Some(on_store(store, |s, cx| s.go(Page::Installed, cx))),
@@ -208,7 +208,7 @@ impl OverviewPage {
             stat_tile(
                 "t-agents",
                 Ic::Bot,
-                "Agents using skills",
+                t!("Agents using skills"),
                 o.agents.clone(),
                 o.agents_note.clone(),
                 Some(on_store(store, |s, cx| s.go(Page::Agents, cx))),
@@ -218,7 +218,7 @@ impl OverviewPage {
             stat_tile(
                 "t-startup",
                 Ic::Zap,
-                "Loaded at session start",
+                t!("Loaded at session start"),
                 o.startup.clone(),
                 o.startup_note.clone(),
                 Some(on_store(store, |s, cx| s.go(Page::Visibility, cx))),
@@ -228,7 +228,7 @@ impl OverviewPage {
             stat_tile(
                 "t-updated",
                 Ic::Clock,
-                "Last updated",
+                t!("Last updated"),
                 o.updated.clone(),
                 o.updated_note.clone(),
                 None,
@@ -240,9 +240,9 @@ impl OverviewPage {
         let has_audits = s.audits.is_some();
         let attention = icon_section(
             Ic::CircleAlert,
-            "Needs attention",
+            t!("Needs attention"),
             "",
-            vec![button("check-audits", "Check security audits")
+            vec![button("check-audits", t!("Check security audits"))
                 .icon(Ic::ShieldCheck)
                 .busy(s.checking_audits)
                 .on_click(on_store(store, move |s, cx| {
@@ -271,7 +271,7 @@ impl OverviewPage {
         .when(lib.health.badge > 0, |el| {
             el.child(
                 div().flex().child(
-                    button("open-health", "Open Health")
+                    button("open-health", t!("Open Health"))
                         .icon(Ic::HeartPulse)
                         .on_click(on_store(store, |s, cx| s.go(Page::Health, cx))),
                 ),
@@ -280,9 +280,9 @@ impl OverviewPage {
 
         let recent = icon_section(
             Ic::Clock,
-            "Recently updated",
+            t!("Recently updated"),
             "",
-            vec![button("view-installed", "View all installed")
+            vec![button("view-installed", t!("View all installed"))
                 .icon(Ic::Package)
                 .on_click(on_store(store, |s, cx| s.go(Page::Installed, cx)))
                 .into_any_element()],
@@ -290,7 +290,7 @@ impl OverviewPage {
         )
         .child(if o.recent.is_empty() {
             muted(
-                "Skills installed with the skills CLI show their update history here.",
+                t!("Skills installed with the skills CLI show their update history here."),
                 cx,
             )
             .into_any_element()
@@ -321,24 +321,24 @@ impl OverviewPage {
 
         let per_agent = icon_section(
             Ic::Bot,
-            "Skills per agent",
+            t!("Skills per agent"),
             o.per_agent_note.clone(),
             vec![],
             cx,
         )
         .child(bar_list(
             &o.per_agent,
-            "No detected agent can see your skills yet.",
+            t!("No detected agent can see your skills yet."),
             cx,
         ));
         let per_source = icon_section(
             Ic::GitBranch,
-            "Sources",
+            t!("Sources"),
             o.per_source_note.clone(),
             vec![],
             cx,
         )
-        .child(bar_list(&o.per_source, "No skills installed yet.", cx));
+        .child(bar_list(&o.per_source, t!("No skills installed yet."), cx));
 
         if let Some(welcome) = self.welcome(cx) {
             // Nothing is installed, so the charts would be empty.

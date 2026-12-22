@@ -153,11 +153,11 @@ fn compare_side(side: &CompareSide, id: usize, store: &Entity<Store>, cx: &App) 
                 .gap_2()
                 .pt_2()
                 .when(side.claude, |el| {
-                    el.child(visibility("Name only", "name-only", 0))
-                        .child(visibility("Turn off", "off", 1))
+                    el.child(visibility(t!("Name only"), "name-only", 0))
+                        .child(visibility(t!("Turn off"), "off", 1))
                 })
                 .child(
-                    button(("compare-remove", id), "Remove…")
+                    button(("compare-remove", id), t!("Remove…"))
                         .icon(Ic::Trash)
                         .on_click(on_store(store, move |s, cx| {
                             let key = remove.clone();
@@ -217,18 +217,18 @@ impl HealthPage {
         let page = page_scroll("health").track_scroll(&self.scroll);
         let Some(lib) = s.library.clone() else {
             return page
-                .child(page_header("Health", "", true, None, vec![], cx))
+                .child(page_header(t!("Health"), "", true, None, vec![], cx))
                 .child(skeleton(4, cx));
         };
         let h = &lib.health;
         let checking = s.checking_updates;
 
         let header = page_header(
-            "Health",
+            t!("Health"),
             h.summary.clone(),
             s.loading || checking,
             None,
-            vec![button("refresh", "Refresh")
+            vec![button("refresh", t!("Refresh"))
                 .icon(Ic::RefreshCw)
                 .disabled(s.loading)
                 .on_click(on_store(store, |s, cx| s.refresh(cx)))
@@ -240,9 +240,9 @@ impl HealthPage {
             stat_tile(
                 "t-problems",
                 Ic::CircleAlert,
-                "Problems",
+                t!("Problems"),
                 h.problems.to_string(),
-                "Broken or not loading",
+                t!("Broken or not loading"),
                 None,
                 cx,
             )
@@ -250,9 +250,9 @@ impl HealthPage {
             stat_tile(
                 "t-warnings",
                 Ic::TriangleAlert,
-                "Warnings",
+                t!("Warnings"),
                 h.warnings.to_string(),
-                "Working, but not as intended",
+                t!("Working, but not as intended"),
                 None,
                 cx,
             )
@@ -260,9 +260,9 @@ impl HealthPage {
             stat_tile(
                 "t-tips",
                 Ic::Lightbulb,
-                "Tips",
+                t!("Tips"),
                 h.tips.to_string(),
-                "Ways to improve",
+                t!("Ways to improve"),
                 None,
                 cx,
             )
@@ -270,7 +270,7 @@ impl HealthPage {
             stat_tile(
                 "t-startup",
                 Ic::Zap,
-                "Loaded every session",
+                t!("Loaded every session"),
                 h.startup.clone(),
                 h.startup_note.clone(),
                 None,
@@ -281,18 +281,18 @@ impl HealthPage {
 
         let checked = !h.updates_status.is_empty();
         let updates = section(
-            "Updates",
+            t!("Updates"),
             if checking {
-                "Checking…".to_owned()
+                t!("Checking…").to_owned()
             } else {
                 h.updates_status.clone()
             },
             vec![button(
                 "check-updates",
                 if checked {
-                    "Check again"
+                    t!("Check again")
                 } else {
-                    "Check for updates"
+                    t!("Check for updates")
                 },
             ).icon(Ic::RefreshCw)
             .variant(if checked {
@@ -343,14 +343,14 @@ impl HealthPage {
                                     .child(small(meta, cx).ellipsis()),
                             )
                             .child(
-                                button(("what-changed", i), "What changed")
+                                button(("what-changed", i), t!("What changed"))
                                     .ghost()
                                     .on_click(on_store(store, move |s, cx| {
                                         s.open_skill(k1.clone(), cx)
                                     })),
                             )
                             .child(
-                                button(("update", i), if updating { "Checking…" } else { "Update" })
+                                button(("update", i), if updating { t!("Checking…") } else { t!("Update") })
                                     .icon(Ic::CircleArrowUp)
                                     .primary()
                                     .busy(updating)
@@ -370,7 +370,7 @@ impl HealthPage {
             let store = store.clone();
             tick(
                 on,
-                "Check when SkillsMate starts, at most once a day. Sends the names of your skills.sh skills to skills.sh.",
+                t!("Check when SkillsMate starts, at most once a day. Sends the names of your skills.sh skills to skills.sh."),
                 cx,
             )
             .id("auto-check")
@@ -379,10 +379,10 @@ impl HealthPage {
         });
 
         let counts = [
-            (Level::All, "All", h.findings.len()),
-            (Level::Problems, "Problems", h.problems),
-            (Level::Warnings, "Warnings", h.warnings),
-            (Level::Tips, "Tips", h.tips),
+            (Level::All, t!("All"), h.findings.len()),
+            (Level::Problems, t!("Problems"), h.problems),
+            (Level::Warnings, t!("Warnings"), h.warnings),
+            (Level::Tips, t!("Tips"), h.tips),
         ];
         let levels: Vec<_> = counts
             .iter()
@@ -420,17 +420,19 @@ impl HealthPage {
                     let pair = (f.key.clone(), f.other.clone());
                     let open = self.compare.as_ref() == Some(&pair);
                     let this = cx.entity().downgrade();
-                    let toggle =
-                        button(("compare", f.index), if open { "Hide" } else { "Compare" })
-                            .on_click(Rc::new(move |_: &mut Window, cx: &mut App| {
-                                let pair = pair.clone();
-                                this.update(cx, |this, cx| {
-                                    this.compare = (!open).then_some(pair);
-                                    cx.notify();
-                                })
-                                .ok();
-                            }))
-                            .into_any_element();
+                    let toggle = button(
+                        ("compare", f.index),
+                        if open { t!("Hide") } else { t!("Compare") },
+                    )
+                    .on_click(Rc::new(move |_: &mut Window, cx: &mut App| {
+                        let pair = pair.clone();
+                        this.update(cx, |this, cx| {
+                            this.compare = (!open).then_some(pair);
+                            cx.notify();
+                        })
+                        .ok();
+                    }))
+                    .into_any_element();
                     let row = finding_item(f, true, Some(toggle), store, cx);
                     if !open {
                         return row;
@@ -450,7 +452,7 @@ impl HealthPage {
                         .into_any_element()
                 })
                 .collect();
-        let findings_section = icon_section(Ic::HeartPulse, "Findings", "", actions_row, cx)
+        let findings_section = icon_section(Ic::HeartPulse, t!("Findings"), "", actions_row, cx)
             .when(broken > 1, |el| {
                 el.child(
                     div()
@@ -464,10 +466,10 @@ impl HealthPage {
                         .child(
                             div()
                                 .flex_1()
-                                .child(format!("{broken} links point to skills that no longer exist.")),
+                                .child(t!("{} links point to skills that no longer exist.", broken)),
                         )
                         .child(
-                            button("fix-all", format!("Remove all {broken}")).on_click(on_store(
+                            button("fix-all", t!("Remove all {}", broken)).on_click(on_store(
                                 store,
                                 |s, cx| {
                                     s.act(cx, |st| async move {
@@ -480,7 +482,7 @@ impl HealthPage {
             })
             .child(if h.findings.is_empty() {
                 muted(
-                    "Nothing to report. Your skills follow the Agent Skills spec and every agent can see them.",
+                    t!("Nothing to report. Your skills follow the Agent Skills spec and every agent can see them."),
                     cx,
                 )
                 .into_any_element()

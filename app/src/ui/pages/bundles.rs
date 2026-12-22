@@ -88,7 +88,8 @@ impl BundlesPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Web, Mobile, Writing…"));
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("Web, Mobile, Writing…")));
         if let Some(g) = group {
             name.update(cx, |s, cx| s.set_value(g.name.clone(), window, cx));
         }
@@ -139,9 +140,9 @@ impl BundlesPage {
         let p = pal(cx);
         section(
             if form.old.is_some() {
-                "Edit group"
+                t!("Edit group")
             } else {
-                "New group"
+                t!("New group")
             },
             format!("{} picked", form.picked.len()),
             select_buttons(
@@ -200,7 +201,7 @@ impl BundlesPage {
                 .justify_end()
                 .gap_2()
                 .child(
-                    button("group-cancel", "Cancel")
+                    button("group-cancel", t!("Cancel"))
                         .disabled(form.saving)
                         .on_click(listen(cx, |this, _, cx| {
                             this.form = None;
@@ -208,7 +209,7 @@ impl BundlesPage {
                         })),
                 )
                 .child(
-                    button("group-save", "Save")
+                    button("group-save", t!("Save"))
                         .icon(Ic::Check)
                         .primary()
                         .busy(form.saving)
@@ -236,17 +237,18 @@ impl BundlesPage {
                     .child(strong(g.name.clone()).ellipsis())
                     .child(small(g.note.clone(), cx)),
             )
-            .child(button(("group-edit", i), "Edit").small().on_click(listen(
-                cx,
-                move |this, window, cx| {
-                    let Some(view) = this.view.clone() else {
-                        return;
-                    };
-                    this.open_form(view.groups.get(i), window, cx);
-                },
-            )))
             .child(
-                button(("group-delete", i), "Delete…")
+                button(("group-edit", i), t!("Edit"))
+                    .small()
+                    .on_click(listen(cx, move |this, window, cx| {
+                        let Some(view) = this.view.clone() else {
+                            return;
+                        };
+                        this.open_form(view.groups.get(i), window, cx);
+                    })),
+            )
+            .child(
+                button(("group-delete", i), t!("Delete…"))
                     .small()
                     .danger()
                     .on_click(on_store(&self.store, move |s, cx| {
@@ -309,11 +311,11 @@ impl BundlesPage {
         let view = self.view.clone();
         let can_add = self.form.is_none() && view.as_ref().is_some_and(|v| !v.skills.is_empty());
         let header = page_header(
-            "Groups",
+            t!("Groups"),
             view.as_ref().map(|v| v.status.clone()).unwrap_or_default(),
             view.is_none() && self.error.is_empty(),
             None,
-            vec![button("group-new", "New group")
+            vec![button("group-new", t!("New group"))
                 .icon(Ic::Plus)
                 .primary()
                 .disabled(!can_add)
@@ -329,7 +331,7 @@ impl BundlesPage {
         if !self.error.is_empty() {
             return page.child(empty_state(
                 Ic::TriangleAlert,
-                "Can't show your groups",
+                t!("Can't show your groups"),
                 self.error.clone(),
                 vec![],
                 cx,
@@ -343,11 +345,11 @@ impl BundlesPage {
         }
         if view.groups.is_empty() {
             return page.child(empty_state(Ic::Layers,
-                "No groups yet",
+                t!("No groups yet"),
                 if view.skills.is_empty() {
-                    "Groups are for the global skills Claude Code has, and it has none yet."
+                    t!("Groups are for the global skills Claude Code has, and it has none yet.")
                 } else {
-                    "Put skills you use together in a group, such as Web or Writing. Then turn whole groups off in the projects that don't need them, so Claude Code lists only what fits. Other agents aren't affected."
+                    t!("Put skills you use together in a group, such as Web or Writing. Then turn whole groups off in the projects that don't need them, so Claude Code lists only what fits. Other agents aren't affected.")
                 },
                 vec![],
                 cx,
@@ -367,13 +369,13 @@ impl BundlesPage {
             .collect();
         page.child(list_card(groups, cx).mb(px(20.)))
             .child(list_title(
-                "Projects",
-                "Untick a group to hide its skills from Claude Code in that project",
+                t!("Projects"),
+                t!("Untick a group to hide its skills from Claude Code in that project"),
                 cx,
             ))
             .child(if projects.is_empty() {
                 muted(
-                    "No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex.",
+                    t!("No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex."),
                     cx,
                 )
                 .into_any_element()

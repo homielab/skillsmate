@@ -64,7 +64,7 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
         parts.push(format!("{failed} failed"));
     }
     if unknown > 0 {
-        parts.push(format!("{unknown} not audited"));
+        parts.push(t!("{} not audited", unknown));
     }
     if local > 0 {
         parts.push(format!("{local} local"));
@@ -73,23 +73,23 @@ pub async fn check_audits(state: &AppState) -> Result<AuditsView, String> {
     // Surface the result on the Overview too.
     let mut st = state.lock();
     let attention = &mut st.library.overview.attention;
-    attention.retain(|a| !a.text.starts_with("Security audit"));
+    attention.retain(|a| !a.text.starts_with(t!("Security audit")));
     let flagged = warned + failed;
     if flagged > 0 {
         attention.insert(
             0,
             Attention {
-                text: format!(
+                text: t!(
                     "Security audit: {} flagged by skills.sh auditors.",
                     plural(flagged, "skill", "skills")
                 ),
                 kind: if failed > 0 { 2 } else { 1 },
             },
         );
-        attention.retain(|a| a.text != crate::data::library::NO_PROBLEMS);
+        attention.retain(|a| a.text != crate::i18n::tr(crate::data::library::NO_PROBLEMS));
     } else if passed > 0 {
         attention.push(Attention {
-            text: format!(
+            text: t!(
                 "Security audit: {} passed.",
                 plural(passed, "skill", "skills")
             ),
@@ -166,11 +166,11 @@ fn row(t: &AuditTarget, outcome: &Outcome) -> (u8, AuditRow) {
         Outcome::Local => (
             4,
             3,
-            "Local".to_owned(),
-            "Not installed from skills.sh, so there's no public audit.".to_owned(),
+            t!("Local").to_owned(),
+            t!("Not installed from skills.sh, so there's no public audit.").to_owned(),
         ),
-        Outcome::NotAudited => (2, 3, "Not audited yet".to_owned(), String::new()),
-        Outcome::Failed(e) => (2, 3, "Couldn't check".to_owned(), e.clone()),
+        Outcome::NotAudited => (2, 3, t!("Not audited yet").to_owned(), String::new()),
+        Outcome::Failed(e) => (2, 3, t!("Couldn't check").to_owned(), e.clone()),
         Outcome::Audited(audit) => {
             let findings: Vec<String> = audit
                 .findings()
@@ -178,18 +178,18 @@ fn row(t: &AuditTarget, outcome: &Outcome) -> (u8, AuditRow) {
                 .map(|f| format!("{}: {}", f.provider, f.summary))
                 .collect();
             match audit.overall() {
-                AuditStatus::Fail => (0, 2, "Failed".to_owned(), findings.join("\n")),
-                AuditStatus::Warn => (1, 1, "Warning".to_owned(), findings.join("\n")),
+                AuditStatus::Fail => (0, 2, t!("Failed").to_owned(), findings.join("\n")),
+                AuditStatus::Warn => (1, 1, t!("Warning").to_owned(), findings.join("\n")),
                 AuditStatus::Pass => (
                     3,
                     0,
-                    "Passed".to_owned(),
-                    format!(
+                    t!("Passed").to_owned(),
+                    t!(
                         "{}, no issues",
                         plural(audit.entries.len(), "auditor", "auditors")
                     ),
                 ),
-                AuditStatus::Unknown => (2, 3, "Unknown".to_owned(), findings.join("\n")),
+                AuditStatus::Unknown => (2, 3, t!("Unknown").to_owned(), findings.join("\n")),
             }
         }
     };
@@ -197,7 +197,7 @@ fn row(t: &AuditTarget, outcome: &Outcome) -> (u8, AuditRow) {
         rank,
         AuditRow {
             name: t.name.clone(),
-            source: t.source.clone().unwrap_or_else(|| "Local".into()),
+            source: t.source.clone().unwrap_or_else(|| t!("Local").into()),
             kind,
             label,
             detail,

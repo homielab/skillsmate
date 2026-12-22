@@ -10,6 +10,8 @@
 // GPUI macros name their crate `gpui`; it comes through gpui-kit.
 extern crate gpui_kit as gpui;
 
+#[macro_use]
+mod i18n;
 mod data;
 #[cfg(all(target_os = "macos", feature = "app-store"))]
 mod home_access;
@@ -19,7 +21,9 @@ mod ui;
 use skills_core::Env;
 
 fn main() {
-    ui::run(data::state::AppState::new(initial_env()));
+    let env = initial_env();
+    i18n::init(env.as_ref());
+    ui::run(data::state::AppState::new(env));
 }
 
 // ---- Home folder: the user's own, except in the sandboxed App Store build.
@@ -44,7 +48,7 @@ pub(crate) fn access_home() -> String {
 
 #[cfg(not(all(target_os = "macos", feature = "app-store")))]
 pub(crate) fn choose_home() -> Result<Env, String> {
-    system_env().map_err(|e| format!("Couldn't find your home folder: {e}"))
+    system_env().map_err(|e| t!("Couldn't find your home folder: {}", e))
 }
 
 #[cfg(not(any(feature = "app-store", feature = "ms-store")))]
@@ -94,6 +98,6 @@ pub(crate) fn access_home() -> String {
 
 #[cfg(all(target_os = "macos", feature = "app-store"))]
 pub(crate) fn choose_home() -> Result<Env, String> {
-    let expected = home_access::real_home().ok_or("Couldn't find your home folder.")?;
+    let expected = home_access::real_home().ok_or(t!("Couldn't find your home folder."))?;
     home_access::choose(&expected).map(sandbox_env)
 }

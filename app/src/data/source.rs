@@ -56,7 +56,9 @@ pub struct SourceSkill {
 
 fn message(e: Error) -> String {
     match e {
-        Error::Http(_) => "Couldn't reach GitHub. Check your connection and try again.".to_owned(),
+        Error::Http(_) => {
+            t!("Couldn't reach GitHub. Check your connection and try again.").to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -97,12 +99,16 @@ pub async fn look(state: &AppState, input: String) -> Result<SourceList, String>
     };
     if found.is_empty() {
         return Err(if unreadable > 0 {
-            format!(
-                "No skills found in {from}: {} couldn't be read (it needs a name and a description).",
+            t!(
+                "No skills found in {}: {} couldn't be read (it needs a name and a description).",
+                from,
                 plural(unreadable, "SKILL.md file", "SKILL.md files")
             )
         } else {
-            format!("No skills found in {from}. A skill is a folder with a SKILL.md file.")
+            t!(
+                "No skills found in {}. A skill is a folder with a SKILL.md file.",
+                from
+            )
         });
     }
     let skills = {
@@ -118,8 +124,8 @@ pub async fn look(state: &AppState, input: String) -> Result<SourceList, String>
                     path: f.path.clone(),
                     status: match (installed, local) {
                         (false, _) => String::new(),
-                        (true, true) => "Installed".to_owned(),
-                        (true, false) => "Installed, will be replaced".to_owned(),
+                        (true, true) => t!("Installed").to_owned(),
+                        (true, false) => t!("Installed, will be replaced").to_owned(),
                     },
                     blocked: installed && local,
                 }
@@ -128,13 +134,15 @@ pub async fn look(state: &AppState, input: String) -> Result<SourceList, String>
     };
     let mut note = plural(skills.len(), "skill", "skills");
     if unreadable > 0 {
-        note.push_str(&format!(
+        note.push_str(&t!(
             " · {} couldn't be read",
             plural(unreadable, "SKILL.md file", "SKILL.md files")
         ));
     }
     if cut || skills.len() >= MAX_SKILLS {
-        note.push_str(" · the list may be incomplete; narrow it with a folder (owner/repo/folder)");
+        note.push_str(t!(
+            " · the list may be incomplete; narrow it with a folder (owner/repo/folder)"
+        ));
     }
     state.lock().source = Some(looked);
     Ok(SourceList { from, note, skills })
@@ -148,7 +156,7 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
         .lock()
         .source
         .clone()
-        .ok_or("Look for skills first.")?;
+        .ok_or(t!("Look for skills first."))?;
     let chosen = |found: &[Found]| -> Vec<Found> {
         found
             .iter()
@@ -161,9 +169,10 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
         Looked::GitHub { repo, tree, found } => {
             let client = GitHubClient::new().map_err(message)?;
             for f in chosen(&found) {
-                let files = client.download(&repo, &tree, &f).await.map_err(|e| {
-                    format!("Couldn't get {}: {}", f.meta.display_name(), message(e))
-                })?;
+                let files = client
+                    .download(&repo, &tree, &f)
+                    .await
+                    .map_err(|e| t!("Couldn't get {}: {}", f.meta.display_name(), message(e)))?;
                 items.push(FromItem {
                     name: f.meta.name.clone(),
                     origin: Some(tree.origin(&repo, &f.path)),
@@ -180,7 +189,7 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
                     .into_iter()
                     .map(|f| {
                         let files = source::read_local(&dir, &f).map_err(|e| {
-                            format!("Couldn't read {}: {}", f.meta.display_name(), message(e))
+                            t!("Couldn't read {}: {}", f.meta.display_name(), message(e))
                         })?;
                         Ok(FromItem {
                             name: f.meta.name,
@@ -196,14 +205,18 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
         }
     };
     if items.is_empty() {
-        return Err("Choose at least one skill.".to_owned());
+        return Err(t!("Choose at least one skill.").to_owned());
     }
 
     let local = items.iter().all(|i| i.origin.is_none());
-    let mut message =
-        format!(
-        "From {from}. {} saved to ~/.agents/skills, for the agents you choose{}. You can undo it.",
-        if items.len() == 1 { "It is" } else { "They are" },
+    let mut message = t!(
+        "From {}. {} saved to ~/.agents/skills, for the agents you choose{}. You can undo it.",
+        from,
+        if items.len() == 1 {
+            "It is"
+        } else {
+            "They are"
+        },
         if local {
             ", as a local skill (not recorded in the lockfile)"
         } else {
@@ -219,7 +232,7 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
             .collect()
     };
     if !replaced.is_empty() && !local {
-        message.push_str(&format!(
+        message.push_str(&t!(
             "\n\nReplaces your copy of {} (backed up first).",
             replaced.join(", ")
         ));
@@ -231,15 +244,11 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
             .and_then(|b| skills_core::skill_md::parse(&String::from_utf8_lossy(b)).ok());
         let scripts = script_files(&item.files);
         if !scripts.is_empty() {
-            message.push_str(&format!(
-                "\n\n{} includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.",
-                item.name,
-                scripts.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
-            ));
+            message.push_str(&t!("\n\n{} includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.", item.name, scripts.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
         }
         let risks = security::scan(&item.files, meta.as_ref());
         message.push_str(&risk_note(
-            &format!(
+            &t!(
                 "{}: SkillsMate found things worth reading first:",
                 item.name
             ),
@@ -247,15 +256,15 @@ pub async fn prepare(state: &AppState, keys: Vec<String>) -> Result<Confirm, Str
         ));
     }
     let title = match items.as_slice() {
-        [one] => format!("Install {}?", one.name),
-        many => format!("Install {}?", plural(many.len(), "skill", "skills")),
+        [one] => t!("Install {}?", one.name),
+        many => t!("Install {}?", plural(many.len(), "skill", "skills")),
     };
     let agents = agent_choices(&env, &[None]);
     let mut confirm = ask(
         state,
         title,
         message,
-        "Install",
+        t!("Install"),
         false,
         Pending::InstallFrom(items),
     );

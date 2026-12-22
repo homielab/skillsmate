@@ -1,0 +1,2090 @@
+# Vietnamese. Blocks apart by an empty line: the English text exactly as in
+# the code, and under it the Vietnamese. \n is a line break; {} and {0}, {1}
+# are filled in ({0}, {1} when the order changes). Keep the English words
+# Vietnamese developers use every day (app, skill, agent, plugin, project,
+# token, session, file, link, backup) and the names of pages and products.
+# A test (i18n.rs) fails when a text of the app is missing here.
+
+A background task failed: {}
+Một tác vụ nền bị lỗi: {}
+
+Online features are unavailable.
+Các tính năng online hiện không dùng được.
+
+SkillsMate doesn't have access to your home folder yet.
+SkillsMate chưa được cấp quyền vào thư mục home của bạn.
+
+Library
+Thư viện
+
+Explore
+Khám phá
+
+Setup
+Thiết lập
+
+Overview
+Tổng quan
+
+Installed
+Đã cài
+
+Projects
+Projects
+
+Plugins
+Plugins
+
+Visibility
+Hiển thị
+
+Health
+Sức khoẻ
+
+Audits
+Kiểm định
+
+Discover
+Tìm skill
+
+Official
+Chính hãng
+
+Topics
+Chủ đề
+
+Agents
+Agents
+
+Groups
+Nhóm
+
+Backups
+Backups
+
+About
+Giới thiệu
+
+Back
+Quay lại
+
+Preview
+Xem trước
+
+New
+Mới
+
+{} over
+vượt {}
+
+{} flagged
+{} bị gắn cờ
+
+Couldn't check for updates
+Không kiểm tra được bản cập nhật
+
+Copied. Paste it wherever you want to share it.
+Đã copy. Dán vào nơi bạn muốn chia sẻ.
+
+{} copied.
+Đã copy {}.
+
+Version copied.
+Đã copy phiên bản.
+
+Check for updates
+Kiểm tra cập nhật
+
+See whether a newer SkillsMate is out
+Xem đã có SkillsMate mới hơn chưa
+
+Star on GitHub
+Tặng sao trên GitHub
+
+It helps other people find SkillsMate
+Giúp nhiều người biết đến SkillsMate hơn
+
+Rate SkillsMate
+Đánh giá SkillsMate
+
+Write a review on the App Store
+Viết nhận xét trên App Store
+
+Send feedback
+Gửi góp ý
+
+Share with friends
+Chia sẻ với bạn bè
+
+Copies a short note with the link
+Copy một đoạn giới thiệu ngắn kèm link
+
+Donate
+Ủng hộ
+
+Support the work on Ko-fi
+Ủng hộ tác giả trên Ko-fi
+
+More apps from HomieLab
+App khác của HomieLab
+
+On the App Store
+Trên App Store
+
+Homepage
+Trang chủ
+
+SkillsMate: one app to see and manage the skills your coding agents load. {}
+SkillsMate: một app để xem và quản lý các skill mà coding agent của bạn đang dùng. {}
+
+Couldn't save the setting: {}
+Không lưu được thiết lập: {}
+
+Version {}
+Phiên bản {}
+
+Copy version
+Copy phiên bản
+
+What's New
+Có gì mới
+
+All releases
+Tất cả phiên bản
+
+Download
+Tải về
+
+Check for a new version when SkillsMate starts, at most once a day. It asks GitHub for the latest release and sends nothing about you or your skills.
+Kiểm tra phiên bản mới khi mở SkillsMate, nhiều nhất mỗi ngày một lần. App chỉ hỏi GitHub bản mới nhất, không gửi gì về bạn hay skill của bạn.
+
+Same as the system
+Theo hệ thống
+
+Language
+Ngôn ngữ
+
+skill
+skill
+
+  ‹ read this
+  ‹ đọc phần này
+
+ Agents in {} won't have it anymore: {}.
+ Các agent trong {} sẽ không còn dùng được nó: {}.
+
+ It is taken out of {}'s skills-lock.json too.
+ Nó cũng được gỡ khỏi skills-lock.json của {}.
+
+ It will no longer be available to {}.
+ {} sẽ không còn dùng được nó.
+
+ for {}
+ cho {}
+
+ from {}
+ khỏi {}
+
+ in {}
+ trong {}
+
+ {} without a newer version {} left as {}.
+ {0} không có bản mới hơn nên được giữ nguyên.
+
+ · description cut
+ · description bị cắt
+
+ · description likely dropped
+ · description có thể bị bỏ
+
+ · hidden from Claude
+ · ẩn với Claude
+
+ · hidden from Claude by its own SKILL.md, you can still run it yourself
+ · bị chính SKILL.md của nó ẩn với Claude, bạn vẫn tự chạy được
+
+ · name only
+ · chỉ tên
+
+ · the list may be incomplete; narrow it with a folder (owner/repo/folder)
+ · danh sách có thể chưa đủ; thu hẹp bằng một thư mục (owner/repo/folder)
+
+ · updated {}
+ · cập nhật {}
+
+ · {} could not be read
+ · {} không đọc được
+
+ · {} couldn't be read
+ · {} không đọc được
+
+ · {} cut at your limit of {}
+ · {} bị cắt ở giới hạn {} của bạn
+
+ · {} installed
+ · đã cài {}
+
+ · {} not installed
+ · chưa cài {}
+
+, for the agents you choose
+, cho các agent bạn chọn
+
+, {} not listed (Claude Code lists a name once, and {} comes first)
+, {} không được liệt kê (Claude Code chỉ liệt kê mỗi tên một lần, và {} đứng trước)
+
+. Failed: {}
+. Lỗi: {}
+
+. Not included, as they aren't from skills.sh: {}
+. Không gồm các skill không đến từ skills.sh: {}
+
+A link to the skill in ~/.agents/skills is created in {}. You can undo this.
+Một link tới skill trong ~/.agents/skills sẽ được tạo trong {}. Bạn hoàn tác được.
+
+A public repo (vercel-labs/agent-skills), a link to a repo, branch or folder on github.com, or the full path of a folder on this computer
+Một repo public (vercel-labs/agent-skills), link tới repo, branch hay thư mục trên github.com, hoặc đường dẫn đầy đủ của một thư mục trên máy này
+
+Action
+Lệnh
+
+Action · Ctrl R
+Lệnh · Ctrl R
+
+Action · ⌘R
+Lệnh · ⌘R
+
+Add
+Thêm
+
+Add to project…
+Thêm vào project…
+
+Add {} to {}?
+Thêm {} cho {}?
+
+Added {} to {}
+Đã thêm {} cho {}
+
+Adding…
+Đang thêm…
+
+Agents read this to decide when to use the skill
+Agent đọc phần này để quyết định khi nào dùng skill
+
+Agents that get it
+Agent được dùng
+
+Agents using skills
+Agent đang dùng skill
+
+All
+Tất cả
+
+All audits
+Tất cả kiểm định
+
+All up to date
+Tất cả đều mới nhất
+
+Allow Access
+Cho phép truy cập
+
+Allow access to your skills
+Cho phép truy cập skill của bạn
+
+Answer the open question first. "{}" was not started.
+Hãy trả lời câu hỏi đang mở trước. "{}" chưa được chạy.
+
+Asking skills.sh's auditors…
+Đang hỏi các bên kiểm định của skills.sh…
+
+Audits: couldn't check
+Kiểm định: không kiểm tra được
+
+Audits: {}
+Kiểm định: {}
+
+Based on the skills you already use
+Dựa trên các skill bạn đang dùng
+
+Before you install
+Trước khi cài
+
+Broken or not loading
+Hỏng hoặc không load được
+
+Can't preview this skill
+Không xem trước được skill này
+
+Can't show your groups
+Không hiển thị được các nhóm
+
+Cancel
+Huỷ
+
+Changed
+Đã sửa đổi
+
+Check again
+Kiểm tra lại
+
+Check for skill updates
+Kiểm tra cập nhật skill
+
+Check my skills
+Kiểm tra skill của tôi
+
+Check security audits
+Kiểm tra kiểm định bảo mật
+
+Check when SkillsMate starts, at most once a day. Sends the names of your skills.sh skills to skills.sh.
+Kiểm tra khi mở SkillsMate, nhiều nhất mỗi ngày một lần. Gửi tên các skill skills.sh của bạn tới skills.sh.
+
+Check your skills for security issues
+Kiểm tra vấn đề bảo mật của skill
+
+Checking the skill set on skills.sh…
+Đang kiểm tra bộ skill trên skills.sh…
+
+Checking {}…
+Đang kiểm tra {}…
+
+Checking…
+Đang kiểm tra…
+
+Checks your installed skills against skills.sh security audits
+So các skill đã cài với kết quả kiểm định bảo mật của skills.sh
+
+Choose
+Chọn
+
+Choose Home Folder…
+Chọn thư mục home…
+
+Choose at least one skill.
+Chọn ít nhất một skill.
+
+Choose folder…
+Chọn thư mục…
+
+Choose where it goes: globally, for every project, or into one project, where it is recorded in skills-lock.json so everyone working on it gets it.
+Chọn nơi cài: global, cho mọi project, hoặc vào một project, khi đó nó được ghi vào skills-lock.json để ai làm project đó cũng có.
+
+Choose your home folder so SkillsMate can manage your agents' skills.
+Chọn thư mục home để SkillsMate quản lý skill của các agent.
+
+Choose your home folder, {}, not {}.
+Hãy chọn thư mục home của bạn, {}, không phải {}.
+
+Claude Code and Codex didn't use {} in the last {} days. Together: ~{} tokens at every session start. Use by other agents isn't counted.
+Claude Code và Codex không dùng {} trong {} ngày qua. Tổng cộng: ~{} token mỗi lần mở session. Chưa tính lượt dùng của agent khác.
+
+Claude Code has no skills to list
+Claude Code không có skill nào để liệt kê
+
+Claude Code has none of these skills, so there's no listing to change.
+Claude Code không có skill nào trong số này nên không có gì để đổi.
+
+Claude Code never used {}: {}. It will tell the model only their names, which frees room for the descriptions of the skills you do use. You can still run them, and each can be listed in full again. This applies {}, which is backed up first so you can undo.
+Claude Code chưa từng dùng {}: {}. Nó sẽ chỉ báo tên của chúng cho model, nhường chỗ cho description của các skill bạn thật sự dùng. Bạn vẫn chạy được chúng, và có thể cho liệt kê đầy đủ lại. Áp dụng {}, file này được backup trước nên bạn hoàn tác được.
+
+Claude Code plugins can bring their own skills, which load in every session while the plugin is enabled. None are installed.
+Plugin của Claude Code có thể mang theo skill riêng, được load ở mọi session khi plugin đang bật. Chưa có plugin nào được cài.
+
+Claude Code tells the model each skill's name and description at the start of a session, within a fixed budget. Once Claude Code has skills, this page shows whether they all fit.
+Claude Code báo tên và description của từng skill cho model khi mở session, trong một ngân sách cố định. Khi Claude Code có skill, trang này cho biết chúng có vừa hết không.
+
+Claude Code will hide it from the model and from the / menu. The skill's files stay where they are. This applies
+Claude Code sẽ ẩn nó khỏi model và khỏi menu /. File của skill vẫn nằm nguyên chỗ cũ. Áp dụng
+
+Claude Code will hide them from the model and from the / menu. Their files stay where they are, and other agents keep them.
+Claude Code sẽ ẩn chúng khỏi model và khỏi menu /. File của chúng vẫn nguyên chỗ cũ, và các agent khác vẫn dùng được.
+
+Claude Code will hide these from the model and from the / menu in this project only
+Claude Code sẽ ẩn các skill này khỏi model và khỏi menu / chỉ trong project này
+
+Claude Code will list these again in this project
+Claude Code sẽ liệt kê lại các skill này trong project này
+
+Claude Code will tell the model its name and description again
+Claude Code sẽ báo lại tên và description của nó cho model
+
+Claude Code will tell the model only its name, which frees room for other descriptions. You can still run it, and the model can still pick it by name. This applies
+Claude Code sẽ chỉ báo tên của nó cho model, nhường chỗ cho các description khác. Bạn vẫn chạy được nó, và model vẫn chọn được nó theo tên. Áp dụng
+
+Claude Code will tell the model only their names, so they take almost no room. You can still run them. Other agents aren't affected.
+Claude Code sẽ chỉ báo tên của chúng cho model nên gần như không tốn chỗ. Bạn vẫn chạy được chúng. Các agent khác không bị ảnh hưởng.
+
+Claude Code's skill listing fits its budget everywhere · estimated for a 200k-token model, without Claude Code's bundled skills
+Danh sách skill của Claude Code vừa ngân sách ở mọi nơi · ước tính cho model 200k token, chưa tính skill có sẵn của Claude Code
+
+Claude Code's skill listing is over budget in {} of {} · estimated for a 200k-token model, without Claude Code's bundled skills
+Danh sách skill của Claude Code vượt ngân sách ở {} trên {} · ước tính cho model 200k token, chưa tính skill có sẵn của Claude Code
+
+Claude Code's skill listing is over budget in {}, so it stops seeing some skill descriptions. See Visibility.
+Danh sách skill của Claude Code vượt ngân sách ở {}, nên nó không còn thấy description của một số skill. Xem trang Hiển thị.
+
+Clear filter
+Xoá bộ lọc
+
+Clear filters
+Xoá các bộ lọc
+
+Close
+Đóng
+
+Close Window
+Đóng cửa sổ
+
+Code your agent can run
+Code mà agent có thể chạy
+
+Coding agents keep their skills in folders inside your home folder, like ~/.claude/skills and ~/.agents/skills. macOS needs you to choose your home folder once so SkillsMate can read and update them.
+Coding agent để skill trong các thư mục nằm trong thư mục home của bạn, như ~/.claude/skills và ~/.agents/skills. macOS cần bạn chọn thư mục home một lần để SkillsMate đọc và cập nhật được chúng.
+
+Compare
+So sánh
+
+Compares your installed skills with the versions published on skills.sh, file by file. Sends the names of your skills.sh skills to skills.sh.
+So các skill đã cài với bản đăng trên skills.sh, từng file một. Gửi tên các skill skills.sh của bạn tới skills.sh.
+
+Copy
+Copy
+
+Copy install command
+Copy lệnh cài
+
+Copy path
+Copy đường dẫn
+
+Couldn't check
+Không kiểm tra được
+
+Couldn't check {}. Check your connection and try again.
+Không kiểm tra được {}. Hãy xem lại kết nối rồi thử lại.
+
+Couldn't find your home folder.
+Không tìm thấy thư mục home của bạn.
+
+Couldn't find your home folder: {}
+Không tìm thấy thư mục home của bạn: {}
+
+Couldn't finish: {}
+Không hoàn tất được: {}
+
+Couldn't get {}: {}
+Không lấy được {}: {}
+
+Couldn't load official skills
+Không tải được skill chính hãng
+
+Couldn't load the official list.
+Không tải được danh sách chính hãng.
+
+Couldn't load the official list: {}
+Không tải được danh sách chính hãng: {}
+
+Couldn't load this topic
+Không tải được chủ đề này
+
+Couldn't load this topic: {}
+Không tải được chủ đề này: {}
+
+Couldn't load topics
+Không tải được các chủ đề
+
+Couldn't load topics: {}
+Không tải được các chủ đề: {}
+
+Couldn't open SKILL.md: {}
+Không mở được SKILL.md: {}
+
+Couldn't open the file: {}
+Không mở được file: {}
+
+Couldn't reach GitHub. Check your connection and try again.
+Không kết nối được GitHub. Hãy xem lại kết nối rồi thử lại.
+
+Couldn't reach skills.sh
+Không kết nối được skills.sh
+
+Couldn't read the skills lockfile: {}
+Không đọc được lockfile của skill: {}
+
+Couldn't read your groups: {}
+Không đọc được các nhóm: {}
+
+Couldn't read {}: {}
+Không đọc được {}: {}
+
+Couldn't remember access to your home folder: {}
+Không ghi nhớ được quyền vào thư mục home: {}
+
+Couldn't save the file: {}
+Không lưu được file: {}
+
+Couldn't undo: {}
+Không hoàn tác được: {}
+
+Create
+Tạo
+
+Create {}?
+Tạo {}?
+
+Created
+Đã tạo
+
+Create…
+Tạo…
+
+Creating {}…
+Đang tạo {}…
+
+Ctrl K
+Ctrl K
+
+Curated collections of skills by domain
+Các bộ skill chọn lọc theo lĩnh vực
+
+Curated collections of skills by domain.
+Các bộ skill chọn lọc theo lĩnh vực.
+
+Cut
+Cắt
+
+Delete
+Xoá
+
+Delete older than
+Xoá bản cũ hơn
+
+Delete older than {} days…
+Xoá bản cũ hơn {} ngày…
+
+Delete the group {}?
+Xoá nhóm {}?
+
+Delete this backup?
+Xoá backup này?
+
+Delete {}?
+Xoá {}?
+
+Deleted
+Đã xoá
+
+Deleted the backup of {}
+Đã xoá backup của {}
+
+Deleted the group {}
+Đã xoá nhóm {}
+
+Deleted {}
+Đã xoá {}
+
+Delete…
+Xoá…
+
+Deleting…
+Đang xoá…
+
+Description
+Description
+
+Deselect all
+Bỏ chọn tất cả
+
+Details
+Chi tiết
+
+Detected
+Đã phát hiện
+
+Disabled
+Đang tắt
+
+Discover skills
+Tìm skill
+
+Download failed: {}
+Tải về lỗi: {}
+
+Edit
+Sửa
+
+Edit SKILL.md
+Sửa SKILL.md
+
+Edit group
+Sửa nhóm
+
+Edited
+Đã sửa
+
+Every other skill matches its published version.
+Mọi skill còn lại đều khớp với bản đã đăng.
+
+Every session
+Mọi session
+
+Every skill from skills.sh matches its published version.
+Mọi skill từ skills.sh đều khớp với bản đã đăng.
+
+Everything looks good
+Mọi thứ đều ổn
+
+Exported {} to {}
+Đã xuất {} ra {}
+
+Export…
+Xuất…
+
+Failed
+Lỗi
+
+Files
+File
+
+Filter agents
+Lọc agent
+
+Filter by company or skill
+Lọc theo công ty hoặc skill
+
+Filter installed skills
+Lọc skill đã cài
+
+Filter places and skills
+Lọc nơi cài và skill
+
+Filter plugins and skills
+Lọc plugin và skill
+
+Filter projects and skills
+Lọc project và skill
+
+Find skills
+Tìm skill
+
+Find skills on the Discover, Official and Topics pages, or install them with the skills CLI.
+Tìm skill ở các trang Tìm skill, Chính hãng và Chủ đề, hoặc cài bằng skills CLI.
+
+Findings
+Phát hiện
+
+Fixed
+Đã sửa lỗi
+
+Fixing…
+Đang sửa…
+
+For skills that aren't on skills.sh. Nothing is installed until you confirm
+Dành cho skill không có trên skills.sh. Chưa cài gì cho tới khi bạn xác nhận
+
+Found {} on this computer. Skills you install here work in {}.
+Tìm thấy {0} trên máy này. Skill bạn cài ở đây dùng được ở đó.
+
+From skills.sh
+Từ skills.sh
+
+From {}, {}. {}{}{}{}
+Từ {}, {}. {}{}{}{}
+
+From {}. {} saved to ~/.agents/skills, for the agents you choose{}. You can undo it.
+Từ {}. {} được lưu vào ~/.agents/skills, cho các agent bạn chọn{}. Bạn hoàn tác được.
+
+Getting {} from skills.sh…
+Đang lấy {} từ skills.sh…
+
+Getting {}…
+Đang lấy {}…
+
+Global
+Global
+
+Global skills and plugins enabled everywhere
+Skill global và plugin bật ở mọi nơi
+
+Global skills on this computer
+Skill global trên máy này
+
+Global, for every project
+Global, cho mọi project
+
+Go to a page, skill or action…
+Tới trang, skill hoặc lệnh…
+
+Go to…
+Đi tới…
+
+Groups are for the global skills Claude Code has, and it has none yet.
+Nhóm dành cho các skill global của Claude Code, mà hiện nó chưa có skill nào.
+
+Handled before.
+Đã xử lý trước đó.
+
+Health found {}.
+Sức khoẻ phát hiện {}.
+
+Hide
+Ẩn
+
+Hide Others
+Ẩn các app khác
+
+Hide SkillsMate
+Ẩn SkillsMate
+
+Import
+Nhập
+
+Import…
+Nhập…
+
+In full
+Đầy đủ
+
+Install
+Cài
+
+Install command copied.
+Đã copy lệnh cài.
+
+Install from GitHub or a folder
+Cài từ GitHub hoặc một thư mục
+
+Install from…
+Cài từ…
+
+Install {}?
+Cài {}?
+
+Install {}…
+Cài {}…
+
+Installed by hand
+Cài thủ công
+
+Installed, will be replaced
+Đã cài, sẽ bị thay
+
+Installing {}…
+Đang cài {}…
+
+Install…
+Cài…
+
+Instructions
+Hướng dẫn
+
+It goes into {}/.agents/skills and is recorded in its skills-lock.json.
+Nó được đưa vào {}/.agents/skills và ghi vào skills-lock.json của project đó.
+
+It is saved as SKILL.md in the skills folder of the place you choose. Undo removes it.
+Nó được lưu thành SKILL.md trong thư mục skill của nơi bạn chọn. Hoàn tác sẽ gỡ nó.
+
+It is saved as ~/.agents/skills/{}/SKILL.md{}. Undo removes it.
+Nó được lưu thành ~/.agents/skills/{}/SKILL.md{}. Hoàn tác sẽ gỡ nó.
+
+It is saved to ~/.agents/skills, for the agents you choose.
+Nó được lưu vào ~/.agents/skills, cho các agent bạn chọn.
+
+It looks for known patterns, so read the instructions and scripts too.
+Bản quét chỉ tìm các mẫu đã biết, nên hãy đọc cả hướng dẫn và script.
+
+Last updated
+Cập nhật lần cuối
+
+Leave empty to start from a template: When to use, Steps, Examples.
+Để trống để bắt đầu từ mẫu có sẵn: When to use, Steps, Examples.
+
+License
+Giấy phép
+
+Likely dropped, as the least used: {}
+Có thể bị bỏ vì ít dùng nhất: {}
+
+List in full
+Liệt kê đầy đủ
+
+List {} by name only
+Chỉ liệt kê tên của {}
+
+List {} by name only?
+Chỉ liệt kê tên của {}?
+
+List {} in full?
+Liệt kê đầy đủ {}?
+
+Loaded at session start
+Load khi mở session
+
+Loaded by {}
+Được load bởi {}
+
+Loaded every session
+Load ở mọi session
+
+Loading from skills.sh…
+Đang tải từ skills.sh…
+
+Loading…
+Đang tải…
+
+Local
+Local
+
+Local (not from skills.sh)
+Local (không từ skills.sh)
+
+Location
+Vị trí
+
+Look for skills first.
+Hãy tìm skill trước.
+
+Looking at what you have…
+Đang xem bạn có gì…
+
+Lowercase letters, numbers and hyphens
+Chữ thường, số và dấu gạch ngang
+
+Malicious skills have passed audits, so a pass is not a guarantee
+Từng có skill độc hại qua được kiểm định, nên đạt chưa phải là bảo đảm
+
+Minimize
+Thu nhỏ
+
+Name
+Tên
+
+Name only
+Chỉ tên
+
+Needs attention
+Cần chú ý
+
+New group
+Nhóm mới
+
+New skill
+Skill mới
+
+No Claude Code plugins with skills are installed
+Chưa cài plugin Claude Code nào có skill
+
+No agent sees any skills
+Không agent nào thấy skill
+
+No backups are older than {} days.
+Không có backup nào cũ hơn {} ngày.
+
+No backups yet
+Chưa có backup
+
+No coding agents detected on this computer.
+Không phát hiện coding agent nào trên máy này.
+
+No coding agents were detected on this computer.
+Không phát hiện coding agent nào trên máy này.
+
+No coding agents were detected; it will be saved to ~/.agents/skills.
+Không phát hiện coding agent nào; nó sẽ được lưu vào ~/.agents/skills.
+
+No detected agent can see this skill
+Không agent nào đã phát hiện thấy được skill này
+
+No detected agent can see this skill.
+Không agent nào đã phát hiện thấy được skill này.
+
+No detected agent can see your skills yet.
+Chưa agent nào đã phát hiện thấy được skill của bạn.
+
+No enabled Claude Code plugin has skills
+Không plugin Claude Code đang bật nào có skill
+
+No folder was chosen.
+Chưa chọn thư mục nào.
+
+No global skills directory
+Không có thư mục skill global
+
+No global skills found
+Không tìm thấy skill global
+
+No groups yet
+Chưa có nhóm
+
+No instructions.
+Không có hướng dẫn.
+
+No loadable skills
+Không có skill load được
+
+No matches
+Không có kết quả
+
+No plugin skills
+Không có skill của plugin
+
+No popular skills to suggest right now.
+Hiện chưa có skill phổ biến nào để gợi ý.
+
+No problems found by the local checks.
+Các kiểm tra local không thấy vấn đề gì.
+
+No project skills
+Không có skill của project
+
+No project skills in the {} you opened in Claude Code and Codex
+Không có skill của project trong {} bạn đã mở bằng Claude Code và Codex
+
+No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex.
+Không thấy project nào. SkillsMate xem các project bạn đã mở bằng Claude Code và Codex.
+
+No recommendations yet
+Chưa có gợi ý
+
+No skills found in {}. A skill is a folder with a SKILL.md file.
+Không thấy skill nào trong {}. Skill là một thư mục có file SKILL.md.
+
+No skills found in {}: {} couldn't be read (it needs a name and a description).
+Không thấy skill nào trong {}: {} không đọc được (cần có name và description).
+
+No skills from skills.sh are installed globally, so there's nothing to export.
+Chưa cài global skill nào từ skills.sh nên không có gì để xuất.
+
+No skills from skills.sh to check.
+Không có skill nào từ skills.sh để kiểm tra.
+
+No skills installed yet
+Chưa cài skill nào
+
+No skills installed yet.
+Chưa cài skill nào.
+
+No skills match "{}".
+Không skill nào khớp "{}".
+
+No skills to audit
+Không có skill để kiểm định
+
+No supported coding agent found on this computer.
+Không thấy coding agent được hỗ trợ nào trên máy này.
+
+No tracked updates
+Không có cập nhật nào được ghi lại
+
+No use recorded
+Chưa ghi nhận lượt dùng
+
+None
+Không có
+
+None of its skills is installed for Claude Code
+Chưa skill nào của nhóm được cài cho Claude Code
+
+Not a backup action.
+Không phải thao tác với backup.
+
+Not a text file, so it can't be shown.
+Không phải file văn bản nên không hiển thị được.
+
+Not audited yet
+Chưa được kiểm định
+
+Not checked yet
+Chưa kiểm tra
+
+Not installed from skills.sh, so there's no public audit.
+Không cài từ skills.sh nên không có kiểm định công khai.
+
+Not listed: another plugin with this name comes first
+Không được liệt kê: một plugin khác cùng tên đứng trước
+
+Not visible
+Không hiển thị
+
+Not visible to agents
+Agent không thấy
+
+Not visible to any detected agent
+Không agent nào đã phát hiện thấy được
+
+Nothing changed. Failed: {}
+Không có gì thay đổi. Lỗi: {}
+
+Nothing installed yet
+Chưa cài gì
+
+Nothing matches.
+Không có gì khớp.
+
+Nothing to change. Refresh and try again.
+Không có gì để đổi. Hãy Làm mới rồi thử lại.
+
+Nothing to change: every skill of {} is also in a group that is on here.
+Không có gì để đổi: mọi skill của {} đều nằm trong một nhóm đang bật ở đây.
+
+Nothing to fix.
+Không có gì để sửa.
+
+Nothing to install. {}
+Không có gì để cài. {}
+
+Nothing to list
+Không có gì để liệt kê
+
+Nothing to report. Your skills follow the Agent Skills spec and every agent can see them.
+Không có gì đáng báo. Skill của bạn theo đúng chuẩn Agent Skills và agent nào cũng thấy được.
+
+Nothing to update. Check for updates first.
+Không có gì để cập nhật. Hãy kiểm tra cập nhật trước.
+
+Off
+Tắt
+
+Official skills
+Skill chính hãng
+
+On skills.sh: {}
+Trên skills.sh: {}
+
+One project
+Một project
+
+Only skills installed from skills.sh can be added to a project.
+Chỉ skill cài từ skills.sh mới thêm được vào project.
+
+Only skills recorded from GitHub in skills-lock.json can be updated here.
+Ở đây chỉ cập nhật được skill ghi nguồn GitHub trong skills-lock.json.
+
+Only the group goes away, and this can't be undone. Its skills stay installed, on or off as they are now.
+Chỉ nhóm bị xoá, và không hoàn tác được. Các skill của nó vẫn được cài, bật hay tắt như hiện tại.
+
+Open Discover
+Mở trang Tìm skill
+
+Open Health
+Mở trang Sức khoẻ
+
+Open SKILL.md
+Mở SKILL.md
+
+Open folder
+Mở thư mục
+
+Open installed skill
+Mở skill đã cài
+
+Open on skills.sh
+Mở trên skills.sh
+
+Outside a project
+Ngoài project
+
+Over budget
+Vượt ngân sách
+
+Over budget by {}: Claude Code drops the descriptions of at least {}, the ones you invoke least, and can no longer match them to what you ask.{}
+Vượt ngân sách {}: Claude Code bỏ description của ít nhất {}, những skill bạn gọi ít nhất, và không còn khớp được chúng với yêu cầu của bạn.{}
+
+Page
+Trang
+
+Page · {}{}
+Trang · {}{}
+
+Passed
+Đạt
+
+Paste
+Dán
+
+Path copied.
+Đã copy đường dẫn.
+
+Plugin {}
+Plugin {}
+
+Popular official skills
+Skill chính hãng phổ biến
+
+Popular official skills to start with
+Skill chính hãng phổ biến để bắt đầu
+
+Pre-approved tools
+Tool được duyệt sẵn
+
+Problems
+Vấn đề
+
+Put skills you use together in a group, such as Web or Writing. Then turn whole groups off in the projects that don't need them, so Claude Code lists only what fits. Other agents aren't affected.
+Gom các skill hay dùng cùng nhau vào một nhóm, như Web hay Writing. Rồi tắt cả nhóm ở những project không cần, để Claude Code chỉ liệt kê những gì vừa chỗ. Các agent khác không bị ảnh hưởng.
+
+Quit SkillsMate
+Thoát SkillsMate
+
+Recently updated
+Cập nhật gần đây
+
+Recommended for you
+Gợi ý cho bạn
+
+Redo
+Làm lại
+
+Refresh
+Làm mới
+
+Reload
+Tải lại
+
+Remove
+Gỡ
+
+Remove all {}
+Gỡ tất cả {}
+
+Remove broken link?
+Gỡ link hỏng?
+
+Remove link
+Gỡ link
+
+Remove links
+Gỡ các link
+
+Remove {} broken links?
+Gỡ {} link hỏng?
+
+Remove {} from {}?
+Gỡ {} khỏi {}?
+
+Remove {}?
+Gỡ {}?
+
+Remove {}…
+Gỡ {}…
+
+Removed
+Đã gỡ
+
+Removed {} from {}
+Đã gỡ {} khỏi {}
+
+Remove…
+Gỡ…
+
+Removing broken links…
+Đang gỡ link hỏng…
+
+Removing {}…
+Đang gỡ {}…
+
+Removing…
+Đang gỡ…
+
+Requires
+Yêu cầu
+
+Restore
+Khôi phục
+
+Restore {}?
+Khôi phục {}?
+
+Restored
+Đã khôi phục
+
+Restored {}
+Đã khôi phục {}
+
+Restore…
+Khôi phục…
+
+Restoring {}…
+Đang khôi phục {}…
+
+Results
+Kết quả
+
+SKILL.md file
+File SKILL.md
+
+SKILL.md isn't a Markdown file, so it wasn't opened.
+SKILL.md không phải file Markdown nên không được mở.
+
+Save
+Lưu
+
+Saved as SKILL.md in ~/.agents/skills or a project you choose, then linked for your agents
+Lưu thành SKILL.md trong ~/.agents/skills hoặc một project bạn chọn, rồi link cho các agent của bạn
+
+Saved {}
+Đã lưu {}
+
+Saving…
+Đang lưu…
+
+Search failed
+Tìm kiếm lỗi
+
+Search failed: {}
+Tìm kiếm lỗi: {}
+
+Search skills, e.g. "react" or "pdf"
+Tìm skill, ví dụ "react" hoặc "pdf"
+
+Search the skills.sh directory
+Tìm trong thư mục skills.sh
+
+Security audit
+Kiểm định bảo mật
+
+Security audit: {} flagged by skills.sh auditors.
+Kiểm định bảo mật: {} bị các bên kiểm định của skills.sh cảnh báo.
+
+Security audit: {} passed.
+Kiểm định bảo mật: {} đạt.
+
+Security audits
+Kiểm định bảo mật
+
+See a few popular official skills to start with. This loads a list from skills.sh.
+Xem vài skill chính hãng phổ biến để bắt đầu. Việc này tải một danh sách từ skills.sh.
+
+See all agents
+Xem tất cả agent
+
+Select All
+Chọn tất cả
+
+Select all
+Chọn tất cả
+
+Services
+Dịch vụ
+
+Several skills at once
+Nhiều skill cùng lúc
+
+Show All
+Hiện tất cả
+
+Show in Explorer
+Hiện trong Explorer
+
+Show in Finder
+Hiện trong Finder
+
+Show in file manager
+Hiện trong trình quản lý file
+
+Show suggestions
+Xem gợi ý
+
+Size
+Kích thước
+
+Skill · {}
+Skill · {}
+
+Skills inside a project folder, such as .claude/skills or .agents/skills, show up here once you have opened that project in Claude Code or Codex.
+Skill nằm trong thư mục project, như .claude/skills hay .agents/skills, sẽ hiện ở đây sau khi bạn mở project đó bằng Claude Code hoặc Codex.
+
+Skills installed
+Skill đã cài
+
+Skills installed with the skills CLI show their update history here.
+Skill cài bằng skills CLI hiện lịch sử cập nhật ở đây.
+
+Skills per agent
+Skill theo agent
+
+Skills published by the companies that build the technology.
+Skill do chính các công ty làm ra công nghệ đó phát hành.
+
+Skills teach your coding agents new workflows and know-how. Start with a popular one, or browse skills.sh in Discover.
+Skill dạy coding agent của bạn quy trình và kiến thức mới. Bắt đầu với một skill phổ biến, hoặc xem skills.sh ở trang Tìm skill.
+
+SkillsMate backs up a skill before it installs over, updates, removes, edits or fixes it.
+SkillsMate backup skill trước khi cài đè, cập nhật, gỡ, sửa hay sửa lỗi nó.
+
+SkillsMate doesn't know that project.
+SkillsMate không biết project đó.
+
+SkillsMate found things worth reading first:
+SkillsMate thấy vài thứ nên đọc trước:
+
+SkillsMate is free and open source, made by HomieLab
+SkillsMate miễn phí và mã nguồn mở, do HomieLab làm
+
+SkillsMate knows no projects yet. It lists the projects you opened in Claude Code and Codex.
+SkillsMate chưa biết project nào. Nó liệt kê các project bạn đã mở bằng Claude Code và Codex.
+
+SkillsMate only changes skill folders, and backs up before every change.
+SkillsMate chỉ thay đổi thư mục skill, và backup trước mỗi thay đổi.
+
+SkillsMate only opens skills.sh and its own release pages.
+SkillsMate chỉ mở skills.sh và trang phát hành của chính nó.
+
+SkillsMate supports {} coding agents and finds each one by its folder, for example {}. Install an agent, then press Refresh. Agents lists every supported agent and its skills folder.
+SkillsMate hỗ trợ {} coding agent và tìm từng agent qua thư mục của nó, ví dụ {}. Hãy cài một agent rồi bấm Làm mới. Trang Agents liệt kê mọi agent được hỗ trợ và thư mục skill của nó.
+
+SkillsMate {}
+SkillsMate {}
+
+Sources
+Nguồn
+
+Synced from claude.ai
+Đồng bộ từ claude.ai
+
+That backup is gone.
+Backup đó không còn nữa.
+
+That file is too large to be a skill set.
+File đó quá lớn, không thể là một bộ skill.
+
+That file isn't a skill set exported by SkillsMate (choose the .json file, not the script).
+File đó không phải bộ skill do SkillsMate xuất ra (hãy chọn file .json, không phải script).
+
+That finding is gone. Refresh and try again.
+Phát hiện đó không còn nữa. Hãy Làm mới rồi thử lại.
+
+That folder can't be used.
+Không dùng được thư mục đó.
+
+That list can't be changed.
+Không đổi được danh sách đó.
+
+That skill is no longer in the project.
+Skill đó không còn trong project.
+
+That skill is no longer installed.
+Skill đó không còn được cài.
+
+That skill set is empty.
+Bộ skill đó trống.
+
+The backup of {} from {} is deleted for good. This can't be undone.
+Backup của {} từ {} sẽ bị xoá hẳn. Không hoàn tác được.
+
+The folder picker must run on the main thread.
+Hộp chọn thư mục phải chạy trên main thread.
+
+The local scan found nothing
+Bản quét local không thấy gì
+
+The project's skills-lock.json can't be read: {}
+Không đọc được skills-lock.json của project: {}
+
+There are no broken links to remove.
+Không có link hỏng nào để gỡ.
+
+There's nothing to confirm.
+Không có gì để xác nhận.
+
+There's nothing to undo.
+Không có gì để hoàn tác.
+
+These links point to skills that no longer exist:\n{}{}\n\nThey'll be removed together; one Undo puts them all back.
+Các link này trỏ tới skill không còn tồn tại:\n{}{}\n\nChúng sẽ được gỡ cùng lúc; một lần Hoàn tác đưa tất cả trở lại.
+
+This kind of change can only be undone right after it.
+Loại thay đổi này chỉ hoàn tác được ngay sau khi làm.
+
+This project
+Project này
+
+This skill has no SKILL.md to open.
+Skill này không có SKILL.md để mở.
+
+This skill's SKILL.md is invalid: {}
+SKILL.md của skill này không hợp lệ: {}
+
+This version adds something your copy doesn't have. Read it first:
+Bản này thêm thứ mà bản của bạn chưa có. Hãy đọc trước:
+
+Those skills are no longer installed.
+Các skill đó không còn được cài.
+
+Tips
+Gợi ý
+
+Tokens, loaded on use
+Token, load khi dùng
+
+Tokens, name and description
+Token, tên và description
+
+Too long to show in full. View on skills.sh links to the source.
+Quá dài để hiện đầy đủ. Mở trên skills.sh dẫn tới nguồn.
+
+Try a different filter.
+Hãy thử bộ lọc khác.
+
+Try again
+Thử lại
+
+Turn off
+Tắt
+
+Turn on
+Bật
+
+Turn {} off in {}?
+Tắt {} ở {}?
+
+Turn {} off?
+Tắt {}?
+
+Turn {} on in {}?
+Bật {} ở {}?
+
+Unchecked
+Chưa kiểm tra
+
+Undo
+Hoàn tác
+
+Undoing…
+Đang hoàn tác…
+
+Undone
+Đã hoàn tác
+
+Unknown
+Không rõ
+
+Unknown agent
+Agent không rõ
+
+Unknown agent.
+Agent không rõ.
+
+Unknown choice.
+Lựa chọn không rõ.
+
+Untick a group to hide its skills from Claude Code in that project
+Bỏ chọn một nhóm để ẩn skill của nó với Claude Code ở project đó
+
+Unused lately
+Gần đây không dùng
+
+Up to date
+Mới nhất
+
+Update
+Cập nhật
+
+Update all ({})
+Cập nhật tất cả ({})
+
+Update available
+Có bản cập nhật
+
+Update checks aren't set up for this build.
+Bản build này chưa thiết lập kiểm tra cập nhật.
+
+Update {}
+Cập nhật {}
+
+Update {}?
+Cập nhật {}?
+
+Updated
+Đã cập nhật
+
+Updated {}
+Đã cập nhật {}
+
+Updates
+Cập nhật
+
+Updating {}…
+Đang cập nhật {}…
+
+Use main copy
+Dùng bản chính
+
+Use the main copy?
+Dùng bản chính?
+
+Used by
+Được dùng bởi
+
+Version
+Phiên bản
+
+Version {} is available
+Đã có phiên bản {}
+
+View
+Xem
+
+View all installed
+Xem tất cả skill đã cài
+
+View on skills.sh
+Mở trên skills.sh
+
+Visibility changed
+Đã đổi hiển thị
+
+Warning
+Cảnh báo
+
+Warnings
+Cảnh báo
+
+Ways to improve
+Cách cải thiện
+
+Web, Mobile, Writing…
+Web, Mobile, Writing…
+
+Welcome to SkillsMate
+Chào mừng đến với SkillsMate
+
+What changed
+Thay đổi gì
+
+What it does. Use when …
+Nó làm gì. Use when …
+
+When active
+Khi đang bật
+
+Window
+Cửa sổ
+
+Working, but not as intended
+Chạy được, nhưng không như ý
+
+You're on the latest version
+Bạn đang dùng phiên bản mới nhất
+
+Your current version is backed up when you save
+Bản hiện tại của bạn được backup khi bạn lưu
+
+Your home folder is {}
+Thư mục home của bạn là {}
+
+Your skills changed since this check. Check again to compare them.
+Skill của bạn đã đổi sau lần kiểm tra này. Hãy kiểm tra lại để so sánh.
+
+Your skills lockfile is from a newer skills CLI (v{}). SkillsMate reads it but won't change it; update SkillsMate to manage it again.
+Lockfile skill của bạn đến từ skills CLI mới hơn (v{}). SkillsMate đọc được nhưng sẽ không sửa nó; hãy cập nhật SkillsMate để quản lý lại.
+
+Your skills lockfile is from an older skills CLI (v{}), so update history isn't available. SkillsMate leaves it untouched.
+Lockfile skill của bạn đến từ skills CLI cũ hơn (v{}) nên không có lịch sử cập nhật. SkillsMate giữ nguyên nó.
+
+Zoom
+Thu phóng
+
+\n\nAlready installed, left as {}: {}.
+\n\nĐã cài, được giữ nguyên: {1}.
+
+\n\nCan't be installed: {}.
+\n\nKhông cài được: {}.
+
+\n\nIt includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.
+\n\nNó có code mà agent của bạn có thể chạy ({}). Hãy xem kỹ trước khi tin một skill từ người bạn không biết.
+
+\n\nReplaces the installed {}; the current copy goes to Backups.
+\n\nThay {} đã cài; bản hiện tại được chuyển vào Backups.
+
+\n\nReplaces your copy of {} (backed up first).
+\n\nThay bản {} của bạn (được backup trước).
+
+\n\nThe new version of {} adds something worth reading first. Open each skill to see what.
+\n\nBản mới của {} thêm thứ nên đọc trước. Mở từng skill để xem.
+
+\n\nYour changes to {} aren't on skills.sh. They'll be replaced, but kept in the backup.
+\n\nThay đổi của bạn ở {} không có trên skills.sh. Chúng sẽ bị thay, nhưng được giữ trong backup.
+
+\n\nYour copy has changes that aren't on skills.sh. They'll be replaced, but kept in a backup you can restore.
+\n\nBản của bạn có thay đổi không có trên skills.sh. Chúng sẽ bị thay, nhưng được giữ trong một backup bạn khôi phục được.
+
+\n\n{} includes code your agent can run ({}). Review it before trusting a skill from someone you don't know.
+\n\n{} có code mà agent của bạn có thể chạy ({}). Hãy xem kỹ trước khi tin một skill từ người bạn không biết.
+
+\n\n{} is already installed {}. Installing it there replaces that copy, which goes to Backups.
+\n\n{} đã được cài {}. Cài vào đó sẽ thay bản ấy, và bản ấy được chuyển vào Backups.
+
+\nand {} more
+\nvà {} cái nữa
+
+agent
+agent
+
+another plugin
+plugin khác
+
+auditor
+bên kiểm định
+
+backup
+backup
+
+changed since the check
+đã đổi sau lần kiểm tra
+
+description
+description
+
+description is
+description
+
+enabled Claude Code plugin
+plugin Claude Code đang bật
+
+file
+file
+
+for skills.sh
+cho skills.sh
+
+global skill
+global skill
+
+global skills
+global skill
+
+group
+nhóm
+
+has its own copy
+có bản riêng
+
+how Claude Code lists {}
+cách Claude Code liệt kê {}
+
+in every project. This is saved in {}
+ở mọi project. Lưu trong {}
+
+in this project only. This is saved in {}
+chỉ ở project này. Lưu trong {}
+
+link points
+link trỏ
+
+linked to the main copy
+link tới bản chính
+
+macOS didn't grant access to that folder.
+macOS không cấp quyền vào thư mục đó.
+
+never used
+chưa từng dùng
+
+never used by {}
+{} chưa từng dùng
+
+no data folder
+không có thư mục dữ liệu
+
+no longer installed
+không còn được cài
+
+not listed
+không được liệt kê
+
+not loaded while the plugin is disabled
+không load khi plugin đang tắt
+
+of {} detected
+trên {} đã phát hiện
+
+owner/repo, a github.com link, or a folder
+owner/repo, link github.com, hoặc một thư mục
+
+place
+nơi
+
+problem
+vấn đề
+
+project
+project
+
+reads .agents/skills
+đọc .agents/skills
+
+reads the main copy
+đọc bản chính
+
+reads the shared skills folder
+đọc thư mục skill dùng chung
+
+repo
+repo
+
+result
+kết quả
+
+skill folder has
+thư mục skill có
+
+skill is
+skill
+
+skill was
+skill
+
+skills.sh has no downloadable copy of {}. Use View to install it another way.
+skills.sh không có bản tải về của {}. Dùng Xem để cài theo cách khác.
+
+skills.sh has no newer version of that skill. Check for updates first.
+skills.sh không có bản mới hơn của skill đó. Hãy kiểm tra cập nhật trước.
+
+skills.sh has no newer version of these skills. Check for updates first.
+skills.sh không có bản mới hơn của các skill này. Hãy kiểm tra cập nhật trước.
+
+skills.sh has no published copy of your skills to compare with.
+skills.sh không có bản đã đăng của các skill của bạn để so sánh.
+
+skills.sh has no published copy of {}.
+skills.sh không có bản đã đăng của {}.
+
+skills.sh partners (Gen Agent Trust Hub, Socket, Snyk and others) audit published skills. Checking sends the names and sources of your installed skills to skills.sh.
+Các đối tác của skills.sh (Gen Agent Trust Hub, Socket, Snyk và các bên khác) kiểm định skill đã đăng. Việc kiểm tra gửi tên và nguồn các skill đã cài của bạn tới skills.sh.
+
+the group {}
+nhóm {}
+
+the one from {}
+bản từ {}
+
+time
+lần
+
+tip
+gợi ý
+
+top {} · {} on skills.sh
+top {} · {} trên skills.sh
+
+unused skill
+skill không dùng
+
+update
+bản cập nhật
+
+used {}{}
+dùng {}{}
+
+used {}{}, last {}
+dùng {}{}, gần nhất {}
+
+used {}×
+dùng {} lần
+
+used {}×, last {}
+dùng {} lần, gần nhất {}
+
+version {}
+phiên bản {}
+
+warning
+cảnh báo
+
+{} (not on skills.sh)
+{} (không có trên skills.sh)
+
+{} already matches its published version.
+{} đã khớp với bản đã đăng.
+
+{} an invalid SKILL.md and can't be loaded.
+{} SKILL.md không hợp lệ nên không load được.
+
+{} and {}
+{} và {}
+
+{} and {} more
+{} và {} cái nữa
+
+{} available. See Health.
+Có {}. Xem trang Sức khoẻ.
+
+{} can't be loaded: {}
+{} không load được: {}
+
+{} changed while it was checked. Try again.
+{} đã đổi trong lúc kiểm tra. Hãy thử lại.
+
+{} couldn't be checked. Check your connection and try again.
+Không kiểm tra được {}. Hãy xem lại kết nối rồi thử lại.
+
+{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.
+Không kiểm tra được {}: nó có quá nhiều file, quá lớn hoặc không đọc được. Hãy xem qua thư mục của nó trước khi tin.
+
+{} cut at {}, so put the main use first: {}
+{} bị cắt ở {}, nên hãy viết công dụng chính lên đầu: {}
+
+{} didn't come from skills.sh, so there is no published version to update to.
+{} không đến từ skills.sh nên không có bản đã đăng để cập nhật.
+
+{} differ from skills.sh
+{} khác với skills.sh
+
+{} edited locally
+{} đã sửa trên máy
+
+{} from skills.sh · {} local
+{} từ skills.sh · {} local
+
+{} from skills.sh, for the agents they had where this computer has them. One Undo removes them all.
+{} từ skills.sh, cho các agent chúng từng có mà máy này cũng có. Một lần Hoàn tác gỡ tất cả.
+
+{} from skills.sh. Each is backed up first, and one Undo restores them all.
+{} từ skills.sh. Mỗi skill được backup trước, và một lần Hoàn tác khôi phục tất cả.
+
+{} from {} companies that build the technology
+{} từ {} công ty làm ra công nghệ đó
+
+{} from {} · {}
+{} từ {} · {}
+
+{} goes back to how it was before it was {} ({}). What is there now is backed up first, so you can undo this.
+{} trở về như trước lần thay đổi này: {} ({}). Bản đang có được backup trước nên bạn hoàn tác được.
+
+{} in every project
+{} ở mọi project
+
+{} in {} of {}
+{} ở {} trên {}
+
+{} installed outside skills.sh, so updates and audits aren't available for {}.
+{0} được cài ngoài skills.sh nên không có cập nhật và kiểm định.
+
+{} is already the same as on skills.sh.
+{} đã giống hệt trên skills.sh.
+
+{} is moved to a backup, not deleted, so you can undo this.{}
+{} được chuyển vào backup, không bị xoá, nên bạn hoàn tác được.{}
+
+{} is moved to a backup, not deleted, so you can undo this.{}{}
+{} được chuyển vào backup, không bị xoá, nên bạn hoàn tác được.{}{}
+
+{} links point to skills that no longer exist.
+{} link trỏ tới skill không còn tồn tại.
+
+{} listed · {} of {}
+{} được liệt kê · {} trên {}
+
+{} not audited
+{} chưa được kiểm định
+
+{} not checked
+{} chưa kiểm tra
+
+{} not on skills.sh
+{} không có trên skills.sh
+
+{} not visible to any detected agent.
+{} không agent nào đã phát hiện thấy được.
+
+{} of {} supported agents detected on this computer
+Phát hiện {} trên {} agent được hỗ trợ trên máy này
+
+{} older than {} days {} deleted for good, freeing {}. This can't be undone.
+{0} cũ hơn {1} ngày sẽ bị xoá hẳn, giải phóng {3}. Không hoàn tác được.
+
+{} on skills.sh
+{} trên skills.sh
+
+{} points to a skill that no longer exists. It will be removed; you can undo this.
+{} trỏ tới một skill không còn tồn tại. Nó sẽ được gỡ; bạn hoàn tác được.
+
+{} to a skill that no longer exists
+{} tới một skill không còn tồn tại
+
+{} up to date
+{} mới nhất
+
+{} will be replaced with a link to the main copy, so this agent always uses the same version as the others. The old copy is kept in a backup you can restore.
+{} sẽ được thay bằng link tới bản chính, để agent này luôn dùng cùng phiên bản với các agent khác. Bản cũ được giữ trong một backup bạn khôi phục được.
+
+{} will no longer load it. Its link or copy there is moved to a backup, so you can undo this. The skill stays installed for your other agents.
+{} sẽ không còn load nó. Link hoặc bản copy ở đó được chuyển vào backup nên bạn hoàn tác được. Skill vẫn được cài cho các agent khác của bạn.
+
+{} {} moved to a backup, not deleted, and one Undo restores them all. Agents won't have them anymore.
+{0} được chuyển vào backup, không bị xoá, và một lần Hoàn tác khôi phục tất cả. Các agent sẽ không còn chúng nữa.
+
+{} {}, which is backed up first so you can undo. Running sessions pick it up when they restart.
+{} {}, file này được backup trước nên bạn hoàn tác được. Session đang chạy sẽ nhận thay đổi khi khởi động lại.
+
+{} · +{} more
+{} · +{} nữa
+
+{} · not loaded while the plugin is disabled
+{} · không load khi plugin đang tắt
+
+{} · {} in every project
+{} · {} ở mọi project
+
+{} · {} in this project
+{} · {} ở project này
+
+{} · {} in {}
+{} · {} ở {}
+
+{} · {} on disk
+{} · {} trên ổ đĩa
+
+{} · {} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back.
+{} · {} · đến từ tài khoản claude.ai của bạn. Muốn gỡ, hãy gỡ trên claude.ai: thư mục xoá ở đây có thể được đồng bộ lại.
+
+{}'s folder also holds files that aren't part of the skill (such as a .git or __pycache__ folder), too many or too large to check. Look through them before you trust it.
+Thư mục của {} còn chứa file không thuộc skill (như thư mục .git hay __pycache__), quá nhiều hoặc quá lớn để kiểm tra. Hãy xem qua chúng trước khi tin.
+
+{}, no issues
+{}, không có vấn đề
+
+{}. {} This applies {}, which is backed up first so you can undo. Running sessions pick it up when they restart.
+{}. {} Áp dụng {}, file này được backup trước nên bạn hoàn tác được. Session đang chạy sẽ nhận thay đổi khi khởi động lại.
+
+{}: SkillsMate found things worth reading first:
+{}: SkillsMate thấy vài thứ nên đọc trước:
+
+{}: {}. This is saved in {}, which is backed up first so you can undo. Running sessions pick it up when they restart.
+{}: {}. Lưu trong {}, file này được backup trước nên bạn hoàn tác được. Session đang chạy sẽ nhận thay đổi khi khởi động lại.
+
+{}Your current version is backed up first, so you can undo.{}{}{}
+{}Bản hiện tại của bạn được backup trước nên bạn hoàn tác được.{}{}{}
+
+{}{} · install counts are reported to skills.sh and not verified
+{}{} · số lượt cài do skills.sh nhận báo cáo, chưa được xác minh
+
+~{} tokens
+~{} token
+
+~{} tokens at every session start
+~{} token mỗi lần mở session
+
+~{} tokens at every session start · ~{} when used
+~{} token mỗi lần mở session · ~{} khi dùng
+
+# skills-core
+
+Edited locally
+Đã sửa trên máy
+
+Edited locally and updated
+Đã sửa trên máy và có bản mới
+
+Differs from skills.sh
+Khác với skills.sh
+
+Fail
+Không đạt
+
+Contains hidden text
+Có chữ ẩn
+
+Downloads code and runs it
+Tải code về và chạy
+
+Runs an encoded command
+Chạy một lệnh đã mã hoá
+
+Unpacks hidden code and runs it
+Giải nén code ẩn và chạy
+
+Tells the agent to run something as soon as it's installed
+Bảo agent chạy thứ gì đó ngay khi vừa cài
+
+Sends data to a drop-off service
+Gửi dữ liệu tới một dịch vụ nhận hộ
+
+Tells the agent to keep something from you
+Bảo agent giấu bạn điều gì đó
+
+Brings its own node_modules folder
+Mang theo thư mục node_modules riêng
+
+Touches saved credentials
+Đụng tới thông tin đăng nhập đã lưu
+
+Has a destructive command
+Có lệnh phá huỷ dữ liệu
+
+Turns off the agent's permission checks
+Tắt việc hỏi quyền của agent
+
+Pre-approves every shell command
+Duyệt sẵn mọi lệnh shell
+
+Invisible characters can carry instructions the agent reads and you don't see.
+Ký tự vô hình có thể mang chỉ dẫn mà agent đọc được còn bạn thì không thấy.
+
+Whatever that address serves, now or later, runs on your computer with your permissions.
+Bất cứ thứ gì địa chỉ đó trả về, bây giờ hay sau này, đều chạy trên máy bạn với quyền của bạn.
+
+Encoding a command hides what it does from anyone reviewing the skill.
+Mã hoá một lệnh là giấu việc nó làm với người xem lại skill.
+
+Code that is compressed or encoded until it runs can't be reviewed. Malicious skills on skills.sh hid a password stealer this way.
+Code bị nén hoặc mã hoá cho tới lúc chạy thì không ai xem lại được. Skill độc hại trên skills.sh từng giấu trình trộm mật khẩu theo cách này.
+
+A skill should wait until you ask for it. Running a script right away leaves you no time to read it.
+Skill nên chờ tới khi bạn gọi. Chạy script ngay lập tức khiến bạn không kịp đọc nó.
+
+Webhooks and paste sites are the usual way to carry files and secrets off a computer.
+Webhook và trang paste là cách quen thuộc để đưa file và bí mật ra khỏi máy.
+
+A skill has no good reason to ask the agent to act behind your back or to drop its other instructions.
+Skill không có lý do chính đáng nào để bảo agent làm sau lưng bạn hay bỏ các chỉ dẫn khác.
+
+Few people look inside it, so it's a good place to hide code. Skills rarely need one.
+Ít ai mở nó ra xem nên đó là chỗ tốt để giấu code. Skill hiếm khi cần đến nó.
+
+SSH keys, cloud credentials and keychains open everything else you have.
+SSH key, thông tin đăng nhập cloud và keychain mở ra mọi thứ khác bạn có.
+
+Run in the wrong place, this erases data that can't be brought back.
+Chạy nhầm chỗ, lệnh này xoá dữ liệu không lấy lại được.
+
+Those checks are what lets you stop an agent before it does something you didn't ask for.
+Chính việc hỏi quyền đó giúp bạn chặn agent trước khi nó làm điều bạn không yêu cầu.
+
+The agent can then run any command for this skill without asking you first.
+Khi đó agent chạy được mọi lệnh cho skill này mà không hỏi bạn trước.
+
+Broken link
+Link hỏng
+
+Couldn't be checked
+Không kiểm tra được
+
+Not visible to any agent
+Không agent nào thấy
+
+Name doesn't follow the Agent Skills spec
+Tên không theo chuẩn Agent Skills
+
+Name doesn't match its folder
+Tên không khớp với thư mục
+
+Description is too long
+Description quá dài
+
+Description is very short
+Description quá ngắn
+
+Description doesn't say when to use it
+Description không nói khi nào nên dùng
+
+Large SKILL.md
+SKILL.md lớn
+
+Includes code the agent can run
+Có code mà agent có thể chạy
+
+Their descriptions are very similar, so agents may pick the wrong one. Compare them to keep the one you prefer, or make each description more specific.
+Description của chúng rất giống nhau nên agent có thể chọn nhầm. Hãy so sánh để giữ cái bạn thích hơn, hoặc viết từng description cụ thể hơn.

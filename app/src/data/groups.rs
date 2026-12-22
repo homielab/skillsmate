@@ -180,7 +180,7 @@ pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bo
         .collect();
     if used.is_empty() {
         let who: Vec<&str> = agents.iter().map(|(who, _)| *who).collect();
-        return format!("never used by {}", who.join(" or "));
+        return t!("never used by {}", who.join(" or "));
     }
     let total: u64 = used.iter().map(|(_, u)| u.count).sum();
     let times = plural(
@@ -201,8 +201,8 @@ pub fn usage_note(usage: &Usage, name: &str, today: i64, claude: bool, codex: bo
     };
     let last = used.iter().filter_map(|(_, u)| u.last.as_deref()).max();
     match last.and_then(|d| relative_date(d, today)) {
-        Some(when) => format!("used {times}{split}, last {when}"),
-        None => format!("used {times}{split}"),
+        Some(when) => t!("used {}{}, last {}", times, split, when),
+        None => t!("used {}{}", times, split),
     }
 }
 
@@ -257,18 +257,12 @@ pub fn unused_lately(
 fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
     // Not checked isn't clean.
     let Ok(files) = read_skill_files(dir) else {
-        return vec![format!(
-            "{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.",
-            meta.display_name()
-        )];
+        return vec![t!("{} couldn't be checked: it has too many files, is too large or can't be read. Look through its folder before you trust it.", meta.display_name())];
     };
     let mut lines = Vec::new();
     // Too much beside the skill: its own files are still checked.
     let rest = read_excluded_files(dir).unwrap_or_else(|_| {
-        lines.push(format!(
-            "{}'s folder also holds files that aren't part of the skill (such as a .git or __pycache__ folder), too many or too large to check. Look through them before you trust it.",
-            meta.display_name()
-        ));
+        lines.push(t!("{}'s folder also holds files that aren't part of the skill (such as a .git or __pycache__ folder), too many or too large to check. Look through them before you trust it.", meta.display_name()));
         Default::default()
     });
     let risks = security::scan_with(&files, &rest, Some(meta));
@@ -280,7 +274,7 @@ fn risk_lines(meta: &SkillMeta, dir: &std::path::Path) -> Vec<String> {
                 format!(
                     "{}: {}. {}",
                     meta.display_name(),
-                    r.rule.title(),
+                    crate::i18n::tr(r.rule.title()),
                     r.evidence()
                 )
             }),
@@ -314,7 +308,7 @@ fn skill_row(
             Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
             _ => pretty_path(dir, env.home()),
         },
-        tokens: format!("~{} tokens", round_k(tokens)),
+        tokens: t!("~{} tokens", round_k(tokens)),
         control: None,
         project: None,
     };
@@ -322,7 +316,7 @@ fn skill_row(
 }
 
 fn startup(tokens: usize) -> String {
-    format!("~{} tokens at every session start", round_k(tokens))
+    t!("~{} tokens at every session start", round_k(tokens))
 }
 
 // --------------------------------------------------------------- projects
@@ -337,17 +331,18 @@ fn projects(env: &Env, known: usize, scanned: &[ProjectSkills], used: &Used) -> 
     let with_skills = scanned.iter().filter(|(n, _)| *n > 0).count();
 
     let status = if known == 0 {
-        "No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex."
+        t!("No projects found. SkillsMate looks at the projects you opened in Claude Code and Codex.")
             .to_owned()
     } else if skills == 0 {
-        format!(
+        t!(
             "No project skills in the {} you opened in Claude Code and Codex",
             plural(known, "project", "projects")
         )
     } else {
-        format!(
-            "{} in {with_skills} of {}",
+        t!(
+            "{} in {} of {}",
             plural(skills, "skill", "skills"),
+            with_skills,
             plural(known, "project", "projects")
         )
     };
@@ -369,9 +364,9 @@ pub fn agent_names(skill: &InstalledSkill) -> String {
     names.sort_unstable_by_key(|a| a.to_lowercase());
     names.dedup();
     match names.len() {
-        0 => "Not visible to any detected agent".to_owned(),
+        0 => t!("Not visible to any detected agent").to_owned(),
         n if n <= 4 => names.join(" · "),
-        n => format!("{} · +{} more", names[..3].join(" · "), n - 3),
+        n => t!("{} · +{} more", names[..3].join(" · "), n - 3),
     }
 }
 
@@ -423,21 +418,21 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
     let mut problems: Vec<String> = report
         .problems
         .iter()
-        .map(|p| format!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
+        .map(|p| t!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
         .collect();
     for s in &report.skills {
         problems.extend(risk_lines(&s.meta, s.primary_path()));
     }
     if !report.broken_links.is_empty() {
-        problems.push(format!(
+        problems.push(t!(
             "{} to a skill that no longer exists",
             plural(report.broken_links.len(), "link points", "links point")
         ));
     }
 
     let summary = match skills.len() {
-        0 => "No loadable skills".to_owned(),
-        n => format!(
+        0 => t!("No loadable skills").to_owned(),
+        n => t!(
             "{} · {} in this project",
             plural(n, "skill", "skills"),
             startup(total)
@@ -458,7 +453,7 @@ fn project_group(env: &Env, project: &ProjectSkills, used: &Used) -> (usize, Ski
                     .iter()
                     .any(|s| s.installs.iter().any(|i| i.agent != "universal")) =>
             {
-                format!("Loaded by {a}")
+                t!("Loaded by {}", a)
             }
             Some(a) => a,
             None => String::new(),
@@ -552,9 +547,9 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
 
     let mut status = Vec::new();
     if groups.is_empty() {
-        status.push("No Claude Code plugins with skills are installed".to_owned());
+        status.push(t!("No Claude Code plugins with skills are installed").to_owned());
     } else if !loaded.is_empty() {
-        status.push(format!(
+        status.push(t!(
             "{} from {} · {}",
             plural(skills, "skill", "skills"),
             plural(
@@ -565,7 +560,7 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
             startup(tokens)
         ));
     } else {
-        status.push("No enabled Claude Code plugin has skills".to_owned());
+        status.push(t!("No enabled Claude Code plugin has skills").to_owned());
     }
     if disabled > 0 {
         status.push(format!("{disabled} disabled"));
@@ -590,7 +585,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
                 .is_some_and(|other| other.skills.iter().any(|o| o.meta.name == s.meta.name));
             if hidden {
                 // Not in any session's listing, so it costs nothing there.
-                let note = "Not listed: another plugin with this name comes first".to_owned();
+                let note = t!("Not listed: another plugin with this name comes first").to_owned();
                 let (_, mut row) = skill_row(env, &s.meta, &s.path, &plugin.path, note);
                 row.tokens = String::new();
                 return row;
@@ -610,13 +605,14 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
     if let Some(other) = hidden_by.filter(|_| listed < skills.len()) {
         // Both plugins stay shown; this one says why it counts for less.
         let which = if other.marketplace.is_empty() {
-            "another plugin".to_owned()
+            t!("another plugin").to_owned()
         } else {
-            format!("the one from {}", other.marketplace)
+            t!("the one from {}", other.marketplace)
         };
-        count.push_str(&format!(
-            ", {} not listed (Claude Code lists a name once, and {which} comes first)",
-            skills.len() - listed
+        count.push_str(&t!(
+            ", {} not listed (Claude Code lists a name once, and {} comes first)",
+            skills.len() - listed,
+            which
         ));
     }
     let state = if on {
@@ -628,26 +624,25 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
         // Claude Code copies it from the account again, so there is nothing
         // to change here.
         let cost = if on {
-            format!("{} in every project", startup(total))
+            t!("{} in every project", startup(total))
         } else {
-            "not loaded while the plugin is disabled".to_owned()
+            t!("not loaded while the plugin is disabled").to_owned()
         };
         (
-            "Synced from claude.ai".to_owned(),
-            format!(
-                "{count} · {cost} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back."
-            ),
+            t!("Synced from claude.ai").to_owned(),
+            t!("{} · {} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back.", count, cost),
         )
     } else if everywhere {
         (
             String::new(),
-            format!("{count} · {} in every project", startup(total)),
+            t!("{} · {} in every project", count, startup(total)),
         )
     } else if let [only] = in_projects.as_slice() {
         (
-            "One project".to_owned(),
-            format!(
-                "{count} · {} in {}",
+            t!("One project").to_owned(),
+            t!(
+                "{} · {} in {}",
+                count,
                 startup(total),
                 pretty_path(only, env.home())
             ),
@@ -655,16 +650,17 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
     } else if on {
         (
             plural(in_projects.len(), "project", "projects"),
-            format!(
-                "{count} · {} in {}",
+            t!(
+                "{} · {} in {}",
+                count,
                 startup(total),
                 plural(in_projects.len(), "project", "projects")
             ),
         )
     } else {
         (
-            "Disabled".to_owned(),
-            format!("{count} · not loaded while the plugin is disabled"),
+            t!("Disabled").to_owned(),
+            t!("{} · not loaded while the plugin is disabled", count),
         )
     };
 
@@ -673,7 +669,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
         place.push(plugin.marketplace.clone());
     }
     if let Some(version) = &plugin.version {
-        place.push(format!("version {version}"));
+        place.push(t!("version {}", version));
     }
     place.push(pretty_path(&plugin.path, env.home()));
 
@@ -690,7 +686,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, hidden_by: Option<&Plugin>, used: &U
         problems: plugin
             .problems
             .iter()
-            .map(|p| format!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
+            .map(|p| t!("{} can't be loaded: {}", folder_name(&p.path), p.reason))
             .chain(
                 plugin
                     .skills
@@ -739,7 +735,7 @@ fn plugin_skills<'a>(plugin: &'a Plugin) -> impl Iterator<Item = Listed<'a>> {
         name: format!("{}:{}", plugin.name, s.meta.name),
         meta: &s.meta,
         dir: &s.path,
-        origin: format!("Plugin {}", plugin.name),
+        origin: t!("Plugin {}", plugin.name),
         from_plugin: true,
     })
 }
@@ -764,7 +760,7 @@ fn listing(
     plugins: &[Plugin],
     used: &Used,
 ) -> GroupList {
-    let mut base: Vec<Listed> = claude_skills(global, "Global");
+    let mut base: Vec<Listed> = claude_skills(global, t!("Global"));
     add_plugin_skills(&mut base, plugins.iter().filter(|p| p.enabled_everywhere()));
 
     let mut groups = Vec::new();
@@ -772,8 +768,8 @@ fn listing(
     if !base.is_empty() {
         let (is_over, group) = listing_group(
             env,
-            "Outside a project".to_owned(),
-            "Global skills and plugins enabled everywhere".to_owned(),
+            t!("Outside a project").to_owned(),
+            t!("Global skills and plugins enabled everywhere").to_owned(),
             GLOBAL_SCOPE.to_owned(),
             &base,
             &ListingSettings::read(env, None),
@@ -785,7 +781,7 @@ fn listing(
 
     // Each project's listing is built on its own, so in parallel.
     let per_project = par::map(projects, |project| {
-        let own = claude_skills(&project.report.skills, "This project");
+        let own = claude_skills(&project.report.skills, t!("This project"));
         let own_plugins: Vec<&Plugin> = plugins
             .iter()
             .filter(|p| {
@@ -831,14 +827,11 @@ fn listing(
     groups.sort_by_key(|g| !g.warn);
 
     let status = if groups.is_empty() {
-        "Claude Code has no skills to list".to_owned()
+        t!("Claude Code has no skills to list").to_owned()
     } else if over == 0 {
-        "Claude Code's skill listing fits its budget everywhere · estimated for a 200k-token model, without Claude Code's bundled skills".to_owned()
+        t!("Claude Code's skill listing fits its budget everywhere · estimated for a 200k-token model, without Claude Code's bundled skills").to_owned()
     } else {
-        format!(
-            "Claude Code's skill listing is over budget in {over} of {} · estimated for a 200k-token model, without Claude Code's bundled skills",
-            plural(groups.len(), "place", "places")
-        )
+        t!("Claude Code's skill listing is over budget in {} of {} · estimated for a 200k-token model, without Claude Code's bundled skills", over, plural(groups.len(), "place", "places"))
     };
     GroupList {
         groups,
@@ -850,7 +843,7 @@ fn listing(
 /// The first few names, then how many more.
 fn short_list(names: &[&str]) -> String {
     match names.len() {
-        n if n > MAX_CUT_NAMES => format!(
+        n if n > MAX_CUT_NAMES => t!(
             "{} and {} more",
             names[..MAX_CUT_NAMES].join(", "),
             n - MAX_CUT_NAMES
@@ -887,16 +880,11 @@ fn listing_group(
     if is_over {
         let large = settings.budget_chars(1_000_000);
         let fits_large = result.wanted_chars <= large;
-        problems.push(format!(
-            "Over budget by {}: Claude Code drops the descriptions of at least {}, the ones you invoke least, and can no longer match them to what you ask.{}",
-            chars(result.over_by()),
-            plural(result.min_dropped, "skill", "skills"),
-            if fits_large && large > result.budget_chars {
+        problems.push(t!("Over budget by {}: Claude Code drops the descriptions of at least {}, the ones you invoke least, and can no longer match them to what you ask.{}", chars(result.over_by()), plural(result.min_dropped, "skill", "skills"), if fits_large && large > result.budget_chars {
                 format!(" A 1M-token model has room for {}, so it fits there.", chars(large))
             } else {
                 String::new()
-            }
-        ));
+            }));
     }
     // With use counts, name the skills that lose their description.
     let dropped = if used.usage.has_history() {
@@ -909,7 +897,7 @@ fn listing_group(
             .iter()
             .map(|i| result.entries[*i].name.as_str())
             .collect();
-        problems.push(format!(
+        problems.push(t!(
             "Likely dropped, as the least used: {}",
             skills_core::sanitize::sanitize_display(&short_list(&names))
         ));
@@ -925,7 +913,7 @@ fn listing_group(
     let custom_cap = settings.max_desc_chars != skills_core::listing::DEFAULT_MAX_DESC_CHARS;
     if !cut.is_empty() && !custom_cap {
         let names = short_list(&cut);
-        problems.push(format!(
+        problems.push(t!(
             "{} cut at {}, so put the main use first: {}",
             plural(cut.len(), "description is", "descriptions are"),
             chars(settings.max_desc_chars),
@@ -957,14 +945,14 @@ fn listing_group(
             let (entry, source) = (&result.entries[i], &listed[i]);
             let by_frontmatter = source.meta.model_invocation_disabled;
             let state = match entry.shown {
-                Shown::Full if dropped.contains(&i) => " · description likely dropped",
+                Shown::Full if dropped.contains(&i) => t!(" · description likely dropped"),
                 Shown::Full => "",
-                Shown::Cut => " · description cut",
-                Shown::NameOnly => " · name only",
+                Shown::Cut => t!(" · description cut"),
+                Shown::NameOnly => t!(" · name only"),
                 Shown::Hidden if by_frontmatter => {
-                    " · hidden from Claude by its own SKILL.md, you can still run it yourself"
+                    t!(" · hidden from Claude by its own SKILL.md, you can still run it yourself")
                 }
-                Shown::Hidden => " · hidden from Claude",
+                Shown::Hidden => t!(" · hidden from Claude"),
             };
             let control = (!source.from_plugin && !by_frontmatter).then(|| Control {
                 skill: entry.name.clone(),
@@ -983,7 +971,7 @@ fn listing_group(
                 ]),
                 path: pretty_path(source.dir, env.home()),
                 tokens: match entry.shown {
-                    Shown::Hidden => "not listed".to_owned(),
+                    Shown::Hidden => t!("not listed").to_owned(),
                     _ => chars(entry.chars),
                 },
                 control,
@@ -993,14 +981,14 @@ fn listing_group(
         .collect();
 
     let listed_count = result.listed();
-    let mut summary = format!(
+    let mut summary = t!(
         "{} listed · {} of {}",
         plural(listed_count, "skill", "skills"),
         format_count(result.wanted_chars as u64),
         chars(result.budget_chars)
     );
     if !cut.is_empty() && custom_cap {
-        summary.push_str(&format!(
+        summary.push_str(&t!(
             " · {} cut at your limit of {}",
             plural(cut.len(), "description", "descriptions"),
             chars(settings.max_desc_chars)
@@ -1011,7 +999,7 @@ fn listing_group(
         title,
         place,
         pill: if is_over {
-            "Over budget".to_owned()
+            t!("Over budget").to_owned()
         } else {
             String::new()
         },
@@ -1024,7 +1012,7 @@ fn listing_group(
         scope,
         bulk: match trim.len() {
             0 => String::new(),
-            n => format!(
+            n => t!(
                 "List {} by name only",
                 plural(n, "unused skill", "unused skills")
             ),

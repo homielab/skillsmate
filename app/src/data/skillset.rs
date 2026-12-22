@@ -28,10 +28,10 @@ pub async fn export_set(state: &AppState, path: PathBuf) -> Result<String, Strin
         let lock = read_global(&env).ok().and_then(LockState::readable);
         let export = skillset::export(&skills, lock.as_ref());
         if export.set.skills.is_empty() {
-            return Err(
+            return Err(t!(
                 "No skills from skills.sh are installed globally, so there's nothing to export."
-                    .to_owned(),
-            );
+            )
+            .to_owned());
         }
         let script = path.extension().is_some_and(|e| e == "sh");
         let text = if script {
@@ -39,7 +39,7 @@ pub async fn export_set(state: &AppState, path: PathBuf) -> Result<String, Strin
         } else {
             skillset::to_json(&export.set)
         };
-        std::fs::write(&path, text).map_err(|e| format!("Couldn't save the file: {e}"))?;
+        std::fs::write(&path, text).map_err(|e| t!("Couldn't save the file: {}", e))?;
         Ok(export_message(
             &path,
             export.set.skills.len(),
@@ -54,9 +54,9 @@ fn export_message(path: &Path, n: usize, local_only: &[String]) -> String {
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut text = format!("Exported {} to {file}", plural(n, "skill", "skills"));
+    let mut text = t!("Exported {} to {}", plural(n, "skill", "skills"), file);
     if !local_only.is_empty() {
-        text.push_str(&format!(
+        text.push_str(&t!(
             ". Not included, as they aren't from skills.sh: {}",
             list_names(local_only)
         ));
@@ -73,15 +73,15 @@ pub async fn prepare_import(state: &AppState, path: PathBuf) -> Result<Confirm, 
         let env = env.clone();
         move || {
             let size = std::fs::metadata(&path)
-                .map_err(|e| format!("Couldn't open the file: {e}"))?
+                .map_err(|e| t!("Couldn't open the file: {}", e))?
                 .len();
             if size > skillset::MAX_FILE_BYTES {
-                return Err("That file is too large to be a skill set.".to_owned());
+                return Err(t!("That file is too large to be a skill set.").to_owned());
             }
             let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("Couldn't open the file: {e}"))?;
+                .map_err(|e| t!("Couldn't open the file: {}", e))?;
             let set = skillset::parse(&text).map_err(|_| {
-                "That file isn't a skill set exported by SkillsMate (choose the .json file, not the script)."
+                t!("That file isn't a skill set exported by SkillsMate (choose the .json file, not the script).")
                     .to_owned()
             })?;
             Ok(skillset::plan(
@@ -92,7 +92,7 @@ pub async fn prepare_import(state: &AppState, path: PathBuf) -> Result<Confirm, 
     })
     .await??;
     if steps.is_empty() {
-        return Err("That skill set is empty.".into());
+        return Err(t!("That skill set is empty.").into());
     }
 
     let mut present = Vec::new();
@@ -131,23 +131,17 @@ pub async fn prepare_import(state: &AppState, path: PathBuf) -> Result<Confirm, 
     for (skill, result) in fetched {
         match result {
             Ok(files) => items.push((skill.name, skill.source, files, skill.agents)),
-            Err(_) => unavailable.push(format!(
-                "{} (not on skills.sh)",
-                sanitize_display(&skill.name)
-            )),
+            Err(_) => unavailable.push(t!("{} (not on skills.sh)", sanitize_display(&skill.name))),
         }
     }
 
     let mut message = String::new();
     if !items.is_empty() {
         let names: Vec<String> = items.iter().map(|(n, ..)| sanitize_display(n)).collect();
-        message.push_str(&format!(
-            "{} from skills.sh, for the agents they had where this computer has them. One Undo removes them all.",
-            list_names(&names)
-        ));
+        message.push_str(&t!("{} from skills.sh, for the agents they had where this computer has them. One Undo removes them all.", list_names(&names)));
     }
     if !present.is_empty() {
-        message.push_str(&format!(
+        message.push_str(&t!(
             "\n\nAlready installed, left as {}: {}.",
             if present.len() == 1 {
                 "it is"
@@ -158,13 +152,10 @@ pub async fn prepare_import(state: &AppState, path: PathBuf) -> Result<Confirm, 
         ));
     }
     if !unavailable.is_empty() {
-        message.push_str(&format!(
-            "\n\nCan't be installed: {}.",
-            list_names(&unavailable)
-        ));
+        message.push_str(&t!("\n\nCan't be installed: {}.", list_names(&unavailable)));
     }
     if items.is_empty() {
-        return Err(format!(
+        return Err(t!(
             "Nothing to install. {}",
             message.trim_start().replace("\n\n", " ")
         ));
@@ -172,9 +163,9 @@ pub async fn prepare_import(state: &AppState, path: PathBuf) -> Result<Confirm, 
     let n = items.len();
     Ok(ask(
         state,
-        format!("Install {}?", plural(n, "skill", "skills")),
+        t!("Install {}?", plural(n, "skill", "skills")),
         message,
-        "Install",
+        t!("Install"),
         false,
         Pending::InstallMany(items),
     ))

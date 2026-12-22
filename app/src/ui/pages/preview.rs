@@ -108,18 +108,18 @@ impl PreviewPage {
         if rows.is_empty() {
             rows.push(row(
                 0,
-                "The local scan found nothing".into(),
-                "It looks for known patterns, so read the instructions and scripts too.".into(),
+                t!("The local scan found nothing").into(),
+                t!("It looks for known patterns, so read the instructions and scripts too.").into(),
             ));
         }
         rows.push(match &self.audit {
-            None => row(3, "Asking skills.sh's auditors…".into(), String::new()),
-            Some(Err(e)) => row(3, "Audits: couldn't check".into(), e.clone()),
-            Some(Ok(a)) => row(a.kind, format!("Audits: {}", a.label), a.detail.clone()),
+            None => row(3, t!("Asking skills.sh's auditors…").into(), String::new()),
+            Some(Err(e)) => row(3, t!("Audits: couldn't check").into(), e.clone()),
+            Some(Ok(a)) => row(a.kind, t!("Audits: {}", a.label), a.detail.clone()),
         });
         section(
-            "Before you install",
-            "Malicious skills have passed audits, so a pass is not a guarantee",
+            t!("Before you install"),
+            t!("Malicious skills have passed audits, so a pass is not a guarantee"),
             vec![],
             cx,
         )
@@ -222,7 +222,7 @@ impl PreviewPage {
         let mut actions = vec![];
         let url = of.url.clone();
         actions.push(
-            button("preview-site", "View on skills.sh")
+            button("preview-site", t!("View on skills.sh"))
                 .icon(Ic::ExternalLink)
                 .ghost()
                 .on_click(on_store(&store, move |s, cx| s.open_url(&url, cx)))
@@ -231,7 +231,7 @@ impl PreviewPage {
         if let (Some(key), true) = (&key, installed) {
             let key = key.clone();
             actions.push(
-                button("preview-open", "Open installed skill")
+                button("preview-open", t!("Open installed skill"))
                     .icon(Ic::Package)
                     .on_click(on_store(&store, move |s, cx| s.open_skill(key.clone(), cx)))
                     .into_any_element(),
@@ -239,7 +239,7 @@ impl PreviewPage {
         } else if key.is_some() {
             let (source, slug) = (of.source.clone(), of.slug.clone());
             actions.push(
-                button("preview-install", "Install…")
+                button("preview-install", t!("Install…"))
                     .primary()
                     .busy(installing)
                     .on_click(on_store(&store, move |s, cx| {
@@ -260,9 +260,9 @@ impl PreviewPage {
         if !self.error.is_empty() {
             return page.child(empty_state(
                 Ic::TriangleAlert,
-                "Can't preview this skill",
+                t!("Can't preview this skill"),
                 self.error.clone(),
-                vec![button("preview-retry", "Try again")
+                vec![button("preview-retry", t!("Try again"))
                     .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(cx)))
                     .into_any_element()],
@@ -285,9 +285,11 @@ impl PreviewPage {
                     .gap_2()
                     .child(pill(of.source.clone(), Tone::Plain, cx))
                     .when(of.official, |el| {
-                        el.child(pill("Official", Tone::Plain, cx))
+                        el.child(pill(t!("Official"), Tone::Plain, cx))
                     })
-                    .when(installed, |el| el.child(pill("Installed", Tone::Plain, cx))),
+                    .when(installed, |el| {
+                        el.child(pill(t!("Installed"), Tone::Plain, cx))
+                    }),
             )
             .child(body(d.description.clone(), cx));
         let tile = |id: &'static str, icon: Ic, label: &'static str, value: &str, note: &str| {
@@ -295,25 +297,25 @@ impl PreviewPage {
                 .into_any_element()
         };
         let tiles = tiles(vec![
-            tile("p-size", Ic::Folder, "Size", &d.size, &d.files_count),
+            tile("p-size", Ic::Folder, t!("Size"), &d.size, &d.files_count),
             tile(
                 "p-active",
                 Ic::FileText,
-                "When active",
+                t!("When active"),
                 &d.active_tokens,
-                "Tokens, loaded on use",
+                t!("Tokens, loaded on use"),
             ),
             tile(
                 "p-session",
                 Ic::Zap,
-                "Every session",
+                t!("Every session"),
                 &d.startup_tokens,
-                "Tokens, name and description",
+                t!("Tokens, name and description"),
             ),
             tile(
                 "p-scripts",
                 Ic::SquareTerminal,
-                "Code your agent can run",
+                t!("Code your agent can run"),
                 &d.scripts,
                 if d.allowed_tools.is_empty() {
                     ""
@@ -337,7 +339,7 @@ impl PreviewPage {
         });
         let tabs = vec![
             (Tab::Instructions, SharedString::from("SKILL.md"), None),
-            (Tab::Files, "Files".into(), Some(d.files.len())),
+            (Tab::Files, t!("Files").into(), Some(d.files.len())),
         ];
         page.child(lead).child(tiles).child(safety).child(
             section(

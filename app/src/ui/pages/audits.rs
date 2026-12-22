@@ -31,20 +31,20 @@ impl Render for AuditsPage {
         let audits = s.audits.clone();
         let count = s.library.as_ref().map_or(0, |l| l.skills.len());
         let subtitle = if s.checking_audits {
-            format!("Checking {}…", plural(count, "skill", "skills"))
+            t!("Checking {}…", plural(count, "skill", "skills"))
         } else {
             audits.as_ref().map_or_else(
-                || "Checks your installed skills against skills.sh security audits".to_owned(),
+                || t!("Checks your installed skills against skills.sh security audits").to_owned(),
                 |a| a.status.clone(),
             )
         };
         let header = page_header(
-            "Security audits",
+            t!("Security audits"),
             subtitle,
             s.checking_audits,
             None,
             vec![
-                button("all-audits", "All audits")
+                button("all-audits", t!("All audits"))
                     .icon(Ic::ShieldCheck)
                     .ghost()
                     .on_click(on_store(store, |s, cx| {
@@ -54,9 +54,9 @@ impl Render for AuditsPage {
                 button(
                     "check",
                     if audits.is_some() {
-                        "Check again"
+                        t!("Check again")
                     } else {
-                        "Check my skills"
+                        t!("Check my skills")
                     },
                 )
                 .icon(Ic::ShieldCheck)
@@ -82,11 +82,11 @@ impl Render for AuditsPage {
         let Some(a) = audits.filter(|a| !a.rows.is_empty()) else {
             return page.child(empty_state(Ic::ShieldCheck,
                 if s.audits.is_some() {
-                    "No skills to audit"
+                    t!("No skills to audit")
                 } else {
-                    "Check your skills for security issues"
+                    t!("Check your skills for security issues")
                 },
-                "skills.sh partners (Gen Agent Trust Hub, Socket, Snyk and others) audit published skills. Checking sends the names and sources of your installed skills to skills.sh.",
+                t!("skills.sh partners (Gen Agent Trust Hub, Socket, Snyk and others) audit published skills. Checking sends the names and sources of your installed skills to skills.sh."),
                 vec![],
                 cx,
             ));
@@ -127,7 +127,7 @@ impl Render for AuditsPage {
                     .child(strong(row.label.clone()).flex_none())
                     .when(!url.is_empty(), |el| {
                         el.child(
-                            button(("details", i), "Details")
+                            button(("details", i), t!("Details"))
                                 .ghost()
                                 .small()
                                 .on_click(on_store(store, move |s, cx| s.open_url(&url, cx))),

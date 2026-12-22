@@ -9,6 +9,7 @@ use skills_core::app_update::is_newer;
 use skills_core::settings::{now_unix, Settings};
 
 use crate::data::state::{blocking, AppState};
+use crate::i18n::{self, Choice, Lang};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP: &str = "SkillsMate";
@@ -25,6 +26,15 @@ pub const FEEDBACK: &str = "skillsmate@homielab.com";
 /// `None` hides the row.
 const APP_STORE_ID: Option<&str> = Some("6833176697");
 const NOTES: &str = include_str!("../../whats-new.md");
+const NOTES_VI: &str = include_str!("../../whats-new.vi.md");
+
+/// What's New in the app's language.
+fn notes() -> &'static str {
+    match i18n::lang() {
+        Lang::En => NOTES,
+        Lang::Vi => NOTES_VI,
+    }
+}
 
 /// A row of the About page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,42 +62,46 @@ pub fn rows() -> Vec<Row> {
     if SELF_UPDATE {
         rows.push(row(
             Act::CheckUpdate,
-            "Check for updates",
-            "See whether a newer SkillsMate is out",
+            t!("Check for updates"),
+            t!("See whether a newer SkillsMate is out"),
         ));
     }
     if !STORE {
         rows.push(row(
             Act::Rate,
-            "Star on GitHub",
-            "It helps other people find SkillsMate",
+            t!("Star on GitHub"),
+            t!("It helps other people find SkillsMate"),
         ));
     } else if APP_STORE_ID.is_some() {
         rows.push(row(
             Act::Rate,
-            "Rate SkillsMate",
-            "Write a review on the App Store",
+            t!("Rate SkillsMate"),
+            t!("Write a review on the App Store"),
         ));
     }
-    rows.push(row(Act::Feedback, "Send feedback", FEEDBACK));
+    rows.push(row(Act::Feedback, t!("Send feedback"), FEEDBACK));
     rows.push(row(
         Act::Share,
-        "Share with friends",
-        "Copies a short note with the link",
+        t!("Share with friends"),
+        t!("Copies a short note with the link"),
     ));
     if !STORE {
-        rows.push(row(Act::Donate, "Donate", "Support the work on Ko-fi"));
+        rows.push(row(
+            Act::Donate,
+            t!("Donate"),
+            t!("Support the work on Ko-fi"),
+        ));
     }
     rows.push(row(
         Act::MoreApps,
-        "More apps from HomieLab",
+        t!("More apps from HomieLab"),
         if cfg!(target_os = "macos") {
-            "On the App Store"
+            t!("On the App Store")
         } else {
             "homielab.com"
         },
     ));
-    rows.push(row(Act::Homepage, "Homepage", "homielab.com"));
+    rows.push(row(Act::Homepage, t!("Homepage"), "homielab.com"));
     rows
 }
 
@@ -133,8 +147,8 @@ pub fn changelog_url() -> String {
 
 /// What Share with friends copies.
 pub fn share_text() -> String {
-    format!(
-        "{APP}: one app to see and manage the skills your coding agents load. {}",
+    t!(
+        "SkillsMate: one app to see and manage the skills your coding agents load. {}",
         app_link()
     )
 }
@@ -251,7 +265,7 @@ pub async fn whats_new(state: &AppState) -> Result<WhatsNew, String> {
                 VERSION.to_owned()
             }
         };
-        pick(releases(NOTES), VERSION, &seen)
+        pick(releases(notes()), VERSION, &seen)
     })
     .await
 }
@@ -309,7 +323,29 @@ pub async fn set_app_check(state: &AppState, on: bool) -> Result<bool, String> {
         settings
             .save(&env)
             .map(|()| on)
-            .map_err(|e| format!("Couldn't save the setting: {e}"))
+            .map_err(|e| t!("Couldn't save the setting: {}", e))
+    })
+    .await?
+}
+
+// -------------------------------------------------------------- language
+
+/// The language the user picked, `Choice::System` when none.
+pub async fn language(state: &AppState) -> Result<Choice, String> {
+    let env = state.env()?;
+    blocking(move || Choice::from_setting(Settings::load(&env).language.as_deref())).await
+}
+
+/// Saves the language choice. Returns it once saved.
+pub async fn set_language(state: &AppState, choice: Choice) -> Result<Choice, String> {
+    let env = state.env()?;
+    blocking(move || {
+        let mut settings = Settings::load(&env);
+        settings.language = choice.to_setting();
+        settings
+            .save(&env)
+            .map(|()| choice)
+            .map_err(|e| t!("Couldn't save the setting: {}", e))
     })
     .await?
 }
@@ -328,6 +364,29 @@ mod tests {
         for r in &all {
             assert!((3..=5).contains(&r.notes.len()), "{}", r.version);
         }
+        // Every language tells about the same releases.
+        let vi = releases(NOTES_VI);
+        let shape = |all: &[Release]| -> Vec<(String, usize)> {
+            all.iter()
+                .map(|r| (r.version.clone(), r.notes.len()))
+                .collect()
+        };
+        assert_eq!(shape(&all), shape(&vi));
+    }
+
+    #[tokio::test]
+    async fn the_language_choice_is_saved() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(Some(skills_core::Env::new(home.path().into(), [])));
+        assert_eq!(language(&state).await, Ok(Choice::System));
+        let vi = Choice::Is(Lang::Vi);
+        assert_eq!(set_language(&state, vi).await, Ok(vi));
+        assert_eq!(language(&state).await, Ok(vi));
+        assert_eq!(
+            set_language(&state, Choice::System).await,
+            Ok(Choice::System)
+        );
+        assert_eq!(language(&state).await, Ok(Choice::System));
     }
 
     #[test]

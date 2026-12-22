@@ -12,6 +12,8 @@ default-run = "skillsmate"
 skills-core.workspace = true
 tokio.workspace = true
 gpui-kit.workspace = true
+# The system's language (already built: gpui uses it).
+sys-locale = "0.3"
 
 [dev-dependencies]
 skills-core = { workspace = true, features = ["fixture"] }

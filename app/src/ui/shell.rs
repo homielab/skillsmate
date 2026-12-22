@@ -17,6 +17,7 @@ use super::{
     TogglePalette,
 };
 use crate::data::state::AppState;
+use crate::i18n::{tr, Lang};
 
 /// The sidebar's icon for a page.
 fn page_icon(page: Page) -> Ic {
@@ -44,6 +45,8 @@ pub struct Shell {
     /// Pages stay alive once visited, so filters, searches and scroll
     /// positions survive moving around.
     views: HashMap<Page, AnyView>,
+    /// The language those pages were made in.
+    lang: Lang,
     /// The detail view and the skill it shows.
     detail: Option<(String, AnyView)>,
     preview: Option<(PreviewOf, AnyView)>,
@@ -65,6 +68,7 @@ impl Shell {
             store,
             focus,
             views: HashMap::new(),
+            lang: crate::i18n::lang(),
             detail: None,
             preview: None,
             palette: None,
@@ -218,7 +222,7 @@ impl Shell {
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.muted)
-                            .child(*group),
+                            .child(tr(group)),
                     )
                     .children(items.iter().map(|(page, label)| {
                         let page = *page;
@@ -244,7 +248,7 @@ impl Shell {
                             } else {
                                 p.muted
                             }))
-                            .child(div().flex_1().ellipsis().child(*label))
+                            .child(div().flex_1().ellipsis().child(tr(label)))
                             .when(!badge.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -269,17 +273,17 @@ impl Shell {
             .border_color(p.separator)
             .text_size(px(12.))
             .text_color(p.muted)
-            .child(format!("SkillsMate {}", boot.version));
+            .child(t!("SkillsMate {}", boot.version));
         if !s.app_update.status.is_empty() {
             foot = foot.child(s.app_update.status.clone());
         }
         if !boot.online {
-            foot = foot.child("Online features are unavailable.");
+            foot = foot.child(t!("Online features are unavailable."));
         }
         if boot.can_check_app_update {
             let b = if !s.app_update.url.is_empty() {
                 let url = s.app_update.url.clone();
-                button("app-download", "Download")
+                button("app-download", t!("Download"))
                     .icon(Ic::Download)
                     .primary()
                     .small()
@@ -288,9 +292,9 @@ impl Shell {
                 button(
                     "app-check",
                     if s.checking_app {
-                        "Checking…"
+                        t!("Checking…")
                     } else {
-                        "Check for updates"
+                        t!("Check for updates")
                     },
                 )
                 .small()
@@ -325,7 +329,7 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .child(strong("SkillsMate"))
-                            .child(small("for skills.sh", cx)),
+                            .child(small(t!("for skills.sh"), cx)),
                     ),
             )
             .child(
@@ -350,13 +354,13 @@ impl Shell {
                                 .items_center()
                                 .gap_1p5()
                                 .child(hint_icon(Ic::Search, cx))
-                                .child("Go to…"),
+                                .child(t!("Go to…")),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .child(if mac { "⌘K" } else { "Ctrl K" }),
-                        )
+                        .child(div().text_size(px(11.)).child(if mac {
+                            "⌘K"
+                        } else {
+                            t!("Ctrl K")
+                        }))
                         .on_click(palette_open),
                 ),
             )
@@ -390,12 +394,20 @@ impl Render for Shell {
         if preview.is_none() {
             self.preview = None;
         }
+        // Pages keep texts they made (placeholders, loaded lists): after a
+        // change of language they are made again.
+        if self.lang != crate::i18n::lang() {
+            self.lang = crate::i18n::lang();
+            self.views.clear();
+            self.detail = None;
+            self.preview = None;
+        }
         let content: AnyView = match skill {
             Some(key) => {
                 let reuse = matches!(&self.detail, Some((k, _)) if *k == key);
                 if !reuse {
                     let back = if preview.is_some() {
-                        "Preview"
+                        t!("Preview")
                     } else {
                         page_label(page)
                     };

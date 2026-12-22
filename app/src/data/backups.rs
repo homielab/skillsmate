@@ -27,17 +27,17 @@ pub struct BackupsView {
 /// What a backup's change was, as a word.
 pub fn action_label(action: &str) -> &'static str {
     match action {
-        "install" => "Installed",
-        "update" => "Updated",
-        "remove" => "Removed",
-        "edit" => "Edited",
-        "create" => "Created",
-        "fix" => "Fixed",
-        "settings" => "Visibility changed",
-        "batch" => "Several skills at once",
-        "restore" => "Restored",
-        "undo" => "Undone",
-        _ => "Changed",
+        "install" => t!("Installed"),
+        "update" => t!("Updated"),
+        "remove" => t!("Removed"),
+        "edit" => t!("Edited"),
+        "create" => t!("Created"),
+        "fix" => t!("Fixed"),
+        "settings" => t!("Visibility changed"),
+        "batch" => t!("Several skills at once"),
+        "restore" => t!("Restored"),
+        "undo" => t!("Undone"),
+        _ => t!("Changed"),
     }
 }
 
@@ -75,7 +75,7 @@ pub async fn load(state: &AppState) -> Result<BackupsView, String> {
         BackupsView {
             rows,
             status: if backups.is_empty() {
-                "No backups yet".into()
+                t!("No backups yet").into()
             } else {
                 format!(
                     "{} · {}",

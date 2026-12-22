@@ -37,24 +37,24 @@ impl Kind {
     fn texts(self) -> Texts {
         match self {
             Kind::Projects => Texts {
-                title: "Projects",
-                placeholder: "Filter projects and skills",
-                empty_title: "No project skills",
-                empty_message: "Skills inside a project folder, such as .claude/skills or .agents/skills, show up here once you have opened that project in Claude Code or Codex.",
+                title: t!("Projects"),
+                placeholder: t!("Filter projects and skills"),
+                empty_title: t!("No project skills"),
+                empty_message: t!("Skills inside a project folder, such as .claude/skills or .agents/skills, show up here once you have opened that project in Claude Code or Codex."),
                 folded: true,
             },
             Kind::Plugins => Texts {
-                title: "Plugins",
-                placeholder: "Filter plugins and skills",
-                empty_title: "No plugin skills",
-                empty_message: "Claude Code plugins can bring their own skills, which load in every session while the plugin is enabled. None are installed.",
+                title: t!("Plugins"),
+                placeholder: t!("Filter plugins and skills"),
+                empty_title: t!("No plugin skills"),
+                empty_message: t!("Claude Code plugins can bring their own skills, which load in every session while the plugin is enabled. None are installed."),
                 folded: false,
             },
             Kind::Visibility => Texts {
-                title: "Visibility",
-                placeholder: "Filter places and skills",
-                empty_title: "Nothing to list",
-                empty_message: "Claude Code tells the model each skill's name and description at the start of a session, within a fixed budget. Once Claude Code has skills, this page shows whether they all fit.",
+                title: t!("Visibility"),
+                placeholder: t!("Filter places and skills"),
+                empty_title: t!("Nothing to list"),
+                empty_message: t!("Claude Code tells the model each skill's name and description at the start of a session, within a fixed budget. Once Claude Code has skills, this page shows whether they all fit."),
                 folded: true,
             },
         }
@@ -81,9 +81,9 @@ impl Kind {
 
 /// How Claude Code can list a skill.
 const STATES: [(&str, &str); 3] = [
-    ("on", "In full"),
-    ("name-only", "Name only"),
-    ("off", "Off"),
+    ("on", tk!("In full")),
+    ("name-only", tk!("Name only")),
+    ("off", tk!("Off")),
 ];
 
 pub struct GroupsPage {
@@ -283,20 +283,32 @@ impl GroupsPage {
                         // every row.
                         el.when(ps.updatable, |el| {
                             el.child(
-                                button(SharedString::from(format!("pupd-{group}-{i}")), "Update")
-                                    .small()
-                                    .on_click(on_store(&self.store, move |s, cx| {
+                                button(
+                                    SharedString::from(format!("pupd-{group}-{i}")),
+                                    t!("Update"),
+                                )
+                                .small()
+                                .on_click(on_store(
+                                    &self.store,
+                                    move |s, cx| {
                                         s.update_project_skill(dir.clone(), key.clone(), cx)
-                                    })),
+                                    },
+                                )),
                             )
                         })
                         .child(
-                            button(SharedString::from(format!("prm-{group}-{i}")), "Remove…")
-                                .small()
-                                .quiet()
-                                .on_click(on_store(&self.store, move |s, cx| {
+                            button(
+                                SharedString::from(format!("prm-{group}-{i}")),
+                                t!("Remove…"),
+                            )
+                            .small()
+                            .quiet()
+                            .on_click(on_store(
+                                &self.store,
+                                move |s, cx| {
                                     s.remove_project_skill(ps.dir.clone(), ps.key.clone(), cx)
-                                })),
+                                },
+                            )),
                         )
                     })
                     .when_some(s.control.as_ref(), |el, control| {
@@ -360,7 +372,7 @@ impl GroupsPage {
                                 })
                             })
                     })
-                    .child(*label)
+                    .child(crate::i18n::tr(label))
             }))
     }
 }
@@ -376,7 +388,7 @@ impl Render for GroupsPage {
             list.as_ref().map(|l| l.status.clone()).unwrap_or_default(),
             loading,
             None,
-            vec![button("refresh", "Refresh")
+            vec![button("refresh", t!("Refresh"))
                 .icon(Ic::RefreshCw)
                 .disabled(loading)
                 .on_click(on_store(&self.store, |s, cx| s.refresh(cx)))
@@ -427,9 +439,9 @@ impl Render for GroupsPage {
             let query = self.query.clone();
             return page.child(empty_state(
                 Ic::Search,
-                "No matches",
-                "Try a different filter.",
-                vec![button("clear", "Clear filter")
+                t!("No matches"),
+                t!("Try a different filter."),
+                vec![button("clear", t!("Clear filter"))
                     .on_click(handler(move |window, cx| {
                         query.update(cx, |q, cx| q.set_value("", window, cx))
                     }))

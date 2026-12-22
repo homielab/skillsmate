@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- SkillsMate now speaks Vietnamese. It follows your system language, and About has a Language choice.
 - About (under Setup): the version, what is new in it, and links to check for updates, star the project, send feedback, share, donate and see more HomieLab apps. After an update that brings something new, About carries a "New" mark until you open it.
 - The check for a new SkillsMate at start runs at most once a day and can be turned off on About (downloaded builds; the App Store updates its own).
 - Skill details has an Open folder button at the top.

@@ -38,6 +38,7 @@ icons![
     GitBranch,
     Globe,
     Heart,
+    Languages,
     HeartPulse,
     Import,
     Info,

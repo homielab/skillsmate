@@ -48,7 +48,7 @@ impl AppState {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| "SkillsMate doesn't have access to your home folder yet.".to_owned())
+            .ok_or_else(|| t!("SkillsMate doesn't have access to your home folder yet.").to_owned())
     }
 
     pub fn has_env(&self) -> bool {
@@ -70,7 +70,7 @@ impl AppState {
     pub fn directory(&self) -> Result<DirectoryClient, String> {
         self.directory
             .clone()
-            .ok_or_else(|| "Online features are unavailable.".to_owned())
+            .ok_or_else(|| t!("Online features are unavailable.").to_owned())
     }
 }
 
@@ -82,15 +82,11 @@ where
 {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|e| format!("A background task failed: {e}"))
+        .map_err(|e| t!("A background task failed: {}", e))
 }
 
-/// "1 skill", "3 skills", "6,802 skills".
+/// "1 skill", "3 skills", "6,802 skills", in the app's language (the
+/// singular is the text that is translated).
 pub fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        let n = skills_core::stats::format_count(n as u64);
-        format!("{n} {many}")
-    }
+    crate::i18n::count(n, one, many)
 }

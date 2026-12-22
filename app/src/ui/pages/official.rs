@@ -27,7 +27,7 @@ pub struct OfficialPage {
 
 impl OfficialPage {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter = search_input("Filter by company or skill", window, cx);
+        let filter = search_input(t!("Filter by company or skill"), window, cx);
         let subs = vec![
             observe(&store, cx),
             on_input_change(&filter, cx, |this, cx| {
@@ -90,7 +90,7 @@ impl Render for OfficialPage {
             self.error.clone()
         } else {
             self.view.as_ref().map_or_else(
-                || "Loading from skills.sh…".to_owned(),
+                || t!("Loading from skills.sh…").to_owned(),
                 |v| v.status.clone(),
             )
         };
@@ -101,11 +101,11 @@ impl Render for OfficialPage {
             .px(px(PAD))
             .pb(px(PAD))
             .child(page_header(
-                "Official",
+                t!("Official"),
                 subtitle,
                 self.loading,
                 None,
-                vec![button("reload", "Reload")
+                vec![button("reload", t!("Reload"))
                     .icon(Ic::RotateCw)
                     .disabled(self.loading)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
@@ -120,9 +120,9 @@ impl Render for OfficialPage {
             }
             return page.child(empty_state(
                 Ic::TriangleAlert,
-                "Couldn't load official skills",
+                t!("Couldn't load official skills"),
                 self.error.clone(),
-                vec![button("retry", "Try again")
+                vec![button("retry", t!("Try again"))
                     .icon(Ic::RotateCw)
                     .on_click(listen(cx, |this, _, cx| this.load(true, cx)))
                     .into_any_element()],
@@ -134,14 +134,14 @@ impl Render for OfficialPage {
             return page.child(empty_state(
                 Ic::Search,
                 if filtered {
-                    "No matches"
+                    t!("No matches")
                 } else {
-                    "Official skills"
+                    t!("Official skills")
                 },
                 if filtered {
-                    "Try a different filter."
+                    t!("Try a different filter.")
                 } else {
-                    "Skills published by the companies that build the technology."
+                    t!("Skills published by the companies that build the technology.")
                 },
                 vec![],
                 cx,

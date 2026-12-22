@@ -55,7 +55,7 @@ pub struct InstalledPage {
 
 impl InstalledPage {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = search_input("Filter installed skills", window, cx);
+        let query = search_input(t!("Filter installed skills"), window, cx);
         let subs = vec![
             observe(&store, cx),
             on_input_change(&query, cx, |this, cx| this.update_rows(cx)),
@@ -114,7 +114,8 @@ impl InstalledPage {
             return;
         }
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("owner/repo, a github.com link, or a folder")
+            InputState::new(window, cx)
+                .placeholder(t!("owner/repo, a github.com link, or a folder"))
         });
         input.update(cx, |s, cx| s.focus(window, cx));
         let subs = vec![cx.subscribe(&input, |this: &mut Self, _, ev, cx| {
@@ -168,8 +169,8 @@ impl InstalledPage {
         let (looking, busy) = (s.looking, s.dialog.is_some());
         let store = self.store.clone();
         let mut view = section(
-            "Install from GitHub or a folder",
-            "For skills that aren't on skills.sh. Nothing is installed until you confirm",
+            t!("Install from GitHub or a folder"),
+            t!("For skills that aren't on skills.sh. Nothing is installed until you confirm"),
             vec![],
             cx,
         )
@@ -180,19 +181,19 @@ impl InstalledPage {
                 .gap_2()
                 .child(div().flex_1().min_w_0().child(Input::new(&f.input)))
                 .child(
-                    button("find-skills", "Find skills").icon(Ic::Compass)
+                    button("find-skills", t!("Find skills")).icon(Ic::Compass)
                         .busy(looking)
                         .disabled(looking)
                         .on_click(listen(cx, |this, _, cx| this.look(cx))),
                 )
                 .child(
-                    button("choose-folder", "Choose folder…").icon(Ic::FolderOpen)
+                    button("choose-folder", t!("Choose folder…")).icon(Ic::FolderOpen)
                         .disabled(looking)
                         .on_click(on_store(&store, |s, cx| s.look_folder(cx))),
                 ),
         )
         .child(small(
-            "A public repo (vercel-labs/agent-skills), a link to a repo, branch or folder on github.com, or the full path of a folder on this computer",
+            t!("A public repo (vercel-labs/agent-skills), a link to a repo, branch or folder on github.com, or the full path of a folder on this computer"),
             cx,
         ));
         if let Some(list) = &f.list {
@@ -308,7 +309,7 @@ impl InstalledPage {
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(button("cancel-install-from", "Cancel").on_click(listen(
+                .child(button("cancel-install-from", t!("Cancel")).on_click(listen(
                     cx,
                     |this, _, cx| {
                         this.add = None;
@@ -319,9 +320,9 @@ impl InstalledPage {
                     button(
                         "install-found",
                         if n > 1 {
-                            format!("Install {n}…")
+                            t!("Install {}…", n)
                         } else {
-                            "Install…".to_owned()
+                            t!("Install…").to_owned()
                         },
                     )
                     .icon(Ic::Download)
@@ -353,12 +354,12 @@ impl InstalledPage {
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("What it does. Use when …")
+                .placeholder(t!("What it does. Use when …"))
         });
         let body = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .rows(12)
-                .placeholder("Leave empty to start from a template: When to use, Steps, Examples.")
+            TextareaState::new(window, cx).rows(12).placeholder(t!(
+                "Leave empty to start from a template: When to use, Steps, Examples."
+            ))
         });
         name.update(cx, |s, cx| s.focus(window, cx));
         let changed = |this: &mut Self, ev: &InputEvent, cx: &mut Context<Self>| {
@@ -425,8 +426,8 @@ impl InstalledPage {
         let no_description = f.description.read(cx).value().is_empty();
         let field = |label: &str| strong(label.to_owned());
         section(
-            "New skill",
-            "Saved as SKILL.md in ~/.agents/skills or a project you choose, then linked for your agents",
+            t!("New skill"),
+            t!("Saved as SKILL.md in ~/.agents/skills or a project you choose, then linked for your agents"),
             vec![],
             cx,
         )
@@ -435,8 +436,8 @@ impl InstalledPage {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(field("Name"))
-                .child(small("Lowercase letters, numbers and hyphens", cx))
+                .child(field(t!("Name")))
+                .child(small(t!("Lowercase letters, numbers and hyphens"), cx))
                 .child(Input::new(&f.name))
                 .children(problem(&f.check.name_problem, no_name)),
         )
@@ -445,8 +446,8 @@ impl InstalledPage {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(field("Description"))
-                .child(small("Agents read this to decide when to use the skill", cx))
+                .child(field(t!("Description")))
+                .child(small(t!("Agents read this to decide when to use the skill"), cx))
                 .child(Textarea::new(&f.description).h(px(72.)))
                 .children(problem(&f.check.description_problem, no_description))
                 .children(f.check.tips.iter().map(|t| small(t.clone(), cx))),
@@ -456,7 +457,7 @@ impl InstalledPage {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(field("Instructions"))
+                .child(field(t!("Instructions")))
                 .child(
                     div()
                         .font_family(mono(cx))
@@ -469,13 +470,13 @@ impl InstalledPage {
                 .justify_end()
                 .gap_2()
                 .child(
-                    button("cancel-new-skill", "Cancel").on_click(listen(cx, |this, _, cx| {
+                    button("cancel-new-skill", t!("Cancel")).on_click(listen(cx, |this, _, cx| {
                         this.form = None;
                         cx.notify();
                     })),
                 )
                 .child(
-                    button("create-skill", "Create…").icon(Ic::Plus)
+                    button("create-skill", t!("Create…")).icon(Ic::Plus)
                         .primary()
                         .disabled(!f.check.ok || busy)
                         .on_click(listen(cx, |this, _, cx| this.create(cx))),
@@ -614,7 +615,7 @@ impl InstalledPage {
                                 el.child(pill(row.update.clone(), Tone::Accent, cx))
                             })
                             .when(!row.visible, |el| {
-                                el.child(pill("Not visible", Tone::Warn, cx))
+                                el.child(pill(t!("Not visible"), Tone::Warn, cx))
                             }),
                     )
                     .child(
@@ -627,7 +628,7 @@ impl InstalledPage {
                             if row.visible {
                                 row.agents.clone()
                             } else {
-                                "No detected agent can see this skill".to_owned()
+                                t!("No detected agent can see this skill").to_owned()
                             },
                             cx,
                         )
@@ -681,7 +682,7 @@ impl InstalledPage {
             if updatable > 0 {
                 let store = store.clone();
                 out.push(
-                    button("update-selected", format!("Update {updatable}"))
+                    button("update-selected", t!("Update {}", updatable))
                         .icon(Ic::CircleArrowUp)
                         .primary()
                         .on_click(listen(cx, move |this, _, cx| {
@@ -697,8 +698,8 @@ impl InstalledPage {
                 .any(|r| self.selected.contains(&r.key) && r.claude)
             {
                 for (id, label, off) in [
-                    ("name-only-selected", "Name only", false),
-                    ("off-selected", "Turn off", true),
+                    ("name-only-selected", t!("Name only"), false),
+                    ("off-selected", t!("Turn off"), true),
                 ] {
                     let store = store.clone();
                     out.push(
@@ -712,7 +713,7 @@ impl InstalledPage {
                 }
             }
             out.push(
-                button("remove-selected", format!("Remove {n}…"))
+                button("remove-selected", t!("Remove {}…", n))
                     .icon(Ic::Trash)
                     .danger()
                     .on_click(listen(cx, move |this, _, cx| {
@@ -731,7 +732,7 @@ impl InstalledPage {
         let has_updates = !update_all.is_empty();
         // The rare ones stay quiet, so adding a skill is what stands out.
         out.push(
-            button("import-set", "Import…")
+            button("import-set", t!("Import…"))
                 .icon(Ic::Import)
                 .ghost()
                 .disabled(s.loading)
@@ -739,7 +740,7 @@ impl InstalledPage {
                 .into_any_element(),
         );
         out.push(
-            button("export-set", "Export…")
+            button("export-set", t!("Export…"))
                 .icon(Ic::Share)
                 .ghost()
                 .disabled(s.loading)
@@ -747,7 +748,7 @@ impl InstalledPage {
                 .into_any_element(),
         );
         out.push(
-            button("refresh", "Refresh")
+            button("refresh", t!("Refresh"))
                 .icon(Ic::RefreshCw)
                 .ghost()
                 .disabled(s.loading)
@@ -765,14 +766,14 @@ impl InstalledPage {
             );
         }
         out.push(
-            button("new-skill", "New skill")
+            button("new-skill", t!("New skill"))
                 .icon(Ic::Plus)
                 .disabled(self.form.is_some())
                 .on_click(on_store(&store, |s, cx| s.new_skill(cx)))
                 .into_any_element(),
         );
         out.push(
-            button("install-from", "Install from…")
+            button("install-from", t!("Install from…"))
                 .icon(Ic::Download)
                 .variant(if has_updates {
                     Variant::Default
@@ -793,7 +794,7 @@ impl Render for InstalledPage {
         let s = self.store.read(cx);
         let store = self.store.clone();
         let header = page_header(
-            "Installed",
+            t!("Installed"),
             s.library
                 .as_ref()
                 .map(|l| l.status.clone())
@@ -893,9 +894,9 @@ impl Render for InstalledPage {
             let this = cx.entity().downgrade();
             return page.child(if skills.is_empty() {
                 empty_state(Ic::Package,
-                    "No skills installed yet",
-                    "Find skills on the Discover, Official and Topics pages, or install them with the skills CLI.",
-                    vec![button("discover", "Discover skills").icon(Ic::Compass)
+                    t!("No skills installed yet"),
+                    t!("Find skills on the Discover, Official and Topics pages, or install them with the skills CLI."),
+                    vec![button("discover", t!("Discover skills")).icon(Ic::Compass)
                         .primary()
                         .on_click(on_store(&store, |s, cx| s.go(Page::Discover, cx)))
                         .into_any_element()],
@@ -903,9 +904,9 @@ impl Render for InstalledPage {
                 )
             } else {
                 empty_state(Ic::Search,
-                    "No matches",
-                    "Try a different filter.",
-                    vec![button("clear", "Clear filters")
+                    t!("No matches"),
+                    t!("Try a different filter."),
+                    vec![button("clear", t!("Clear filters"))
                         .on_click(handler(move |window, cx| {
                             this.update(cx, |this, cx| {
                                 this.filter = Filter::All;

@@ -20,6 +20,7 @@ use crate::data::library::{self, LibraryView, SkillLinks};
 use crate::data::skillset;
 use crate::data::source::{self, SourceList};
 use crate::data::state::{plural, AppState};
+use crate::i18n::{self, tr, Choice};
 use crate::runtime::run;
 
 /// How long a result toast stays up.
@@ -47,37 +48,37 @@ pub enum Page {
 
 pub const NAV: &[(&str, &[(Page, &str)])] = &[
     (
-        "Library",
+        tk!("Library"),
         &[
-            (Page::Overview, "Overview"),
-            (Page::Installed, "Installed"),
-            (Page::Projects, "Projects"),
-            (Page::Plugins, "Plugins"),
-            (Page::Visibility, "Visibility"),
-            (Page::Health, "Health"),
-            (Page::Audits, "Audits"),
+            (Page::Overview, tk!("Overview")),
+            (Page::Installed, tk!("Installed")),
+            (Page::Projects, tk!("Projects")),
+            (Page::Plugins, tk!("Plugins")),
+            (Page::Visibility, tk!("Visibility")),
+            (Page::Health, tk!("Health")),
+            (Page::Audits, tk!("Audits")),
         ],
     ),
     (
-        "Explore",
+        tk!("Explore"),
         &[
-            (Page::Discover, "Discover"),
-            (Page::Official, "Official"),
-            (Page::Topics, "Topics"),
+            (Page::Discover, tk!("Discover")),
+            (Page::Official, tk!("Official")),
+            (Page::Topics, tk!("Topics")),
         ],
     ),
     (
-        "Setup",
+        tk!("Setup"),
         &[
-            (Page::Agents, "Agents"),
-            (Page::Groups, "Groups"),
-            (Page::Backups, "Backups"),
-            (Page::About, "About"),
+            (Page::Agents, tk!("Agents")),
+            (Page::Groups, tk!("Groups")),
+            (Page::Backups, tk!("Backups")),
+            (Page::About, tk!("About")),
         ],
     ),
 ];
 
-/// Every page in sidebar order (⌘1–⌘9 follow it).
+/// Every page in sidebar order, with its English name (⌘1–⌘9 follow it).
 pub fn pages() -> impl Iterator<Item = (Page, &'static str)> {
     NAV.iter().flat_map(|(_, pages)| pages.iter().copied())
 }
@@ -85,8 +86,8 @@ pub fn pages() -> impl Iterator<Item = (Page, &'static str)> {
 pub fn page_label(page: Page) -> &'static str {
     pages()
         .find(|(p, _)| *p == page)
-        .map(|(_, l)| l)
-        .unwrap_or("Back")
+        .map(|(_, l)| tr(l))
+        .unwrap_or(t!("Back"))
 }
 
 /// A skill on skills.sh to read before installing it.
@@ -163,6 +164,8 @@ pub struct Store {
     /// The app checks for its own new version at start.
     pub app_check: bool,
     pub whats_new: WhatsNew,
+    /// The language picked on About.
+    pub language: Choice,
 }
 
 impl Store {
@@ -202,6 +205,7 @@ impl Store {
             checking_app: false,
             app_check: true,
             whats_new: WhatsNew::default(),
+            language: Choice::System,
         }
     }
 
@@ -520,12 +524,12 @@ impl Store {
 
     pub fn copy_skill_path(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(links.path.clone()));
-        self.notify("Path copied.", cx);
+        self.notify(t!("Path copied."), cx);
     }
 
     pub fn copy_install_command(&mut self, links: &SkillLinks, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(links.command.clone()));
-        self.notify("Install command copied.", cx);
+        self.notify(t!("Install command copied."), cx);
     }
 
     // ---------------------------------------------------------- actions
@@ -542,7 +546,7 @@ impl Store {
                 |_, _, _| {},
             );
             self.error(
-                format!(
+                t!(
                     "Answer the open question first. \"{}\" was not started.",
                     confirm.title
                 ),
@@ -570,7 +574,7 @@ impl Store {
 
     pub fn install(&mut self, source: String, slug: String, cx: &mut Context<Self>) {
         self.installing = Some(format!("{source}/{slug}"));
-        self.busy(format!("Getting {slug} from skills.sh…"), cx);
+        self.busy(t!("Getting {} from skills.sh…", slug), cx);
         self.spawn(
             cx,
             |s| async move { actions::prepare_install(&s, source, slug).await },
@@ -656,7 +660,7 @@ impl Store {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(t!("Choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -676,10 +680,7 @@ impl Store {
     /// Fetches the chosen skills of the Install from form and asks to
     /// install them.
     pub fn install_found(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
-        self.busy(
-            format!("Getting {}…", plural(keys.len(), "skill", "skills")),
-            cx,
-        );
+        self.busy(t!("Getting {}…", plural(keys.len(), "skill", "skills")), cx);
         self.spawn(
             cx,
             |s| async move { source::prepare(&s, keys).await },
@@ -768,7 +769,7 @@ impl Store {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(t!("Import").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -778,7 +779,7 @@ impl Store {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.busy("Checking the skill set on skills.sh…", cx);
+                this.busy(t!("Checking the skill set on skills.sh…"), cx);
                 this.spawn(
                     cx,
                     |s| async move { skillset::prepare_import(&s, path).await },
@@ -798,7 +799,7 @@ impl Store {
 
     /// Asks to install a global skill into a project too.
     pub fn add_to_project(&mut self, key: String, cx: &mut Context<Self>) {
-        self.busy(format!("Getting {key} from skills.sh…"), cx);
+        self.busy(t!("Getting {} from skills.sh…", key), cx);
         self.spawn(
             cx,
             |s| async move { actions::prepare_add_to_project(&s, key).await },
@@ -814,7 +815,7 @@ impl Store {
 
     /// Asks to update a project skill from skills.sh.
     pub fn update_project_skill(&mut self, project: String, name: String, cx: &mut Context<Self>) {
-        self.busy(format!("Getting {name} from skills.sh…"), cx);
+        self.busy(t!("Getting {} from skills.sh…", name), cx);
         self.spawn(
             cx,
             |s| async move { actions::prepare_project_update(&s, project, name).await },
@@ -912,7 +913,7 @@ impl Store {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        self.busy("Undoing…", cx);
+        self.busy(t!("Undoing…"), cx);
         self.spawn(
             cx,
             |s| async move { actions::undo(&s).await },
@@ -967,7 +968,7 @@ impl Store {
                     Ok(_) => {}
                     Err(_) if manual => {
                         this.app_update = AppUpdate {
-                            status: "Couldn't check for updates".into(),
+                            status: t!("Couldn't check for updates").into(),
                             url: String::new(),
                         }
                     }
@@ -984,14 +985,10 @@ impl Store {
     pub fn start_about(&mut self, cx: &mut Context<Self>) {
         self.spawn(
             cx,
-            |s| async move { about::whats_new(&s).await },
-            |this, result, cx| {
-                this.whats_new = result.unwrap_or_default();
-                if this.page == Page::About {
-                    this.see_whats_new(cx);
-                }
-            },
+            |s| async move { about::language(&s).await },
+            |this, result, cx| this.use_language(result.unwrap_or(this.language), cx),
         );
+        self.load_whats_new(cx);
         self.spawn(
             cx,
             |s| async move { about::start_app_check(&s).await },
@@ -1000,6 +997,47 @@ impl Store {
                 this.app_check = check.on;
                 if check.due && this.boot.can_check_app_update {
                     this.check_app(false, cx);
+                }
+            },
+        );
+    }
+
+    /// The language row of About.
+    pub fn set_language(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            move |s| async move { about::set_language(&s, choice).await },
+            |this, result, cx| match result {
+                Ok(choice) => this.use_language(choice, cx),
+                Err(e) => this.error(e, cx),
+            },
+        );
+    }
+
+    /// Switches the app to `choice`. Everything `data` built is in the old
+    /// language, so it is built again; the shell drops its pages.
+    fn use_language(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        self.language = choice;
+        let lang = choice.lang();
+        if lang == i18n::lang() {
+            return;
+        }
+        i18n::set_lang(lang);
+        super::app_menus(cx);
+        self.app_update = AppUpdate::default();
+        self.toast = None;
+        self.load_whats_new(cx);
+        self.refresh(cx);
+    }
+
+    fn load_whats_new(&mut self, cx: &mut Context<Self>) {
+        self.spawn(
+            cx,
+            |s| async move { about::whats_new(&s).await },
+            |this, result, cx| {
+                this.whats_new = result.unwrap_or_default();
+                if this.page == Page::About {
+                    this.see_whats_new(cx);
                 }
             },
         );
@@ -1035,7 +1073,7 @@ impl Store {
             Act::CheckUpdate => self.check_app(true, cx),
             Act::Share => {
                 cx.write_to_clipboard(ClipboardItem::new_string(about::share_text()));
-                self.notify("Copied. Paste it wherever you want to share it.", cx);
+                self.notify(t!("Copied. Paste it wherever you want to share it."), cx);
             }
             _ => {
                 let Some(url) = about::url(act) else { return };
@@ -1043,7 +1081,7 @@ impl Store {
                 if act == Act::Feedback {
                     // For when no mail app is set up.
                     cx.write_to_clipboard(ClipboardItem::new_string(about::FEEDBACK.to_owned()));
-                    self.notify(format!("{} copied.", about::FEEDBACK), cx);
+                    self.notify(t!("{} copied.", about::FEEDBACK), cx);
                 }
             }
         }
@@ -1054,17 +1092,17 @@ impl Store {
     }
 
     pub fn copy_version(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(format!(
+        cx.write_to_clipboard(ClipboardItem::new_string(t!(
             "SkillsMate {}",
             about::VERSION
         )));
-        self.notify("Version copied.", cx);
+        self.notify(t!("Version copied."), cx);
     }
 
     /// Sidebar badge of a page, "" for none.
     pub fn badge(&self, page: Page) -> String {
         if page == Page::About {
-            return if self.whats_new.unseen { "New" } else { "" }.to_owned();
+            return if self.whats_new.unseen { t!("New") } else { "" }.to_owned();
         }
         let Some(lib) = &self.library else {
             return String::new();
@@ -1074,10 +1112,10 @@ impl Store {
             Page::Installed => n(lib.skills.len()),
             Page::Projects => n(lib.projects.badge),
             Page::Plugins => n(lib.plugins.badge),
-            Page::Visibility if lib.listing.badge > 0 => format!("{} over", lib.listing.badge),
+            Page::Visibility if lib.listing.badge > 0 => t!("{} over", lib.listing.badge),
             Page::Health => n(lib.health.badge),
             Page::Audits => match &self.audits {
-                Some(a) if a.flagged > 0 => format!("{} flagged", a.flagged),
+                Some(a) if a.flagged > 0 => t!("{} flagged", a.flagged),
                 _ => String::new(),
             },
             Page::Agents => n(lib.detected_agents),

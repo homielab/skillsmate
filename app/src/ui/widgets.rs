@@ -205,13 +205,13 @@ pub fn select_buttons(
     none: Handler,
 ) -> Vec<AnyElement> {
     vec![
-        button((id, 0usize), "Select all")
+        button((id, 0usize), t!("Select all"))
             .icon(Ic::ListChecks)
             .small()
             .disabled(picked >= total)
             .on_click(all)
             .into_any_element(),
-        button((id, 1usize), "Deselect all")
+        button((id, 1usize), t!("Deselect all"))
             .icon(Ic::ListX)
             .small()
             .disabled(picked == 0)
@@ -287,24 +287,24 @@ pub fn skill_file_buttons(
     after: fn(&mut Store, &mut Context<Store>),
 ) -> Vec<AnyElement> {
     let reveal = if cfg!(target_os = "macos") {
-        "Show in Finder"
+        t!("Show in Finder")
     } else if cfg!(target_os = "windows") {
-        "Show in Explorer"
+        t!("Show in Explorer")
     } else {
-        "Show in file manager"
+        t!("Show in file manager")
     };
     type Run = fn(&mut Store, &SkillLinks, &mut Context<Store>);
     let mut items: Vec<(&'static str, &'static str, Ic, Run)> = vec![
         (
             "file-open",
-            "Open SKILL.md",
+            t!("Open SKILL.md"),
             Ic::FileText,
             Store::open_skill_md,
         ),
         ("file-reveal", reveal, Ic::FolderOpen, Store::reveal_skill),
         (
             "file-copy-path",
-            "Copy path",
+            t!("Copy path"),
             Ic::Copy,
             Store::copy_skill_path,
         ),
@@ -312,7 +312,7 @@ pub fn skill_file_buttons(
     if !links.command.is_empty() {
         items.push((
             "file-copy-command",
-            "Copy install command",
+            t!("Copy install command"),
             Ic::SquareTerminal,
             Store::copy_install_command,
         ));
@@ -882,7 +882,7 @@ pub fn diff_view(rows: &[DiffRow], cx: &App) -> Div {
                 4 => ("", transparent_black(), FontWeight::NORMAL),
                 _ => ("  ", transparent_black(), FontWeight::NORMAL),
             };
-            let mark = if row.risky { "  ‹ read this" } else { "" };
+            let mark = if row.risky { t!("  ‹ read this") } else { "" };
             div()
                 .px_2()
                 .bg(bg)
@@ -933,10 +933,10 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
                         .gap_2()
                         .child(strong(card.name.clone()).ellipsis())
                         .when(card.official, |el| {
-                            el.child(pill("Official", Tone::Plain, cx))
+                            el.child(pill(t!("Official"), Tone::Plain, cx))
                         })
                         .when(card.installed, |el| {
-                            el.child(pill("Installed", Tone::Plain, cx))
+                            el.child(pill(t!("Installed"), Tone::Plain, cx))
                         }),
                 )
                 .when(!card.description.is_empty(), |el| {
@@ -954,17 +954,17 @@ pub fn skill_card_row(card: &SkillCard, store: &Entity<Store>, cx: &App) -> AnyE
                 .flex_none()
                 .gap_2()
                 .child(if card.installable {
-                    button(SharedString::from(format!("preview-{id}")), "Preview")
+                    button(SharedString::from(format!("preview-{id}")), t!("Preview"))
                         .ghost()
                         .on_click(on_store(store, move |s, cx| s.open_preview(of.clone(), cx)))
                 } else {
-                    button(SharedString::from(format!("view-{id}")), "View")
+                    button(SharedString::from(format!("view-{id}")), t!("View"))
                         .ghost()
                         .on_click(on_store(store, move |s, cx| s.open_url(&url, cx)))
                 })
                 .when(!card.installed && card.installable, |el| {
                     el.child(
-                        button(SharedString::from(format!("install-{id}")), "Install")
+                        button(SharedString::from(format!("install-{id}")), t!("Install"))
                             .primary()
                             .busy(installing.as_deref() == Some(id.as_str()))
                             .disabled(installing.is_some())

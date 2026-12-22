@@ -178,8 +178,8 @@ impl DetailPage {
         };
         let p = pal(cx);
         section(
-            "Edit SKILL.md",
-            "Your current version is backed up when you save",
+            t!("Edit SKILL.md"),
+            t!("Your current version is backed up when you save"),
             vec![],
             cx,
         )
@@ -208,7 +208,7 @@ impl DetailPage {
                 .gap_2()
                 .child(
                     // A running save can't be stopped, so Cancel waits for it.
-                    button("cancel-edit", "Cancel")
+                    button("cancel-edit", t!("Cancel"))
                         .disabled(ed.saving)
                         .on_click(listen(cx, |this, _, cx| {
                             if !this.editor.as_ref().is_some_and(|ed| ed.saving) {
@@ -217,7 +217,7 @@ impl DetailPage {
                         })),
                 )
                 .child(
-                    button("save", "Save")
+                    button("save", t!("Save"))
                         .icon(Ic::Check)
                         .primary()
                         .busy(ed.saving)
@@ -231,7 +231,7 @@ impl DetailPage {
 
 pub(super) fn markdown(blocks: &[MdBlock], cx: &App) -> AnyElement {
     if blocks.is_empty() {
-        return muted("No instructions.", cx).into_any_element();
+        return muted(t!("No instructions."), cx).into_any_element();
     }
     let p = pal(cx);
     let mono = mono(cx);
@@ -311,14 +311,21 @@ impl DetailPage {
             let key = d.key.clone();
             let updating = s.updating.contains(&d.key);
             actions_row.push(
-                button("update", if updating { "Checking…" } else { "Update" })
-                    .icon(Ic::CircleArrowUp)
-                    .primary()
-                    .busy(updating)
-                    .on_click(on_store(&store, move |s, cx| {
-                        s.update_skill(key.clone(), cx)
-                    }))
-                    .into_any_element(),
+                button(
+                    "update",
+                    if updating {
+                        t!("Checking…")
+                    } else {
+                        t!("Update")
+                    },
+                )
+                .icon(Ic::CircleArrowUp)
+                .primary()
+                .busy(updating)
+                .on_click(on_store(&store, move |s, cx| {
+                    s.update_skill(key.clone(), cx)
+                }))
+                .into_any_element(),
             );
         }
         if d.managed {
@@ -326,9 +333,9 @@ impl DetailPage {
                 button(
                     "check",
                     if checking {
-                        "Checking…"
+                        t!("Checking…")
                     } else {
-                        "Check for updates"
+                        t!("Check for updates")
                     },
                 )
                 .icon(Ic::RefreshCw)
@@ -340,7 +347,7 @@ impl DetailPage {
         if d.can_add_to_project {
             let key = d.key.clone();
             actions_row.push(
-                button("add-to-project", "Add to project…")
+                button("add-to-project", t!("Add to project…"))
                     .icon(Ic::FolderPlus)
                     .on_click(on_store(&store, move |s, cx| {
                         s.add_to_project(key.clone(), cx)
@@ -351,7 +358,7 @@ impl DetailPage {
         {
             let links = Rc::new(d.links.clone());
             actions_row.push(
-                button("open-folder", "Open folder")
+                button("open-folder", t!("Open folder"))
                     .icon(Ic::FolderOpen)
                     .on_click(on_store(&store, move |s, cx| s.reveal_skill(&links, cx)))
                     .into_any_element(),
@@ -359,7 +366,7 @@ impl DetailPage {
         }
         if self.editor.is_none() {
             actions_row.push(
-                button("edit", "Edit SKILL.md")
+                button("edit", t!("Edit SKILL.md"))
                     .icon(Ic::Pencil)
                     .on_click(listen(cx, |this, window, cx| {
                         this.start_editing(window, cx)
@@ -370,7 +377,7 @@ impl DetailPage {
         if !d.url.is_empty() {
             let url = d.url.clone();
             actions_row.push(
-                button("site", "View on skills.sh")
+                button("site", t!("View on skills.sh"))
                     .icon(Ic::ExternalLink)
                     .ghost()
                     .on_click(on_store(&store, move |s, cx| s.open_url(&url, cx)))
@@ -379,7 +386,7 @@ impl DetailPage {
         }
         let key = d.key.clone();
         actions_row.push(
-            button("remove", "Remove…")
+            button("remove", t!("Remove…"))
                 .icon(Ic::Trash)
                 .danger()
                 .on_click(on_store(&store, move |s, cx| {
@@ -406,7 +413,7 @@ impl DetailPage {
                         el.child(pill(format!("v{}", d.version), Tone::Plain, cx))
                     })
                     .child(pill(d.source.clone(), Tone::Plain, cx))
-                    .when(d.update_label == "Update available", |el| {
+                    .when(d.update_label == t!("Update available"), |el| {
                         el.child(pill(d.update_label.clone(), Tone::Accent, cx))
                     }),
             )
@@ -416,7 +423,7 @@ impl DetailPage {
             stat_tile(
                 "t-size",
                 Ic::Folder,
-                "Size",
+                t!("Size"),
                 d.size.clone(),
                 d.files_count.clone(),
                 None,
@@ -426,9 +433,9 @@ impl DetailPage {
             stat_tile(
                 "t-active",
                 Ic::FileText,
-                "When active",
+                t!("When active"),
                 d.active_tokens.clone(),
-                "Tokens, loaded on use",
+                t!("Tokens, loaded on use"),
                 None,
                 cx,
             )
@@ -436,9 +443,9 @@ impl DetailPage {
             stat_tile(
                 "t-session",
                 Ic::Zap,
-                "Every session",
+                t!("Every session"),
                 d.startup_tokens.clone(),
-                "Tokens, name and description",
+                t!("Tokens, name and description"),
                 None,
                 cx,
             )
@@ -446,7 +453,7 @@ impl DetailPage {
             stat_tile(
                 "t-version",
                 Ic::GitBranch,
-                "Version",
+                t!("Version"),
                 d.update_label.clone(),
                 d.update_summary.clone(),
                 None,
@@ -456,7 +463,7 @@ impl DetailPage {
         ]);
 
         let findings = (!d.findings.is_empty()).then(|| {
-            icon_section(Ic::HeartPulse, "Health", "", vec![], cx)
+            icon_section(Ic::HeartPulse, t!("Health"), "", vec![], cx)
                 .mb(px(GAP))
                 .child(
                     div().flex().flex_col().children(
@@ -478,9 +485,9 @@ impl DetailPage {
             };
             let mut tabs = vec![(Tab::Instructions, SharedString::from("SKILL.md"), None)];
             if has_changes {
-                tabs.push((Tab::Changes, "What changed".into(), None));
+                tabs.push((Tab::Changes, t!("What changed").into(), None));
             }
-            tabs.push((Tab::Files, "Files".into(), Some(d.files.len())));
+            tabs.push((Tab::Files, t!("Files").into(), Some(d.files.len())));
             let this = cx.entity().downgrade();
             let on_tab = Rc::new(move |t: Tab, _: &mut Window, cx: &mut App| {
                 this.update(cx, |this, cx| {
@@ -495,7 +502,7 @@ impl DetailPage {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(small(format!("On skills.sh: {}", d.update_summary), cx))
+                    .child(small(t!("On skills.sh: {}", d.update_summary), cx))
                     .child(diff_view(&d.diff, cx))
                     .into_any_element(),
                 Tab::Files => div()
@@ -530,63 +537,62 @@ impl DetailPage {
             .into_any_element()
         };
 
-        let used_by = icon_section(Ic::Bot, "Used by", d.usage.clone(), vec![], cx)
-            .child(if d.agents.is_empty() {
-                muted("No detected agent can see this skill.", cx).into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(d.agents.iter().enumerate().map(|(n, a)| {
-                        let (key, id) = (d.key.clone(), a.id.clone());
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().ellipsis().child(a.name.clone()))
-                                    .child(small(a.how.clone(), cx).ellipsis()),
-                            )
-                            .when(a.removable, |el| {
-                                el.child(
-                                    button(("agent-remove", n), "Remove")
-                                        .small()
-                                        .ghost()
-                                        .on_click(on_store(&self.store, move |s, cx| {
-                                            s.set_agent(key.clone(), id.clone(), false, cx)
-                                        })),
+        let used_by =
+            icon_section(Ic::Bot, t!("Used by"), d.usage.clone(), vec![], cx)
+                .child(if d.agents.is_empty() {
+                    muted(t!("No detected agent can see this skill."), cx).into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(d.agents.iter().enumerate().map(|(n, a)| {
+                            let (key, id) = (d.key.clone(), a.id.clone());
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().ellipsis().child(a.name.clone()))
+                                        .child(small(a.how.clone(), cx).ellipsis()),
                                 )
-                            })
-                    }))
-                    .into_any_element()
-            })
-            .when(!d.more_agents.is_empty(), |el| {
-                el.child(div().flex().flex_col().gap_1().pt_2().children(
-                    d.more_agents.iter().enumerate().map(|(n, (id, name))| {
-                        let (key, id) = (d.key.clone(), id.clone());
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(muted(name.clone(), cx))
-                            .child(
-                                button(("agent-add", n), "Add")
-                                    .small()
-                                    .on_click(on_store(&self.store, move |s, cx| {
+                                .when(a.removable, |el| {
+                                    el.child(
+                                        button(("agent-remove", n), t!("Remove"))
+                                            .small()
+                                            .ghost()
+                                            .on_click(on_store(&self.store, move |s, cx| {
+                                                s.set_agent(key.clone(), id.clone(), false, cx)
+                                            })),
+                                    )
+                                })
+                        }))
+                        .into_any_element()
+                })
+                .when(!d.more_agents.is_empty(), |el| {
+                    el.child(div().flex().flex_col().gap_1().pt_2().children(
+                        d.more_agents.iter().enumerate().map(|(n, (id, name))| {
+                            let (key, id) = (d.key.clone(), id.clone());
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(muted(name.clone(), cx))
+                                .child(button(("agent-add", n), t!("Add")).small().on_click(
+                                    on_store(&self.store, move |s, cx| {
                                         s.set_agent(key.clone(), id.clone(), true, cx)
-                                    })),
-                            )
-                    }),
-                ))
-            });
+                                    }),
+                                ))
+                        }),
+                    ))
+                });
         let fact = |label: &str, value: &str, mono_font: bool| {
             div()
                 .flex()
@@ -598,8 +604,8 @@ impl DetailPage {
                         .child(value.to_owned()),
                 )
         };
-        let facts = icon_section(Ic::FileText, "Details", "", vec![], cx)
-            .child(fact("Location", &d.location, true))
+        let facts = icon_section(Ic::FileText, t!("Details"), "", vec![], cx)
+            .child(fact(t!("Location"), &d.location, true))
             .child(
                 div()
                     .flex()
@@ -612,13 +618,13 @@ impl DetailPage {
                     )),
             )
             .when(!d.license.is_empty(), |el| {
-                el.child(fact("License", &d.license, false))
+                el.child(fact(t!("License"), &d.license, false))
             })
             .when(!d.compatibility.is_empty(), |el| {
-                el.child(fact("Requires", &d.compatibility, false))
+                el.child(fact(t!("Requires"), &d.compatibility, false))
             })
             .when(!d.allowed_tools.is_empty(), |el| {
-                el.child(fact("Pre-approved tools", &d.allowed_tools, false))
+                el.child(fact(t!("Pre-approved tools"), &d.allowed_tools, false))
             });
 
         page.child(header)

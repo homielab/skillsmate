@@ -87,15 +87,15 @@ pub async fn check_app_update(manual: bool) -> Result<AppUpdate, String> {
         url: String::new(),
     };
     let Some(repo) = release_repo() else {
-        return Ok(say("Update checks aren't set up for this build."));
+        return Ok(say(t!("Update checks aren't set up for this build.")));
     };
     Ok(match latest_release(&repo).await {
         Ok(Some(r)) if is_newer(&r.version, env!("CARGO_PKG_VERSION")) => AppUpdate {
-            status: format!("Version {} is available", r.version),
+            status: t!("Version {} is available", r.version),
             url: r.url,
         },
-        Ok(_) => say("You're on the latest version"),
-        Err(_) => say("Couldn't check for updates"),
+        Ok(_) => say(t!("You're on the latest version")),
+        Err(_) => say(t!("Couldn't check for updates")),
     })
 }
 
@@ -145,7 +145,7 @@ pub async fn set_auto_check(state: &AppState, on: bool) -> Result<bool, String> 
         settings
             .save(&env)
             .map(|()| on)
-            .map_err(|e| format!("Couldn't save the setting: {e}"))
+            .map_err(|e| t!("Couldn't save the setting: {}", e))
     })
     .await?
 }
@@ -156,14 +156,14 @@ pub async fn set_auto_check(state: &AppState, on: bool) -> Result<bool, String> 
 pub async fn checked_skill_md(path: PathBuf) -> Result<PathBuf, String> {
     blocking(move || {
         let real = std::fs::canonicalize(&path)
-            .map_err(|_| "This skill has no SKILL.md to open.".to_owned())?;
+            .map_err(|_| t!("This skill has no SKILL.md to open.").to_owned())?;
         let markdown = real
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("md"));
         if real.is_file() && markdown {
             Ok(real)
         } else {
-            Err("SKILL.md isn't a Markdown file, so it wasn't opened.".to_owned())
+            Err(t!("SKILL.md isn't a Markdown file, so it wasn't opened.").to_owned())
         }
     })
     .await?
@@ -194,7 +194,7 @@ pub fn checked_url(url: &str) -> Result<&str, String> {
         .any(|p| url.starts_with(p))
         || releases.is_some_and(|r| url.starts_with(&r));
     if !allowed || url.contains("..") || url.chars().any(char::is_whitespace) {
-        return Err("SkillsMate only opens skills.sh and its own release pages.".into());
+        return Err(t!("SkillsMate only opens skills.sh and its own release pages.").into());
     }
     Ok(url)
 }

@@ -168,7 +168,7 @@ pub async fn detail(state: &AppState, key: String) -> Result<Option<Detail>, Str
             .map(|(i, f)| FindingRow::new(i, f, String::new()))
             .collect();
         let update = st.updates.results.get(&key).map(|u| UpdateView {
-            label: u.state.label().to_owned(),
+            label: crate::i18n::tr(u.state.label()).to_owned(),
             kind: u.kind(),
             summary: if u.diff.is_empty() {
                 String::new()
@@ -215,9 +215,9 @@ fn build(input: Input) -> Detail {
             continue;
         }
         let how = match i.kind {
-            LinkKind::Canonical => "reads the main copy",
-            LinkKind::Symlink => "linked to the main copy",
-            LinkKind::Copy => "has its own copy",
+            LinkKind::Canonical => t!("reads the main copy"),
+            LinkKind::Symlink => t!("linked to the main copy"),
+            LinkKind::Copy => t!("has its own copy"),
         };
         agents.push(AgentUse {
             id: i.agent.to_owned(),
@@ -243,7 +243,7 @@ fn build(input: Input) -> Detail {
     let today = today();
     let (update_label, _, update_summary, diff, can_update) = match update {
         Some(u) => {
-            let can = u.label != "Up to date";
+            let can = u.label != t!("Up to date");
             (u.label, u.kind, u.summary, u.diff, can)
         }
         None => {
@@ -252,14 +252,14 @@ fn build(input: Input) -> Detail {
                 .as_deref()
                 .and_then(|d| relative_date(d, today))
             {
-                Some(r) => format!("Updated {r}"),
-                None if facts.source.is_some() => "Not checked yet".into(),
-                None => "Installed by hand".into(),
+                Some(r) => t!("Updated {}", r),
+                None if facts.source.is_some() => t!("Not checked yet").into(),
+                None => t!("Installed by hand").into(),
             };
             let label = if facts.source.is_some() {
-                "Unchecked"
+                t!("Unchecked")
             } else {
-                "Local"
+                t!("Local")
             };
             (label.to_owned(), 3, note, Vec::new(), false)
         }
@@ -287,7 +287,7 @@ fn build(input: Input) -> Detail {
         name: skill.meta.display_name(),
         description: skill.meta.description.clone(),
         version: skill.meta.version.clone().unwrap_or_default(),
-        source: facts.source.clone().unwrap_or_else(|| "Local".into()),
+        source: facts.source.clone().unwrap_or_else(|| t!("Local").into()),
         managed: facts.source.is_some(),
         location: pretty_path(skill.primary_path(), &home),
         links: SkillLinks::new(&skill, facts.source.as_deref()),

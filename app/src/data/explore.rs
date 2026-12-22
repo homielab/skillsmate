@@ -79,9 +79,9 @@ pub async fn search(state: &AppState, query: String) -> Result<CardList, String>
     let client = state
         .search
         .clone()
-        .ok_or("Online features are unavailable.")?;
+        .ok_or(t!("Online features are unavailable."))?;
     let (hits, ()) = tokio::join!(client.search(&query, None), official_for_search(state));
-    let hits = hits.map_err(|e| format!("Search failed: {e}"))?;
+    let hits = hits.map_err(|e| t!("Search failed: {}", e))?;
     Ok(results(&state.lock(), &query, hits))
 }
 
@@ -132,9 +132,9 @@ fn results(st: &State, query: &str, hits: Vec<SearchHit>) -> CardList {
         .collect();
     rows.sort_by_key(|r| !r.official);
     let status = if rows.is_empty() {
-        format!("No skills match \"{query}\".")
+        t!("No skills match \"{}\".", query)
     } else {
-        format!(
+        t!(
             "{}{} · install counts are reported to skills.sh and not verified",
             plural(rows.len(), "result", "results"),
             if rows.iter().any(|r| r.official) {
@@ -171,7 +171,7 @@ async fn fetch_official(state: &AppState, force: bool) -> Result<(), String> {
         let official = client
             .official()
             .await
-            .map_err(|e| format!("Couldn't load the official list: {e}"))?;
+            .map_err(|e| t!("Couldn't load the official list: {}", e))?;
         state.lock().explore.official = Some(official);
     }
     Ok(())
@@ -183,7 +183,7 @@ pub async fn starters(state: &AppState) -> Result<CardList, String> {
     fetch_official(state, false).await?;
     let st = state.lock();
     let Some(official) = &st.explore.official else {
-        return Err("Couldn't load the official list.".into());
+        return Err(t!("Couldn't load the official list.").into());
     };
     let installed = &st.library.installed;
     let rows: Vec<SkillCard> = official
@@ -220,7 +220,7 @@ pub async fn official(
     fetch_official(state, force).await?;
     let st = state.lock();
     let Some(official) = &st.explore.official else {
-        return Err("Couldn't load the official list.".into());
+        return Err(t!("Couldn't load the official list.").into());
     };
     let needle = filter.trim().to_lowercase();
     let installed = &st.library.installed;
@@ -272,7 +272,7 @@ pub async fn official(
     let total_skills: usize = official.owners.iter().map(|o| o.skill_count()).sum();
     Ok(OfficialView {
         rows,
-        status: format!(
+        status: t!(
             "{} from {} companies that build the technology",
             plural(total_skills, "skill", "skills"),
             official.owners.len()
@@ -296,7 +296,7 @@ pub async fn topics(state: &AppState, force: bool) -> Result<Vec<TopicRow>, Stri
         let topics = client
             .topics()
             .await
-            .map_err(|e| format!("Couldn't load topics: {e}"))?;
+            .map_err(|e| t!("Couldn't load topics: {}", e))?;
         let mut st = state.lock();
         if force {
             st.explore.topic_cache.clear();
@@ -338,7 +338,7 @@ pub async fn topic(state: &AppState, slug: String) -> Result<TopicView, String> 
             let detail = client
                 .topic(&slug)
                 .await
-                .map_err(|e| format!("Couldn't load this topic: {e}"))?;
+                .map_err(|e| t!("Couldn't load this topic: {}", e))?;
             state
                 .lock()
                 .explore
@@ -367,7 +367,7 @@ pub async fn topic(state: &AppState, slug: String) -> Result<TopicView, String> 
     let mine = rows.iter().filter(|r| r.installed).count();
     let mut status = plural(rows.len(), "skill", "skills");
     if mine > 0 {
-        status.push_str(&format!(" · {mine} installed"));
+        status.push_str(&t!(" · {} installed", mine));
     }
     Ok(TopicView {
         title: detail.title,
@@ -449,11 +449,11 @@ fn recommend_from_cache(st: &State) -> CardList {
         MAX_RECOMMENDATIONS,
     );
     let status = if recs.is_empty() && ex.official.is_none() {
-        "Couldn't reach skills.sh"
+        t!("Couldn't reach skills.sh")
     } else if st.library.installed.is_empty() {
-        "Popular official skills to start with"
+        t!("Popular official skills to start with")
     } else {
-        "Based on the skills you already use"
+        t!("Based on the skills you already use")
     };
     CardList {
         rows: recs

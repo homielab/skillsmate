@@ -43,7 +43,7 @@ fn agent_picker(confirm: &Confirm, store: &Entity<Store>, cx: &App) -> Option<St
             .gap_1()
             .max_h(px(160.))
             .overflow_y_scroll()
-            .child(small("Agents that get it", cx))
+            .child(small(t!("Agents that get it"), cx))
             .children(agents.iter().enumerate().map(|(n, agent)| {
                 let on = agent.locked || !s.skipped.contains(&agent.id);
                 let id = agent.id.clone();
@@ -68,7 +68,7 @@ fn agent_picker(confirm: &Confirm, store: &Entity<Store>, cx: &App) -> Option<St
                     )
                     .child(div().child(agent.name.clone()))
                     .when(agent.locked, |el| {
-                        el.child(small("reads the shared skills folder", cx))
+                        el.child(small(t!("reads the shared skills folder"), cx))
                     })
                     .when(!agent.locked, |el| {
                         el.cursor_pointer().on_click(move |_, _, cx| {
@@ -130,7 +130,7 @@ pub fn skill_menu(links: Rc<SkillLinks>, store: &Entity<Store>, cx: &App) -> Any
                     )
                     .child(
                         div().flex().justify_end().child(
-                            button("skill-menu-close", "Close")
+                            button("skill-menu-close", t!("Close"))
                                 .on_click(on_store(store, |s, cx| s.close_skill_menu(cx))),
                         ),
                     ),
@@ -253,7 +253,7 @@ pub fn confirm_dialog(confirm: Rc<Confirm>, store: &Entity<Store>, cx: &App) -> 
                             .gap_2()
                             .mt_1()
                             .child(
-                                button("dialog-cancel", "Cancel")
+                                button("dialog-cancel", t!("Cancel"))
                                     .on_click(on_store(store, |s, cx| s.dismiss_dialog(cx))),
                             )
                             .child(accept),
@@ -323,7 +323,7 @@ pub fn toast(toast: Toast, store: &Entity<Store>, cx: &App) -> AnyElement {
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .px_1()
-                            .child("Undo")
+                            .child(t!("Undo"))
                             .on_click(move |_, _, cx| store.update(cx, |s, cx| s.undo(cx))),
                     )
                 })
@@ -391,8 +391,9 @@ impl CommandPalette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Go to a page, skill or action…"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("Go to a page, skill or action…"))
+        });
         input.update(cx, |i, cx| i.focus(window, cx));
         let sub = cx.subscribe_in(
             &input,
@@ -467,41 +468,41 @@ fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
     let mut list: Vec<Command> = pages()
         .enumerate()
         .map(|(i, (page, label))| Command {
-            label: label.into(),
+            label: crate::i18n::tr(label).into(),
             hint: if i < 9 {
-                format!("Page · {}{}", if mac { "⌘" } else { "Ctrl " }, i + 1).into()
+                t!("Page · {}{}", if mac { "⌘" } else { "Ctrl " }, i + 1).into()
             } else {
-                "Page".into()
+                t!("Page").into()
             },
             run: go(page),
         })
         .collect();
     let st = store.clone();
     list.push(Command {
-        label: "New skill".into(),
-        hint: "Action".into(),
+        label: t!("New skill").into(),
+        hint: t!("Action").into(),
         run: Rc::new(move |cx| st.update(cx, |s, cx| s.new_skill(cx))),
     });
     let st = store.clone();
     list.push(Command {
-        label: "Install from GitHub or a folder".into(),
-        hint: "Action".into(),
+        label: t!("Install from GitHub or a folder").into(),
+        hint: t!("Action").into(),
         run: Rc::new(move |cx| st.update(cx, |s, cx| s.install_from(cx))),
     });
     let st = store.clone();
     list.push(Command {
-        label: "Refresh".into(),
+        label: t!("Refresh").into(),
         hint: if mac {
-            "Action · ⌘R".into()
+            t!("Action · ⌘R").into()
         } else {
-            "Action · Ctrl R".into()
+            t!("Action · Ctrl R").into()
         },
         run: Rc::new(move |cx| st.update(cx, |s, cx| s.refresh(cx))),
     });
     let st = store.clone();
     list.push(Command {
-        label: "Check for skill updates".into(),
-        hint: "Action".into(),
+        label: t!("Check for skill updates").into(),
+        hint: t!("Action").into(),
         run: Rc::new(move |cx| {
             st.update(cx, |s, cx| {
                 s.go(Page::Health, cx);
@@ -511,8 +512,8 @@ fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
     });
     let st = store.clone();
     list.push(Command {
-        label: "Check security audits".into(),
-        hint: "Action".into(),
+        label: t!("Check security audits").into(),
+        hint: t!("Action").into(),
         run: Rc::new(move |cx| {
             st.update(cx, |s, cx| {
                 s.go(Page::Audits, cx);
@@ -526,7 +527,7 @@ fn commands(store: &Entity<Store>, cx: &App) -> Vec<Command> {
             let key = skill.key.clone();
             list.push(Command {
                 label: skill.name.clone().into(),
-                hint: format!("Skill · {}", skill.source).into(),
+                hint: t!("Skill · {}", skill.source).into(),
                 run: Rc::new(move |cx| {
                     let key = key.clone();
                     st.update(cx, |s, cx| s.open_skill(key, cx))
@@ -602,7 +603,7 @@ impl Render for CommandPalette {
                     .track_scroll(&self.scroll)
                     .children(rows)
                     .when(self.matches.is_empty(), |el| {
-                        el.child(muted("Nothing matches.", cx).p_3())
+                        el.child(muted(t!("Nothing matches."), cx).p_3())
                     }),
             )
     }
@@ -664,42 +665,44 @@ impl Render for AccessScreen {
             .items_center()
             .justify_center()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_3()
-                    .max_w(px(460.))
-                    .text_center()
-                    .child(logo(56., cx))
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("Allow access to your skills"),
-                    )
-                    .child(body(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .max_w(px(460.))
+                .text_center()
+                .child(logo(56., cx))
+                .child(
+                    div()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(t!("Allow access to your skills")),
+                )
+                .child(body(
+                    t!(
                         "Coding agents keep their skills in folders inside your home folder, \
                          like ~/.claude/skills and ~/.agents/skills. macOS needs you to choose \
-                         your home folder once so SkillsMate can read and update them.",
-                        cx,
-                    ))
-                    .child(muted(
-                        "SkillsMate only changes skill folders, and backs up before every change.",
-                        cx,
-                    ))
-                    .child(
-                        button("grant", "Choose Home Folder…")
-                            .icon(Ic::FolderOpen)
-                            .primary()
-                            .on_click(grant),
-                    )
-                    .when(!self.home.is_empty(), |el| {
-                        el.child(small(format!("Your home folder is {}", self.home), cx))
-                    })
-                    .when(!self.error.is_empty(), |el| {
-                        el.child(div().text_color(p.danger).child(self.error.clone()))
-                    }),
-            )
+                         your home folder once so SkillsMate can read and update them."
+                    ),
+                    cx,
+                ))
+                .child(muted(
+                    t!("SkillsMate only changes skill folders, and backs up before every change."),
+                    cx,
+                ))
+                .child(
+                    button("grant", t!("Choose Home Folder…"))
+                        .icon(Ic::FolderOpen)
+                        .primary()
+                        .on_click(grant),
+                )
+                .when(!self.home.is_empty(), |el| {
+                    el.child(small(t!("Your home folder is {}", self.home), cx))
+                })
+                .when(!self.error.is_empty(), |el| {
+                    el.child(div().text_color(p.danger).child(self.error.clone()))
+                }),
+        )
     }
 }

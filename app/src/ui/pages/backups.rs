@@ -77,14 +77,14 @@ impl Render for BackupsPage {
             self.error.clone()
         } else {
             view.as_ref()
-                .map_or_else(|| "Loading…".to_owned(), |v| v.status.clone())
+                .map_or_else(|| t!("Loading…").to_owned(), |v| v.status.clone())
         };
         let header = page_header(
-            "Backups",
+            t!("Backups"),
             subtitle,
             view.is_none() && self.error.is_empty(),
             None,
-            vec![button("prune", format!("Delete older than {days} days…"))
+            vec![button("prune", t!("Delete older than {} days…", days))
                 .disabled(!has_rows)
                 .on_click(on_store(store, move |s, cx| {
                     s.act(cx, move |st| async move {
@@ -117,8 +117,8 @@ impl Render for BackupsPage {
         let Some(v) = view.filter(|v| !v.rows.is_empty()) else {
             return page.child(if self.view.is_some() {
                 empty_state(Ic::Archive,
-                    "No backups yet",
-                    "SkillsMate backs up a skill before it installs over, updates, removes, edits or fixes it.",
+                    t!("No backups yet"),
+                    t!("SkillsMate backs up a skill before it installs over, updates, removes, edits or fixes it."),
                     vec![],
                     cx,
                 )
@@ -151,30 +151,31 @@ impl Render for BackupsPage {
                         )
                         .child(small(row.size.clone(), cx).flex_none())
                         .when(row.restorable, |el| {
-                            el.child(
-                                button(("restore", i), "Restore…")
-                                    .small()
-                                    .on_click(on_store(store, move |s, cx| {
-                                        let id = restore_id.clone();
-                                        s.act(cx, move |st| async move {
-                                            actions::prepare_restore(&st, id).await.map(Some)
-                                        })
-                                    })),
-                            )
+                            el.child(button(("restore", i), t!("Restore…")).small().on_click(
+                                on_store(store, move |s, cx| {
+                                    let id = restore_id.clone();
+                                    s.act(cx, move |st| async move {
+                                        actions::prepare_restore(&st, id).await.map(Some)
+                                    })
+                                }),
+                            ))
                         })
-                        .child(button(("delete", i), "Delete…").small().danger().on_click(
-                            on_store(store, move |s, cx| {
-                                let id = delete_id.clone();
-                                s.act(cx, move |st| async move {
-                                    actions::prepare_delete_backup(&st, id).await.map(Some)
-                                })
-                            }),
-                        ))
+                        .child(
+                            button(("delete", i), t!("Delete…"))
+                                .small()
+                                .danger()
+                                .on_click(on_store(store, move |s, cx| {
+                                    let id = delete_id.clone();
+                                    s.act(cx, move |st| async move {
+                                        actions::prepare_delete_backup(&st, id).await.map(Some)
+                                    })
+                                })),
+                        )
                         .into_any_element()
                 })
                 .collect();
         page.child(toolbar(vec![
-            muted("Delete older than", cx).into_any_element(),
+            muted(t!("Delete older than"), cx).into_any_element(),
             chips("backup-age", days, ages, on_age, cx).into_any_element(),
         ]))
         .child(scrolled_part(

@@ -68,17 +68,18 @@ pub fn restore() -> Option<PathBuf> {
 /// Asks the user to choose their home folder. Returns it once access is
 /// granted and saved, or an error message to show.
 pub fn choose(expected: &Path) -> Result<PathBuf, String> {
-    let mtm = MainThreadMarker::new().ok_or("The folder picker must run on the main thread.")?;
+    let mtm =
+        MainThreadMarker::new().ok_or(t!("The folder picker must run on the main thread."))?;
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseDirectories(true);
     panel.setCanChooseFiles(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(false);
     panel.setShowsHiddenFiles(true);
-    panel.setMessage(Some(&NSString::from_str(
-        "Choose your home folder so SkillsMate can manage your agents' skills.",
-    )));
-    panel.setPrompt(Some(&NSString::from_str("Allow Access")));
+    panel.setMessage(Some(&NSString::from_str(t!(
+        "Choose your home folder so SkillsMate can manage your agents' skills."
+    ))));
+    panel.setPrompt(Some(&NSString::from_str(t!("Allow Access"))));
     let start =
         NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&expected.to_string_lossy()), true);
     panel.setDirectoryURL(Some(&start));
@@ -86,21 +87,20 @@ pub fn choose(expected: &Path) -> Result<PathBuf, String> {
     if panel.runModal() != NSModalResponseOK {
         return Err(String::new());
     }
-    let url = panel.URL().ok_or("No folder was chosen.")?;
+    let url = panel.URL().ok_or(t!("No folder was chosen."))?;
     let chosen = url
         .path()
         .map(|p| PathBuf::from(p.to_string()))
-        .ok_or("That folder can't be used.")?;
+        .ok_or(t!("That folder can't be used."))?;
     if chosen != expected {
-        return Err(format!(
+        return Err(t!(
             "Choose your home folder, {}, not {}.",
             expected.display(),
             chosen.display()
         ));
     }
-    let path = start_access(&url).ok_or("macOS didn't grant access to that folder.")?;
-    save_bookmark(&url)
-        .map_err(|e| format!("Couldn't remember access to your home folder: {e}"))?;
+    let path = start_access(&url).ok_or(t!("macOS didn't grant access to that folder."))?;
+    save_bookmark(&url).map_err(|e| t!("Couldn't remember access to your home folder: {}", e))?;
     Ok(path)
 }
 
@@ -121,7 +121,7 @@ fn save_bookmark(url: &NSURL) -> std::io::Result<()> {
             None,
         )
         .map_err(|e| std::io::Error::other(e.localizedDescription().to_string()))?;
-    let file = bookmark_file().ok_or_else(|| std::io::Error::other("no data folder"))?;
+    let file = bookmark_file().ok_or_else(|| std::io::Error::other(t!("no data folder")))?;
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
