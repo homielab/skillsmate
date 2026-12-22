@@ -232,8 +232,11 @@ impl InstalledPage {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(if checked { p.text } else { p.border })
-                            .when(checked, |el| el.bg(p.text).text_color(p.card).child("✓"))
-                            .text_size(px(11.)),
+                            .when(checked, |el| {
+                                el.bg(p.text)
+                                    .text_color(p.card)
+                                    .child(sized_icon(Ic::Check, 11.))
+                            }),
                     )
                     .child(
                         div()
@@ -269,7 +272,33 @@ impl InstalledPage {
                         .gap_2()
                         .flex_wrap()
                         .child(strong(list.from.clone()))
-                        .child(small(list.note.clone(), cx)),
+                        .child(small(list.note.clone(), cx))
+                        .when(list.skills.len() > 1, |el| {
+                            el.child(div().flex_1()).children(select_buttons(
+                                "select-found",
+                                f.picked.len(),
+                                list.skills.iter().filter(|s| !s.blocked).count(),
+                                listen(cx, |this, _, cx| {
+                                    if let Some(f) = &mut this.add {
+                                        if let Some(list) = &f.list {
+                                            f.picked = list
+                                                .skills
+                                                .iter()
+                                                .filter(|s| !s.blocked)
+                                                .map(|s| s.key.clone())
+                                                .collect();
+                                        }
+                                    }
+                                    cx.notify();
+                                }),
+                                listen(cx, |this, _, cx| {
+                                    if let Some(f) = &mut this.add {
+                                        f.picked.clear();
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                        }),
                 )
                 .child(list_card(rows.collect(), cx));
         }
@@ -691,14 +720,6 @@ impl InstalledPage {
                     }))
                     .into_any_element(),
             );
-            out.push(
-                button("clear-selection", "Clear selection")
-                    .ghost()
-                    .on_click(listen(cx, |this, _, cx| {
-                        this.take_selected(cx);
-                    }))
-                    .into_any_element(),
-            );
             return out;
         }
         let update_all = s
@@ -832,6 +853,27 @@ impl Render for InstalledPage {
                     .child(self.add_view(cx)),
             );
         }
+        if !self.shown.is_empty() {
+            // Beside the filters: what they show is what Select all takes.
+            tools.push(div().flex_1().into_any_element());
+            if !self.selected.is_empty() {
+                tools.push(
+                    small(format!("{} selected", self.selected.len()), cx).into_any_element(),
+                );
+            }
+            tools.extend(select_buttons(
+                "select-shown",
+                self.selected.len(),
+                self.shown.len(),
+                listen(cx, |this, _, cx| {
+                    this.selected = this.shown.iter().map(|r| r.key.clone()).collect();
+                    cx.notify();
+                }),
+                listen(cx, |this, _, cx| {
+                    this.take_selected(cx);
+                }),
+            ));
+        }
         let page = page.child(toolbar(tools));
         let page = if active == Filter::Unused && !self.shown.is_empty() {
             page.child(
@@ -840,17 +882,7 @@ impl Render for InstalledPage {
                     .items_center()
                     .gap(px(GAP))
                     .mb(px(GAP))
-                    .child(small(unused_note(&self.shown), cx).flex_1().min_w_0())
-                    .child(
-                        button("select-unused", "Select all")
-                            .icon(Ic::ListChecks)
-                            .small()
-                            .disabled(self.selected.len() == self.shown.len())
-                            .on_click(listen(cx, |this, _, cx| {
-                                this.selected = this.shown.iter().map(|r| r.key.clone()).collect();
-                                cx.notify();
-                            })),
-                    ),
+                    .child(small(unused_note(&self.shown), cx).flex_1().min_w_0()),
             )
         } else {
             page

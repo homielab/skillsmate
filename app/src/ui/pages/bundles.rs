@@ -144,7 +144,26 @@ impl BundlesPage {
                 "New group"
             },
             format!("{} picked", form.picked.len()),
-            vec![],
+            select_buttons(
+                "group-pick",
+                form.picked.len(),
+                skills.len(),
+                {
+                    let all = skills.to_vec();
+                    listen(cx, move |this, _, cx| {
+                        if let Some(form) = &mut this.form {
+                            form.picked = all.iter().cloned().collect();
+                        }
+                        cx.notify();
+                    })
+                },
+                listen(cx, |this, _, cx| {
+                    if let Some(form) = &mut this.form {
+                        form.picked.clear();
+                    }
+                    cx.notify();
+                }),
+            ),
             cx,
         )
         .mb(px(GAP))

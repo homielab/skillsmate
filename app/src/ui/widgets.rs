@@ -195,6 +195,31 @@ pub fn hint_icon(icon: Ic, cx: &App) -> Icon {
     sized_icon(icon, 13.).text_color(pal(cx).muted)
 }
 
+/// "Select all" and "Deselect all" for a list of check boxes, `picked` of
+/// `total` ticked. Each is off when it would change nothing.
+pub fn select_buttons(
+    id: &'static str,
+    picked: usize,
+    total: usize,
+    all: Handler,
+    none: Handler,
+) -> Vec<AnyElement> {
+    vec![
+        button((id, 0usize), "Select all")
+            .icon(Ic::ListChecks)
+            .small()
+            .disabled(picked >= total)
+            .on_click(all)
+            .into_any_element(),
+        button((id, 1usize), "Deselect all")
+            .icon(Ic::ListX)
+            .small()
+            .disabled(picked == 0)
+            .on_click(none)
+            .into_any_element(),
+    ]
+}
+
 /// Clickable text with a hover background, used for "‹ Back" and links.
 pub fn link_button(
     id: impl Into<ElementId>,

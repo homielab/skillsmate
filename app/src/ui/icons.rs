@@ -42,6 +42,7 @@ icons![
     Lightbulb,
     LayoutDashboard,
     ListChecks,
+    ListX,
     Package,
     Pencil,
     Plus,
