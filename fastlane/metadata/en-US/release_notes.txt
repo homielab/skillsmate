@@ -1,3 +1,5 @@
-SkillsMate is now a native app, rebuilt from the ground up in Rust. It opens faster, uses less memory and scrolls smoothly through long lists.
-Drag the window by its top edge, and use the standard Hide, Minimize and Edit menus.
-Recommendations on Discover load reliably right after launch.
+Preview a skill before you install it: its instructions, files, token cost and security findings.
+See every changed line before you confirm an update.
+Find skills you haven't used lately and turn them down together.
+Group your skills and switch whole groups on or off in each project.
+Install from GitHub or a folder, create your own skills, and restore any earlier version from Backups.

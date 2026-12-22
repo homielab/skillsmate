@@ -6348,7 +6348,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skills-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs 7.0.0",
  "futures-util",
@@ -6367,7 +6367,7 @@ dependencies = [
 
 [[package]]
 name = "skillsmate"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gpui-kit",
  "objc2 0.6.5",

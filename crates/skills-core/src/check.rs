@@ -101,7 +101,13 @@ pub fn check(root: &Path, allowed: Vec<Rule>) -> Result<Report> {
     std::fs::read_dir(&root).map_err(|e| Error::io(&root, e))?;
     let shown = |path: &Path| match path.strip_prefix(&root) {
         Ok(rel) if rel.as_os_str().is_empty() => ".".to_owned(),
-        Ok(rel) => sanitize_display(&rel.display().to_string()),
+        // The same on every system, so CI output can be compared.
+        Ok(rel) => sanitize_display(
+            &rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+        ),
         Err(_) => sanitize_display(&path.display().to_string()),
     };
     let mut dirs = Vec::new();
