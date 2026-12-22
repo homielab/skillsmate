@@ -3,6 +3,7 @@
 mod agents;
 mod audits;
 mod backups;
+mod bundles;
 mod detail;
 mod discover;
 mod groups;
@@ -46,6 +47,7 @@ pub fn make(page: Page, store: &Entity<Store>, window: &mut Window, cx: &mut App
         Page::Agents => cx
             .new(|cx| agents::AgentsPage::new(store, window, cx))
             .into(),
+        Page::Groups => cx.new(|cx| bundles::BundlesPage::new(store, cx)).into(),
         Page::Backups => cx.new(|cx| backups::BackupsPage::new(store, cx)).into(),
     }
 }

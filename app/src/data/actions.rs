@@ -59,6 +59,8 @@ pub enum Pending {
     DeleteBackup(String, String),
     /// Delete backups older than this many days.
     PruneBackups(u64),
+    /// Delete one of the user's skill groups, by name.
+    DeleteGroup(String),
     Fix(Finding),
     FixAllLinks(Vec<std::path::PathBuf>),
     /// A skill the user wrote: name, SKILL.md, and where it can go (like
@@ -165,7 +167,9 @@ pub(crate) fn ask(
             format!("Installing {}…", plural(items.len(), "skill", "skills"))
         }
         Pending::Restore(_, skill) => format!("Restoring {skill}…"),
-        Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleting…".to_owned(),
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_) => {
+            "Deleting…".to_owned()
+        }
         Pending::Fix(_) => "Fixing…".to_owned(),
         Pending::FixAllLinks(_) => "Removing broken links…".to_owned(),
         Pending::Visibility { .. } => "Saving…".to_owned(),
@@ -173,10 +177,10 @@ pub(crate) fn ask(
         Pending::Agent { add: true, .. } => "Adding…".to_owned(),
         Pending::Agent { .. } => "Removing…".to_owned(),
     };
-    // Deleted backups are gone for good.
+    // Deleted backups and groups are gone for good.
     let undo = !matches!(
         pending,
-        Pending::DeleteBackup(..) | Pending::PruneBackups(_)
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_)
     );
     let creates = matches!(pending, Pending::Create { .. });
     state.lock().actions.pending = Some(pending);
@@ -1484,6 +1488,13 @@ pub async fn confirm_pending(
     ) {
         return confirm_backup(state, env, pending).await;
     }
+    if let Pending::DeleteGroup(name) = pending {
+        let gone = name.clone();
+        blocking(move || skills_core::bundles::delete(&env, &gone))
+            .await?
+            .map_err(|e| format!("Couldn't finish: {e}"))?;
+        return Ok(format!("Deleted the group {name}"));
+    }
     if let Pending::Agent { agent, add, .. } = pending {
         return confirm_agent(state, env, skill, agent, add).await;
     }
@@ -1497,7 +1508,7 @@ pub async fn confirm_pending(
         Pending::UpdateMany(_) => "Updated",
         Pending::InstallMany(_) | Pending::InstallFrom(_) => "Installed",
         Pending::Restore(..) => "Restored",
-        Pending::DeleteBackup(..) | Pending::PruneBackups(_) => "Deleted",
+        Pending::DeleteBackup(..) | Pending::PruneBackups(_) | Pending::DeleteGroup(_) => "Deleted",
         Pending::Fix(_) => "Fixed",
         Pending::Visibility { .. } => "Changed",
         Pending::Create { .. } => "Created",
@@ -1569,6 +1580,7 @@ pub async fn confirm_pending(
             | Pending::Restore(..)
             | Pending::DeleteBackup(..)
             | Pending::PruneBackups(_)
+            | Pending::DeleteGroup(_)
             | Pending::Agent { .. } => return Err("Handled before.".to_owned()),
         }
         .map_err(|e| e.to_string())

@@ -38,6 +38,7 @@ pub enum Page {
     Official,
     Topics,
     Agents,
+    Groups,
     Backups,
 }
 
@@ -64,7 +65,11 @@ pub const NAV: &[(&str, &[(Page, &str)])] = &[
     ),
     (
         "Setup",
-        &[(Page::Agents, "Agents"), (Page::Backups, "Backups")],
+        &[
+            (Page::Agents, "Agents"),
+            (Page::Groups, "Groups"),
+            (Page::Backups, "Backups"),
+        ],
     ),
 ];
 
