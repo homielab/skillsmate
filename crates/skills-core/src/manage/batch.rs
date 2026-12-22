@@ -1,0 +1,168 @@
+//! Several operations under one backup, undone together.
+
+use crate::env::Env;
+use crate::error::{Error, Result};
+use crate::lock::write_atomic;
+use std::path::Path;
+
+use super::backup::{backups_dir, Backup, Manifest, Outcome};
+use super::undo::undo_dir;
+use super::util::move_dir;
+
+pub(super) const BATCH_ACTION: &str = "batch";
+
+/// What a batch did: the operations that worked, under one backup, and the
+/// skills that failed with why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchOutcome {
+    /// Undoes every operation that worked; `None` when none did.
+    pub backup_id: Option<String>,
+    pub done: Vec<Outcome>,
+    /// Skill name and error, in order.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Runs `op` for each item (an install, update or remove, each with its own
+/// backup) and keeps going when one fails. The backups of those that worked
+/// are gathered into one, so a single [`undo`](super::undo()) reverses the whole batch.
+pub fn batch<T>(
+    env: &Env,
+    items: &[T],
+    name: impl Fn(&T) -> String,
+    mut op: impl FnMut(&T) -> Result<Outcome>,
+) -> Result<BatchOutcome> {
+    let mut group = Backup::new(env, BATCH_ACTION, &format!("{} skills", items.len()))?;
+    let parts = group.dir.join("parts");
+    std::fs::create_dir(&parts).map_err(|e| Error::io(&parts, e))?;
+    let mut done = Vec::new();
+    let mut failed = Vec::new();
+    for item in items {
+        match op(item) {
+            Ok(outcome) => {
+                // Move it in at once, before a later operation prunes it.
+                // Numbered: two operations in one second can share an id.
+                let from = backups_dir(env).join(&outcome.backup_id);
+                let part = format!("{}-{}", group.m.parts.len(), outcome.backup_id);
+                move_dir(&from, &parts.join(&part))?;
+                group.m.parts.push(part);
+                group.save()?;
+                done.push(outcome);
+            }
+            Err(e) => failed.push((name(item), e.to_string())),
+        }
+    }
+    if done.is_empty() {
+        let _ = std::fs::remove_dir_all(&group.dir);
+        return Ok(BatchOutcome {
+            backup_id: None,
+            done,
+            failed,
+        });
+    }
+    group.m.skill = match done.as_slice() {
+        [one] => one.skill.clone(),
+        many => format!("{} skills", many.len()),
+    };
+    group.save()?;
+    let id = group.outcome(Vec::new(), None).backup_id;
+    Ok(BatchOutcome {
+        backup_id: Some(id),
+        done,
+        failed,
+    })
+}
+
+/// Reverses a batch, newest operation first. A part that can't be undone
+/// stops it; the parts not yet undone stay in the backup for another try.
+pub(super) fn undo_batch(env: &Env, dir: &Path, mut m: Manifest) -> Result<String> {
+    while let Some(part) = m.parts.last().cloned() {
+        if part.contains(['/', '\\']) || part.contains("..") {
+            return Err(Error::Parse("invalid backup id".into()));
+        }
+        undo_dir(env, &dir.join("parts").join(&part))?;
+        m.parts.pop();
+        let json = serde_json::to_string_pretty(&m).map_err(|e| Error::Json {
+            path: dir.join("manifest.json"),
+            source: e,
+        })?;
+        write_atomic(&dir.join("manifest.json"), json.as_bytes())?;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(m.skill)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::env::Scope;
+    use crate::files::FileMap;
+    use crate::manage::backup::list_backups;
+    use crate::manage::install::install;
+    use crate::manage::remove::remove;
+    use crate::manage::testkit::*;
+    use crate::manage::undo::undo;
+    use crate::scan::scan_scope;
+
+    #[test]
+    fn batch_keeps_going_past_a_failure_and_undoes_as_one() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let e = env(home.path());
+        let a = agents(&["claude-code"]);
+        for name in ["alpha", "beta"] {
+            install(&e, "acme/skills", &named(name, "v1"), &a).expect("install");
+        }
+        let skill_md = |name: &str| {
+            std::fs::read_to_string(home.path().join(format!(".agents/skills/{name}/SKILL.md")))
+                .unwrap_or_default()
+        };
+
+        // Update both; the bad one in the middle fails, the others still run.
+        let jobs = [named("alpha", "v2"), FileMap::new(), named("beta", "v2")];
+        let up = batch(
+            &e,
+            &jobs,
+            |_| "broken".into(),
+            |f| install(&e, "acme/skills", f, &a),
+        )
+        .expect("batch");
+        assert_eq!(up.done.len(), 2);
+        assert_eq!(up.failed.len(), 1);
+        assert!(skill_md("alpha").contains("v2") && skill_md("beta").contains("v2"));
+        let up_id = up.backup_id.expect("backup");
+
+        // Remove both and one from a project SkillsMate doesn't know, which
+        // fails.
+        let skills = scan_scope(&e, &Scope::Global).skills;
+        let mut unknown = skills[0].clone();
+        unknown.scope = Scope::Project(home.path().join("elsewhere"));
+        let targets = [skills[0].clone(), unknown, skills[1].clone()];
+        let gone = batch(&e, &targets, |s| s.meta.name.clone(), |s| remove(&e, s)).expect("batch");
+        assert_eq!((gone.done.len(), gone.failed.len()), (2, 1));
+        assert!(scan_scope(&e, &Scope::Global).skills.is_empty());
+        assert!(lock_names(&e).is_empty());
+
+        // One undo each restores everything the batch changed.
+        undo(&e, &gone.backup_id.expect("backup")).expect("undo remove");
+        let mut names = lock_names(&e);
+        names.sort();
+        assert_eq!(names, vec!["alpha", "beta"]);
+        assert_eq!(scan_scope(&e, &Scope::Global).skills.len(), 2);
+        assert_eq!(undo(&e, &up_id).expect("undo update"), "2 skills");
+        assert!(skill_md("alpha").contains("v1") && skill_md("beta").contains("v1"));
+        assert!(
+            list_backups(&e).len() == 2,
+            "only the two installs are left"
+        );
+
+        // Nothing worked: no backup at all.
+        let none = batch(
+            &e,
+            &[FileMap::new()],
+            |_| "x".into(),
+            |f| install(&e, "acme/skills", f, &a),
+        )
+        .expect("batch");
+        assert!(none.backup_id.is_none());
+        assert_eq!(list_backups(&e).len(), 2);
+    }
+}

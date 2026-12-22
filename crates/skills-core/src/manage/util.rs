@@ -1,0 +1,268 @@
+//! Shared by the operations: lockfile entries, path checks, links and
+//! folder moves.
+
+use crate::agents::{canonical_skills_dir, Agent};
+use crate::env::{Env, Scope};
+use crate::error::{Error, Result};
+use crate::lock::{
+    local_lock_path, read_global, read_local, read_local_writable, write_global, write_local,
+    GlobalLock, GlobalLockEntry, LocalLockEntry,
+};
+use crate::projects::known_projects;
+use std::path::{Path, PathBuf};
+
+use super::backup::Backup;
+
+/// Applies `change` to the skill's global lock entry when the lock is safely
+/// writable, recording the previous entry in the backup. Returns a note for
+/// the user when it couldn't write.
+pub(super) fn update_lock(
+    env: &Env,
+    backup: &mut Backup<'_>,
+    name: &str,
+    change: impl FnOnce(Option<&GlobalLockEntry>) -> Option<GlobalLockEntry>,
+) -> Result<Option<String>> {
+    let Some(mut lock) = read_global(env)?.into_writable() else {
+        return Ok(Some(
+            "The skills lockfile is from a different CLI version, so it wasn't changed.".into(),
+        ));
+    };
+    let previous = lock.skills.get(name).cloned();
+    if !backup.m.lock_touched {
+        backup.m.lock_before = previous.as_ref().and_then(|p| serde_json::to_value(p).ok());
+        backup.m.lock_touched = true;
+        backup.save()?;
+    }
+    match change(previous.as_ref()) {
+        Some(entry) => {
+            lock.skills.insert(name.to_owned(), entry);
+        }
+        None => {
+            lock.skills.shift_remove(name);
+        }
+    }
+    if lock == GlobalLock::default() && previous.is_none() {
+        return Ok(None);
+    }
+    write_global(env, &lock)?;
+    Ok(None)
+}
+
+/// Applies `change` to the skill's entry in a project's `skills-lock.json`,
+/// recording the previous entry in the backup. A lockfile that fails to parse
+/// is an error and stays untouched; one from a newer CLI is left alone with a
+/// note for the user.
+pub(super) fn update_local_lock(
+    project: &Path,
+    backup: &mut Backup<'_>,
+    name: &str,
+    change: impl FnOnce(Option<&LocalLockEntry>) -> Option<LocalLockEntry>,
+) -> Result<Option<String>> {
+    let Some(mut lock) = read_local_writable(project)? else {
+        return Ok(Some(
+            "The project's skills-lock.json is from a different CLI version, so it wasn't changed."
+                .into(),
+        ));
+    };
+    let existed = local_lock_path(project).symlink_metadata().is_ok();
+    let previous = lock.skills.get(name).cloned();
+    if !backup.m.lock_touched {
+        backup.m.lock_before = previous.as_ref().and_then(|p| serde_json::to_value(p).ok());
+        backup.m.lock_touched = true;
+        backup.m.lock_created = !existed;
+        backup.save()?;
+    }
+    let next = change(previous.as_ref());
+    if next.is_none() && previous.is_none() {
+        return Ok(None);
+    }
+    match next {
+        Some(entry) => {
+            lock.skills.insert(name.to_owned(), entry);
+        }
+        None => {
+            lock.skills.shift_remove(name);
+        }
+    }
+    write_local(project, &lock)?;
+    Ok(None)
+}
+
+/// Deletes a project lock left with no skills, when SkillsMate created it.
+pub(super) fn remove_empty_local_lock(project: &Path) -> Result<()> {
+    if let crate::lock::LockState::Loaded(lock) = read_local(project)? {
+        if lock.skills.is_empty() {
+            let path = local_lock_path(project);
+            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn scope_of(project: Option<&Path>) -> Scope {
+    project.map_or(Scope::Global, |p| Scope::Project(p.to_path_buf()))
+}
+
+/// Refuses a project folder that Claude Code or Codex didn't open.
+pub(super) fn ensure_known_project(env: &Env, dir: &Path) -> Result<()> {
+    if known_projects(env).iter().any(|p| p == dir) {
+        Ok(())
+    } else {
+        Err(Error::Refused(format!(
+            "{} isn't a project SkillsMate knows.",
+            dir.display()
+        )))
+    }
+}
+
+/// The agents a project install reaches: detected agents that read the
+/// canonical folder, create their project folder by default, or whose folder
+/// root is already in the project.
+pub fn project_agents(env: &Env, project: &Path) -> Vec<Agent> {
+    let scope = Scope::Project(project.to_path_buf());
+    crate::agents::detected_agents(env, Some(project))
+        .into_iter()
+        .filter(|a| a.id() != "universal")
+        .filter(|a| {
+            a.is_universal()
+                || a.creates_project_dir_by_default()
+                || a.skills_dir(env, &scope)
+                    .is_some_and(|d| project_root_exists(project, &d))
+        })
+        .collect()
+}
+
+/// Whether the first folder of `agent_dir` below `project` (such as
+/// `.claude` for `.claude/skills`) exists, the CLI's test for linking a
+/// project skill into an agent.
+pub(super) fn project_root_exists(project: &Path, agent_dir: &Path) -> bool {
+    agent_dir
+        .strip_prefix(project)
+        .ok()
+        .and_then(|rel| rel.components().next())
+        .is_some_and(|first| project.join(first).is_dir())
+}
+
+/// Every folder SkillsMate may change: the canonical skills folder and each
+/// agent's skills folder, global ones or, for a project, the project's.
+pub(super) fn managed_roots(env: &Env, project: Option<&Path>) -> Vec<PathBuf> {
+    let scope = scope_of(project);
+    let mut roots = vec![canonical_skills_dir(env, &scope)];
+    for agent in Agent::all() {
+        roots.extend(agent.skills_dir(env, &scope));
+        roots.extend(agent.other_dirs(env, &scope));
+    }
+    roots
+}
+
+/// Refuses paths that aren't a direct child of a managed skills folder.
+pub(super) fn ensure_managed(env: &Env, project: Option<&Path>, path: &Path) -> Result<()> {
+    let ok = path.parent().is_some_and(|parent| {
+        managed_roots(env, project).iter().any(|r| r == parent)
+            && path
+                .file_name()
+                .is_some_and(|n| !n.is_empty() && n != "." && n != "..")
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::PathEscape {
+            path: path.to_path_buf(),
+            base: canonical_skills_dir(env, &scope_of(project)),
+        })
+    }
+}
+
+/// Whether `link` is a link that resolves to `target`.
+pub(super) fn is_link_to(link: &Path, target: &Path) -> bool {
+    std::fs::read_link(link).is_ok()
+        && matches!(
+            (std::fs::canonicalize(link), std::fs::canonicalize(target)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
+/// Links `link` to `target` with a relative path, like the CLI does in a
+/// project, so the links still work when the project is moved or cloned. The
+/// path starts from the link folder's real location, in case it is a link
+/// itself. Windows gets an absolute link (the CLI uses a junction there).
+pub(super) fn link_dir_relative(target: &Path, link: &Path) -> Result<()> {
+    if cfg!(windows) {
+        return link_dir(target, link);
+    }
+    let parent = link.parent().unwrap_or(Path::new(""));
+    let from = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let to = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let rel = relative_path(&from, &to).unwrap_or(to);
+    link_raw(&rel, link)
+}
+
+/// The path from folder `from` to `to`; both absolute. `None` when they share
+/// no root.
+pub(super) fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if common == 0 {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for c in &to[common..] {
+        out.push(c);
+    }
+    Some(out)
+}
+
+/// Links `link` to the folder `target`: a symlink on Unix. On Windows a
+/// directory symlink needs Developer Mode, so fall back to a copy, as the CLI
+/// does when symlinks fail.
+pub(super) fn link_dir(target: &Path, link: &Path) -> Result<()> {
+    match link_raw(target, link) {
+        Ok(()) => Ok(()),
+        Err(_) if cfg!(windows) => copy_dir(target, link),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn link_raw(target: &Path, link: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(target, link).map_err(|e| Error::io(link, e))
+}
+
+#[cfg(windows)]
+pub(super) fn link_raw(target: &Path, link: &Path) -> Result<()> {
+    std::os::windows::fs::symlink_dir(target, link).map_err(|e| Error::io(link, e))
+}
+
+/// Moves a folder, copying across filesystems when a rename can't.
+pub(super) fn move_dir(from: &Path, to: &Path) -> Result<()> {
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_dir(from, to)?;
+            std::fs::remove_dir_all(from).map_err(|e| Error::io(from, e))
+        }
+        Err(e) => Err(Error::io(from, e)),
+    }
+}
+
+pub(super) fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    for entry in std::fs::read_dir(from)
+        .map_err(|e| Error::io(from, e))?
+        .flatten()
+    {
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        let meta = src.symlink_metadata().map_err(|e| Error::io(&src, e))?;
+        if meta.is_dir() {
+            copy_dir(&src, &dst)?;
+        } else if meta.is_file() {
+            std::fs::copy(&src, &dst).map_err(|e| Error::io(&src, e))?;
+        }
+    }
+    Ok(())
+}
