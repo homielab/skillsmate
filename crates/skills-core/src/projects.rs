@@ -37,18 +37,21 @@ pub(crate) fn read_capped(path: &Path) -> Option<String> {
     (text.len() as u64 <= MAX_CONFIG_BYTES).then_some(text)
 }
 
+/// Claude Code's `.claude.json`: in `$CLAUDE_CONFIG_DIR` when that is set,
+/// otherwise next to `~/.claude`.
+pub(crate) fn claude_json(env: &Env) -> PathBuf {
+    match env.path_var("CLAUDE_CONFIG_DIR") {
+        Some(dir) => dir.join(".claude.json"),
+        None => env.home().join(".claude.json"),
+    }
+}
+
 /// Project folders known to Claude Code and Codex that still exist, sorted.
 /// The home folder is left out: its skills are the global ones.
 pub fn known_projects(env: &Env) -> Vec<PathBuf> {
     let mut found: BTreeSet<PathBuf> = BTreeSet::new();
 
-    // Claude Code keeps `.claude.json` in `$CLAUDE_CONFIG_DIR` when that is
-    // set, otherwise next to `~/.claude`.
-    let claude_json = match env.path_var("CLAUDE_CONFIG_DIR") {
-        Some(dir) => dir.join(".claude.json"),
-        None => env.home().join(".claude.json"),
-    };
-    if let Some(text) = read_capped(&claude_json) {
+    if let Some(text) = read_capped(&claude_json(env)) {
         found.extend(claude_projects(&text));
     }
     if let Some(text) = read_capped(&codex_home(env).join("config.toml")) {

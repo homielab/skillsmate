@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Plugins shows the plugins you added on claude.ai and their skills, so you can tell where those skills in your sessions come from.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

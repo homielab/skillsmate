@@ -35,7 +35,7 @@ pub fn write_skill(dir: &Path, name: &str, description: &str) {
     std::fs::write(dir.join("SKILL.md"), skill_md(name, description)).expect("SKILL.md");
 }
 
-fn write(path: &Path, text: &str) {
+pub fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
     std::fs::write(path, text).expect("write");
 }

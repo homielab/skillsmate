@@ -6,13 +6,21 @@
 //! plugin is enabled in `settings.json`. These skills are in no skills folder,
 //! so the normal scan never sees them.
 //!
+//! Plugins added on claude.ai are not in that file. Claude Code copies them to
+//! `<claude dir>/plugins/synced/<organization id>_<account id>/`, one folder
+//! per account that ever signed in, each with a `manifest.json` naming its
+//! plugins. That layout is internal to Claude Code and undocumented, so every
+//! step of reading it gives up quietly. Only the signed-in account's folder
+//! is read, and whether such a plugin is turned on isn't recorded anywhere we
+//! know of, so [`Plugin::synced`] plugins carry no installs.
+//!
 //! Read-only and blocking; run it off the UI thread.
 
 use std::path::{Path, PathBuf};
 
 use crate::agents::claude_config_dir;
 use crate::env::Env;
-use crate::projects::read_capped;
+use crate::projects::{claude_json, read_capped};
 use crate::sanitize::is_within;
 use crate::scan::{list_skill_dirs, ScanProblem};
 use crate::skill_md::SkillMeta;
@@ -47,7 +55,11 @@ pub struct Plugin {
     pub version: Option<String>,
     /// The folder the plugin was installed into.
     pub path: PathBuf,
+    /// Where it is installed and enabled; empty for a synced plugin.
     pub installs: Vec<PluginInstall>,
+    /// Copied from the signed-in claude.ai account, which is where it is
+    /// managed: a folder removed here may be synced back.
+    pub synced: bool,
     pub skills: Vec<PluginSkill>,
     pub problems: Vec<ScanProblem>,
 }
@@ -73,10 +85,18 @@ impl Plugin {
     }
 }
 
-/// Installed Claude Code plugins, sorted by id. Plugins without skills are
-/// included, so the caller can say so.
+/// Claude Code plugins, installed here or synced from the signed-in claude.ai
+/// account, sorted by id. Plugins without skills are included, so the caller
+/// can say so.
 pub fn scan_plugins(env: &Env) -> Vec<Plugin> {
     let claude = claude_config_dir(env);
+    let mut plugins = installed_plugins(&claude);
+    plugins.extend(synced_plugins(env, &claude));
+    plugins.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
+    plugins
+}
+
+fn installed_plugins(claude: &Path) -> Vec<Plugin> {
     let Some(text) = read_capped(&claude.join("plugins").join("installed_plugins.json")) else {
         return Vec::new();
     };
@@ -93,7 +113,7 @@ pub fn scan_plugins(env: &Env) -> Vec<Plugin> {
             None => PluginScope::User,
         };
         let install = PluginInstall {
-            enabled: is_enabled(&claude, &scope, &id),
+            enabled: is_enabled(claude, &scope, &id),
             scope,
         };
         // One plugin per installed folder: scopes usually share it.
@@ -115,12 +135,114 @@ pub fn scan_plugins(env: &Env) -> Vec<Plugin> {
             version: entry.version,
             path,
             installs: vec![install],
+            synced: false,
             skills,
             problems,
         });
     }
-    plugins.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
     plugins
+}
+
+/// The marketplace part of a synced plugin's id, as Claude Code writes it.
+const SYNCED: &str = "synced";
+
+/// Plugins Claude Code copied from the signed-in claude.ai account.
+fn synced_plugins(env: &Env, claude: &Path) -> Vec<Plugin> {
+    let Some(account) = synced_account_dir(env, claude) else {
+        return Vec::new();
+    };
+    let Some(manifest) = read_capped(&account.join("manifest.json"))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(listed) = manifest.get("plugins").and_then(|p| p.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut plugins: Vec<Plugin> = Vec::new();
+    for entry in listed {
+        let text = |key: &str| {
+            entry
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        };
+        let Some(listed_name) = text("name") else {
+            continue;
+        };
+        let generation = entry.get("generation").and_then(|v| v.as_u64());
+        let Some(path) = synced_plugin_dir(&account, listed_name, generation) else {
+            continue;
+        };
+        if plugins.iter().any(|p| p.path == path) {
+            continue;
+        }
+        // The listed name can be an id; the plugin's own manifest has the
+        // name Claude Code lists its skills under.
+        let own = plugin_manifest(&path);
+        let own_text = |key: &str| {
+            own.as_ref()
+                .and_then(|json| json.get(key)?.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let name = own_text("name").unwrap_or_else(|| listed_name.to_owned());
+        let (skills, problems) = plugin_skills(&path);
+        plugins.push(Plugin {
+            id: format!("{name}@{SYNCED}"),
+            name,
+            marketplace: text("marketplaceName").unwrap_or_default().to_owned(),
+            version: own_text("version"),
+            path,
+            installs: Vec::new(),
+            synced: true,
+            skills,
+            problems,
+        });
+    }
+    plugins
+}
+
+/// The folder Claude Code syncs the signed-in account's plugins into.
+fn synced_account_dir(env: &Env, claude: &Path) -> Option<PathBuf> {
+    let json: serde_json::Value = serde_json::from_str(&read_capped(&claude_json(env))?).ok()?;
+    let account = json.get("oauthAccount")?;
+    let id = |key: &str| account.get(key)?.as_str().filter(|s| is_account_id(s));
+    let folder = format!("{}_{}", id("organizationUuid")?, id("accountUuid")?);
+    real_dir(claude.join("plugins").join("synced").join(folder))
+}
+
+/// Ids become a folder name, so only what a UUID is made of.
+fn is_account_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// A synced plugin's folder: its listed name, with `~g<generation>` added
+/// once it has been replaced. The name comes from a file, so it must be one
+/// plain folder name directly inside the account's folder.
+fn synced_plugin_dir(account: &Path, name: &str, generation: Option<u64>) -> Option<PathBuf> {
+    let mut parts = Path::new(name).components();
+    let plain = matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    if !plain || name.contains(['/', '\\']) {
+        return None;
+    }
+    generation
+        .map(|g| format!("{name}~g{g}"))
+        .into_iter()
+        .chain([name.to_owned()])
+        .find_map(|folder| real_dir(account.join(folder)))
+}
+
+/// `path` when it is a folder itself, not a link to one somewhere else.
+fn real_dir(path: PathBuf) -> Option<PathBuf> {
+    std::fs::symlink_metadata(&path)
+        .is_ok_and(|meta| meta.is_dir())
+        .then_some(path)
 }
 
 /// Projects named by project-scope installs in `installed_plugins.json`.
@@ -194,19 +316,21 @@ fn is_enabled(claude: &Path, scope: &PluginScope, id: &str) -> bool {
     })
 }
 
+/// The plugin's own manifest, when it has a readable one.
+fn plugin_manifest(root: &Path) -> Option<serde_json::Value> {
+    [
+        root.join(".claude-plugin").join("plugin.json"),
+        root.join("plugin.json"),
+    ]
+    .iter()
+    .find_map(|file| serde_json::from_str(&read_capped(file)?).ok())
+}
+
 /// Skills in the plugin's `skills/` folder and in the folders its manifest
 /// lists under `skills`.
 fn plugin_skills(root: &Path) -> (Vec<PluginSkill>, Vec<ScanProblem>) {
     let mut dirs = vec![root.join("skills")];
-    for manifest in [
-        root.join(".claude-plugin").join("plugin.json"),
-        root.join("plugin.json"),
-    ] {
-        let Some(json) = read_capped(&manifest)
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        else {
-            continue;
-        };
+    if let Some(json) = plugin_manifest(root) {
         let listed: Vec<&str> = match json.get("skills") {
             Some(serde_json::Value::String(s)) => vec![s.as_str()],
             Some(serde_json::Value::Array(list)) => {
@@ -221,7 +345,6 @@ fn plugin_skills(root: &Path) -> (Vec<PluginSkill>, Vec<ScanProblem>) {
                 dirs.push(dir);
             }
         }
-        break;
     }
 
     let mut skills: Vec<PluginSkill> = Vec::new();
@@ -345,5 +468,210 @@ mod tests {
             &serde_json::json!({"plugins": "nope"}),
         );
         assert!(scan_plugins(&env).is_empty());
+    }
+
+    const ORG: &str = "0a6f277c-d361-43b4-95b6-f25ed3168b2b";
+    const ME: &str = "a94a660d-57e4-4dbc-815d-47fabd80aeec";
+    const OTHER: &str = "21e006d1-2b7d-49da-95b0-4ad3ef9c6153";
+    const ID_NAMED: &str = "a6190374-55ce-4171-a8be-e5528fcdd517";
+
+    fn sign_in(home: &Path, account: &str) {
+        write_json(
+            &home.join(".claude.json"),
+            &serde_json::json!({"oauthAccount": {"organizationUuid": ORG, "accountUuid": account}}),
+        );
+    }
+
+    fn account_dir(home: &Path, account: &str) -> PathBuf {
+        home.join(".claude")
+            .join("plugins")
+            .join("synced")
+            .join(format!("{ORG}_{account}"))
+    }
+
+    /// A synced plugin folder with one skill and its own manifest.
+    fn write_synced(dir: &Path, name: &str, skill: &str) {
+        write_skill(&dir.join("skills").join(skill), skill);
+        write_json(
+            &dir.join(".claude-plugin").join("plugin.json"),
+            &serde_json::json!({"name": name, "version": "1.0.0"}),
+        );
+    }
+
+    fn synced(env: &Env) -> Vec<(String, Vec<String>)> {
+        scan_plugins(env)
+            .into_iter()
+            .filter(|p| p.synced)
+            .map(|p| {
+                let skills = p.skills.into_iter().map(|s| s.meta.name).collect();
+                (p.name, skills)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn synced_plugins_of_the_signed_in_account_are_read_under_their_real_names() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mine = account_dir(home.path(), ME);
+        write_synced(&mine.join(ID_NAMED), "agent-protocols", "handoff");
+        write_synced(&mine.join("engineering~g2"), "engineering", "standup");
+        // No manifest of its own: the listed name is all there is.
+        write_skill(&mine.join("commit-message/skills/commit"), "commit");
+        // A folder the manifest no longer lists.
+        write_synced(&mine.join("left-behind"), "left-behind", "stale");
+        write_json(
+            &mine.join("manifest.json"),
+            &serde_json::json!({"plugins": [
+                {"pluginId": "plugin_1", "name": ID_NAMED, "version": "0001",
+                 "marketplaceName": "directory"},
+                {"pluginId": "plugin_2", "name": "engineering", "generation": 2},
+                {"pluginId": "plugin_3", "name": "commit-message"},
+                {"pluginId": "plugin_3", "name": "commit-message"},
+                {"pluginId": "plugin_4", "name": "not-downloaded"},
+                {"pluginId": "plugin_5"},
+                "nonsense",
+            ]}),
+        );
+        // Another account on the same computer has the same plugin and more.
+        let theirs = account_dir(home.path(), OTHER);
+        write_synced(&theirs.join("engineering~g2"), "engineering", "standup");
+        write_synced(&theirs.join("design"), "design", "critique");
+        write_json(
+            &theirs.join("manifest.json"),
+            &serde_json::json!({"plugins": [
+                {"name": "engineering", "generation": 2}, {"name": "design"},
+            ]}),
+        );
+        sign_in(home.path(), ME);
+
+        let env = Env::new(home.path().to_path_buf(), []);
+        assert_eq!(
+            synced(&env),
+            [
+                ("agent-protocols".to_owned(), vec!["handoff".to_owned()]),
+                ("commit-message".to_owned(), vec!["commit".to_owned()]),
+                ("engineering".to_owned(), vec!["standup".to_owned()]),
+            ]
+        );
+        let plugins = scan_plugins(&env);
+        let protocols = &plugins[0];
+        assert_eq!(protocols.id, "agent-protocols@synced");
+        assert_eq!(protocols.marketplace, "directory");
+        assert_eq!(protocols.version.as_deref(), Some("1.0.0"));
+        assert_eq!(protocols.path, mine.join(ID_NAMED));
+        // Nothing says whether a synced plugin is on.
+        assert!(protocols.installs.is_empty() && !protocols.enabled_everywhere());
+
+        sign_in(home.path(), OTHER);
+        let names: Vec<String> = synced(&env).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["design", "engineering"]);
+    }
+
+    #[test]
+    fn synced_plugins_follow_the_claude_config_dir() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let config = home.path().join("profile");
+        let mine = config
+            .join("plugins")
+            .join("synced")
+            .join(format!("{ORG}_{ME}"));
+        write_synced(&mine.join("design"), "design", "critique");
+        write_json(
+            &mine.join("manifest.json"),
+            &serde_json::json!({"plugins": [{"name": "design"}]}),
+        );
+        sign_in(&config, ME);
+        let env = Env::new(
+            home.path().to_path_buf(),
+            [(
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                config.to_string_lossy().into_owned(),
+            )],
+        );
+        assert_eq!(synced(&env).len(), 1);
+    }
+
+    #[test]
+    fn a_missing_or_broken_sync_leaves_installed_plugins_alone() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let claude = home.path().join(".claude");
+        let local = claude.join("plugins").join("cache").join("local");
+        write_skill(&local.join("skills").join("deploy"), "deploy");
+        write_json(
+            &claude.join("plugins").join("installed_plugins.json"),
+            &serde_json::json!({"plugins": {"local@market": [{"scope": "user", "installPath": local}]}}),
+        );
+        let env = Env::new(home.path().to_path_buf(), []);
+        let only_local = |what: &str| {
+            let ids: Vec<String> = scan_plugins(&env).into_iter().map(|p| p.id).collect();
+            assert_eq!(ids, ["local@market"], "{what}");
+        };
+
+        only_local("not signed in, nothing synced");
+        let mine = account_dir(home.path(), ME);
+        write_synced(&mine.join("design"), "design", "critique");
+        write_json(
+            &mine.join("manifest.json"),
+            &serde_json::json!({"plugins": [{"name": "design"}]}),
+        );
+        only_local("not signed in");
+        write_json(
+            &home.path().join(".claude.json"),
+            &serde_json::json!({"oauthAccount": {"organizationUuid": 7}}),
+        );
+        only_local("an account without ids");
+
+        sign_in(home.path(), ME);
+        assert_eq!(scan_plugins(&env).len(), 2, "signed in");
+        std::fs::write(mine.join("manifest.json"), "{not json").expect("write");
+        only_local("a manifest that isn't JSON");
+        for changed in [
+            serde_json::json!({"plugins": {"design": {}}}),
+            serde_json::json!({"plugins": [{"name": 3}, {"title": "design"}, null]}),
+            serde_json::json!([]),
+        ] {
+            write_json(&mine.join("manifest.json"), &changed);
+            only_local("a manifest in another shape");
+        }
+        std::fs::remove_file(mine.join("manifest.json")).expect("remove");
+        only_local("no manifest");
+        sign_in(home.path(), OTHER);
+        only_local("an account with no synced folder");
+    }
+
+    #[test]
+    fn a_synced_manifest_cannot_lead_outside_the_accounts_folder() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mine = account_dir(home.path(), ME);
+        let theirs = account_dir(home.path(), OTHER);
+        write_synced(&theirs.join("design"), "design", "critique");
+        let outside = home.path().join("outside");
+        write_synced(&outside, "outside", "secret");
+        write_synced(&mine.join("nested").join("inner"), "inner", "deep");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, mine.join("linked")).expect("link");
+
+        let other_account = format!("../{ORG}_{OTHER}/design");
+        let absolute = outside.to_string_lossy().into_owned();
+        write_json(
+            &mine.join("manifest.json"),
+            &serde_json::json!({"plugins": [
+                {"name": other_account}, {"name": absolute}, {"name": "../../../../outside"},
+                {"name": ".."}, {"name": "."}, {"name": "nested/inner"},
+                {"name": "nested\\inner"}, {"name": "linked"},
+            ]}),
+        );
+        sign_in(home.path(), ME);
+        let env = Env::new(home.path().to_path_buf(), []);
+        assert!(synced(&env).is_empty());
+
+        // Nor can the account's ids.
+        write_json(
+            &home.path().join(".claude.json"),
+            &serde_json::json!({"oauthAccount": {
+                "organizationUuid": "../synced", "accountUuid": format!("{ORG}_{OTHER}"),
+            }}),
+        );
+        assert!(synced(&env).is_empty());
     }
 }

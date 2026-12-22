@@ -425,30 +425,45 @@ pub(crate) fn folder_name(path: &std::path::Path) -> String {
 
 // ---------------------------------------------------------------- plugins
 
+/// What is known about a plugin's skills being loaded, in the page's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Loaded {
+    Enabled,
+    /// Synced from claude.ai: nothing on this computer says whether it is on.
+    Synced,
+    Disabled,
+}
+
 fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
-    let mut groups: Vec<(bool, usize, SkillGroup)> = installed
+    let mut groups: Vec<(Loaded, usize, SkillGroup)> = installed
         .iter()
         .filter(|p| !p.skills.is_empty() || !p.problems.is_empty())
         .map(|p| plugin_group(env, p, used))
         .collect();
     // Loaded plugins first, the most expensive on top.
-    groups.sort_by(|(a_on, a_tokens, a), (b_on, b_tokens, b)| {
-        b_on.cmp(a_on)
+    groups.sort_by(|(a_state, a_tokens, a), (b_state, b_tokens, b)| {
+        a_state
+            .cmp(b_state)
             .then_with(|| b_tokens.cmp(a_tokens))
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
 
-    let loaded: Vec<&(bool, usize, SkillGroup)> = groups.iter().filter(|(on, ..)| *on).collect();
-    let skills: usize = loaded.iter().map(|(_, _, g)| g.skills.len()).sum();
+    let of = |state: Loaded| -> Vec<&(Loaded, usize, SkillGroup)> {
+        groups.iter().filter(|(s, ..)| *s == state).collect()
+    };
+    let count = |list: &[&(Loaded, usize, SkillGroup)]| -> usize {
+        list.iter().map(|(_, _, g)| g.skills.len()).sum()
+    };
+    let (loaded, synced) = (of(Loaded::Enabled), of(Loaded::Synced));
+    let disabled = of(Loaded::Disabled).len();
+    let skills = count(&loaded);
     let tokens: usize = loaded.iter().map(|(_, t, _)| t).sum();
-    let disabled = groups.len() - loaded.len();
 
-    let mut status = if groups.is_empty() {
-        "No Claude Code plugins with skills are installed".to_owned()
-    } else if loaded.is_empty() {
-        "No enabled Claude Code plugin has skills".to_owned()
-    } else {
-        format!(
+    let mut status = Vec::new();
+    if groups.is_empty() {
+        status.push("No Claude Code plugins with skills are installed".to_owned());
+    } else if !loaded.is_empty() {
+        status.push(format!(
             "{} from {} · {}",
             plural(skills, "skill", "skills"),
             plural(
@@ -457,19 +472,29 @@ fn plugins(env: &Env, installed: &[Plugin], used: &Used) -> GroupList {
                 "enabled Claude Code plugins"
             ),
             startup(tokens)
-        )
-    };
-    if disabled > 0 {
-        status.push_str(&format!(" · {disabled} disabled"));
+        ));
+    } else if synced.is_empty() {
+        status.push("No enabled Claude Code plugin has skills".to_owned());
     }
+    if !synced.is_empty() {
+        status.push(format!(
+            "{} from {} synced from claude.ai",
+            plural(count(&synced), "skill", "skills"),
+            plural(synced.len(), "plugin", "plugins")
+        ));
+    }
+    if disabled > 0 {
+        status.push(format!("{disabled} disabled"));
+    }
+    let badge = skills + count(&synced);
     GroupList {
         groups: groups.into_iter().map(|(_, _, g)| g).collect(),
-        status,
-        badge: skills,
+        status: status.join(" · "),
+        badge,
     }
 }
 
-fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (bool, usize, SkillGroup) {
+fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (Loaded, usize, SkillGroup) {
     let mut total = 0;
     let skills: Vec<GroupSkill> = plugin
         .skills
@@ -486,7 +511,21 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (bool, usize, SkillG
     let in_projects = plugin.enabled_projects();
     let on = everywhere || !in_projects.is_empty();
     let count = plural(skills.len(), "skill", "skills");
-    let (pill, summary) = if everywhere {
+    let state = match (plugin.synced, on) {
+        (true, _) => Loaded::Synced,
+        (false, true) => Loaded::Enabled,
+        (false, false) => Loaded::Disabled,
+    };
+    let (pill, summary) = if plugin.synced {
+        // Claude Code copies it from the account again, so there is nothing
+        // to change here, and no record of whether it is turned on.
+        (
+            "Synced from claude.ai".to_owned(),
+            format!(
+                "{count} · comes from your claude.ai account. To remove it, remove it on claude.ai: a folder deleted here can be synced back."
+            ),
+        )
+    } else if everywhere {
         (
             String::new(),
             format!("{count} · {} in every project", startup(total)),
@@ -530,8 +569,8 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (bool, usize, SkillG
         title: skills_core::sanitize::sanitize_display(&plugin.name),
         place: skills_core::sanitize::sanitize_display(&place.join(" · ")),
         pill,
-        off: !on,
-        warn: !on,
+        off: state == Loaded::Disabled,
+        warn: state == Loaded::Disabled,
         summary,
         skills,
         problems: plugin
@@ -549,7 +588,7 @@ fn plugin_group(env: &Env, plugin: &Plugin, used: &Used) -> (bool, usize, SkillG
         bulk: String::new(),
         trim: Vec::new(),
     };
-    (on, total, group)
+    (state, total, group)
 }
 
 // ------------------------------------------------------------- visibility
@@ -928,6 +967,68 @@ mod tests {
         assert_eq!(plugin.skills.len(), 1);
         assert!(plugin.skills[0].name.contains(PLUGIN_SKILL));
         assert!(plugin.skills[0].control.is_none() && plugin.skills[0].project.is_none());
+    }
+
+    #[test]
+    fn a_plugin_synced_from_claude_ai_is_shown_as_such_and_cant_be_changed() {
+        let home = testkit::home();
+        let (org, account) = ("0a6f277c-d361", "a94a660d-57e4");
+        let folder = home
+            .path()
+            .join(format!(".claude/plugins/synced/{org}_{account}"));
+        let id_named = "a6190374-55ce-4171-a8be-e5528fcdd517";
+        testkit::write_skill(
+            &folder.join(id_named).join("skills/handoff"),
+            "handoff",
+            &testkit::describe("handoff"),
+        );
+        testkit::write(
+            &folder.join(id_named).join(".claude-plugin/plugin.json"),
+            r#"{"name": "agent-protocols"}"#,
+        );
+        testkit::write(
+            &folder.join("manifest.json"),
+            &format!(
+                r#"{{"plugins": [{{"name": "{id_named}", "marketplaceName": "directory"}}]}}"#
+            ),
+        );
+        // Signed in, next to the projects the fixture already knows.
+        let claude_json = home.path().join(".claude.json");
+        let known = std::fs::read_to_string(&claude_json).expect("read");
+        let signed_in = known.replacen(
+            '{',
+            &format!(
+                r#"{{"oauthAccount": {{"organizationUuid": "{org}", "accountUuid": "{account}"}}, "#
+            ),
+            1,
+        );
+        testkit::write(&claude_json, &signed_in);
+        let before = groups(&testkit::home(), &Usage::default());
+        let g = groups(&home, &Usage::default());
+
+        let [local, synced] = g.plugins.groups.as_slice() else {
+            panic!("two plugins, got {}", g.plugins.groups.len());
+        };
+        assert!(local.pill.is_empty(), "the enabled plugin comes first");
+        assert_eq!(synced.title, "agent-protocols");
+        assert!(synced.pill.contains("claude.ai") && synced.summary.contains("claude.ai"));
+        assert!(synced.place.contains("directory"));
+        // Neither on nor off, and nothing to act on.
+        assert!(!synced.off && !synced.warn);
+        assert!(synced.scope.is_empty() && synced.bulk.is_empty() && synced.trim.is_empty());
+        let [skill] = synced.skills.as_slice() else {
+            panic!("one synced skill");
+        };
+        assert!(skill.control.is_none() && skill.project.is_none());
+        assert_eq!(g.plugins.badge(), before.plugins.badge() + 1);
+        assert!(g.plugins.status.contains("synced from claude.ai"));
+        // Whether it is loaded isn't known, so the listing leaves it out.
+        assert_eq!(g.listing.groups.len(), before.listing.groups.len());
+        assert!(g
+            .listing
+            .groups
+            .iter()
+            .all(|l| l.skills.iter().all(|s| !s.name.contains("handoff"))));
     }
 
     #[test]
