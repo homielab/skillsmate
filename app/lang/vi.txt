@@ -1598,6 +1598,9 @@ Không cài được bản cập nhật: {}
 the file isn't on the release page
 file không nằm trên trang release
 
+the file was signed for another version
+file được ký cho phiên bản khác
+
 View
 Xem
 

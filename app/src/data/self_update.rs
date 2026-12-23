@@ -58,6 +58,22 @@ pub fn can_install() -> bool {
     })
 }
 
+/// Whether a signature (the text of a minisign `.sig` file) was made for
+/// this version's file at `url`: the release signs "SkillsMate <version>
+/// <file>" along with the bytes, so an older or another system's signed file
+/// can't be passed off as this one.
+#[cfg_attr(not(feature = "self-update"), allow(dead_code))]
+fn signed_for(signature: &str, version: &str, url: &str) -> bool {
+    let file = url.rsplit('/').next().unwrap_or_default();
+    let file = file.split(['?', '#']).next().unwrap_or_default();
+    let wanted = format!("SkillsMate {version} {file}");
+    !file.is_empty()
+        && signature
+            .lines()
+            .filter_map(|line| line.strip_prefix("trusted comment: "))
+            .any(|comment| comment.trim_end() == wanted)
+}
+
 #[cfg(feature = "self-update")]
 mod updater {
     use std::path::PathBuf;
@@ -70,7 +86,7 @@ mod updater {
     };
     use skills_core::app_update::{download_prefix, github_repo, latest_manifest_url};
 
-    use super::Restart;
+    use super::{signed_for, Restart};
     use crate::data::state::blocking;
 
     /// The public half of the key that signs update files (minisign; the
@@ -138,7 +154,17 @@ mod updater {
             if !update.download_url.as_str().starts_with(&prefix) {
                 return Err(failed(t!("the file isn't on the release page")));
             }
+            // Checks the bytes and the signed comment against the key.
             let bytes = update.download().map_err(failed)?;
+            let signature = base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                update.signature.trim(),
+            )
+            .map_err(failed)?;
+            let signature = String::from_utf8_lossy(&signature);
+            if !signed_for(&signature, &update.version, update.download_url.as_str()) {
+                return Err(failed(t!("the file was signed for another version")));
+            }
             Ok(Downloaded { update, bytes })
         })
         .await?
@@ -189,6 +215,24 @@ pub use updater::{download, install, Downloaded};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signature_names_its_version_and_file() {
+        let sig = "untrusted comment: x\nRUQ=\ntrusted comment: SkillsMate 0.7.0 SkillsMate_0.7.0_x86_64.AppImage\nabc=\n";
+        let url = "https://example.com/v0.7.0/SkillsMate_0.7.0_x86_64.AppImage";
+        assert!(signed_for(sig, "0.7.0", url));
+        // An older signed file offered as a newer version, another system's
+        // file, or a comment that is not the signed one.
+        assert!(!signed_for(sig, "0.8.0", url));
+        assert!(!signed_for(
+            sig,
+            "0.7.0",
+            "https://example.com/SkillsMate_0.7.0_x64-setup.exe"
+        ));
+        let untrusted = sig.replace("trusted comment", "untrusted comment");
+        assert!(!signed_for(&untrusted, "0.7.0", url));
+        assert!(!signed_for("", "0.7.0", url));
+    }
 
     #[test]
     fn only_an_installed_copy_is_replaced() {

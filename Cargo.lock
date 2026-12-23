@@ -6434,6 +6434,7 @@ dependencies = [
 name = "skillsmate"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "cargo-packager-updater",
  "gpui-kit",
  "objc2 0.6.5",
