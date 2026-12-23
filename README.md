@@ -17,9 +17,13 @@
 
 ![SkillsMate Overview: skills installed, agents using them, what they cost every session and what needs attention](docs/screenshots/overview.png)
 
-| Installed | Skill details | Discover |
+| Installed | Skill details | Health |
 | --- | --- | --- |
-| ![Every global skill with its source, folder, use and the agents that load it](docs/screenshots/installed.png) | ![A skill's SKILL.md, token cost and the agents that use it](docs/screenshots/skill.png) | ![Recommendations from skills.sh based on the skills you already use](docs/screenshots/discover.png) |
+| ![Every global skill with its source, folder, how often it is used and the agents that load it](docs/screenshots/installed.png) | ![A skill's SKILL.md, token cost, health findings and the agents that use it](docs/screenshots/skill.png) | ![Problems, warnings and tips for every skill, and what they cost at every session start](docs/screenshots/health.png) |
+
+| Projects | Discover |
+| --- | --- |
+| ![The skills inside each project, what they add to every session and how often they are used](docs/screenshots/projects.png) | ![Recommendations from skills.sh based on the skills you already use](docs/screenshots/discover.png) |
 
 Free and open source, written in Rust with a native GPU-drawn interface ([GPUI](https://gpui.rs)). No account, no telemetry. English and Vietnamese.
 
