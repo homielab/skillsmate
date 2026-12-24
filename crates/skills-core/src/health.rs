@@ -16,6 +16,7 @@ use crate::agents::AgentId;
 use crate::files::{read_excluded_files, read_skill_files, script_files, FileMap};
 use crate::listing::Override;
 use crate::par;
+use crate::projects::ProjectSkills;
 use crate::scan::{InstalledSkill, LinkKind, ScanReport};
 use crate::security;
 use crate::skill_md::SkillMeta;
@@ -114,6 +115,12 @@ impl HealthReport {
             (Some(a), Some(b)) => !quiet(a) && !quiet(b),
             _ => true,
         });
+    }
+
+    /// Adds findings made outside [`check`], in their place.
+    pub fn add(&mut self, findings: Vec<Finding>) {
+        self.findings.extend(findings);
+        sort(&mut self.findings);
     }
 
     pub fn count(&self, severity: Severity) -> usize {
@@ -513,6 +520,83 @@ fn differing_copies(
 /// `path` with its links followed; `path` itself when that fails.
 fn real_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A project's skill Claude Code never uses, because a global
+/// (personal) skill has its name and wins.
+#[derive(Debug, Clone, Copy)]
+pub struct HiddenSkill<'a> {
+    /// The project's own skill.
+    pub skill: &'a InstalledSkill,
+    /// The folder Claude Code would read it from.
+    pub path: &'a Path,
+    /// The folder of the personal skill it uses instead.
+    pub personal: &'a Path,
+}
+
+/// The skills of `project` that personal skills hide from Claude Code.
+/// Other agents have their own order, so nothing is said about them.
+pub fn hidden_in_project<'a>(
+    global: &'a [InstalledSkill],
+    project: &'a [InstalledSkill],
+) -> Vec<HiddenSkill<'a>> {
+    fn claude_path(skill: &InstalledSkill) -> Option<&Path> {
+        let install = skill.installs.iter().find(|i| i.agent == "claude-code")?;
+        Some(&install.path)
+    }
+    project
+        .iter()
+        .filter_map(|skill| {
+            let path = claude_path(skill)?;
+            let personal = global
+                .iter()
+                .find(|g| g.meta.name == skill.meta.name)
+                .and_then(claude_path)?;
+            // A link to the personal skill's folder is that same skill.
+            (real_path(path) != real_path(personal)).then_some(HiddenSkill {
+                skill,
+                path,
+                personal,
+            })
+        })
+        .collect()
+}
+
+/// A warning for each hidden project skill that differs from the personal
+/// one; with the same content, nothing is lost.
+pub fn check_hidden(
+    global: &[InstalledSkill],
+    projects: &[ProjectSkills],
+    home: &Path,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for project in projects {
+        for hidden in hidden_in_project(global, &project.report.skills) {
+            let same = match (
+                read_skill_files(hidden.path),
+                read_skill_files(hidden.personal),
+            ) {
+                (Ok(own), Ok(personal)) => own == personal,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            findings.push(Finding::new(
+                Severity::Warning,
+                Some(&hidden.skill.meta.name),
+                "Hides a project's skill of the same name".into(),
+                format!(
+                    "In {}, Claude Code uses your global {} ({}) and never the project's own version ({}). Rename or remove one of them if you want the project's.",
+                    pretty_path(&project.dir, home),
+                    hidden.skill.meta.display_name(),
+                    pretty_path(hidden.personal, home),
+                    pretty_path(hidden.path, home)
+                ),
+            ));
+        }
+    }
+    findings
 }
 
 /// Why `name` breaks the spec's rules, if it does.
@@ -960,6 +1044,41 @@ mod tests {
             std::os::unix::fs::symlink(&s.installs[0].path, &s.installs[1].path).expect("link");
             assert!(found(s).is_empty(), "a link is the same copy");
         }
+    }
+
+    #[test]
+    fn a_global_skill_hides_a_project_skill_from_claude_code_only() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = home.path().join("app");
+        let hidden = |global: InstalledSkill, own: InstalledSkill| {
+            let project = ProjectSkills {
+                dir: dir.clone(),
+                report: ScanReport {
+                    skills: vec![own],
+                    ..ScanReport::default()
+                },
+            };
+            let global = [global];
+            (
+                hidden_in_project(&global, &project.report.skills).len(),
+                check_hidden(&global, &[project], home.path()),
+            )
+        };
+        let global = |agent| copies(home.path(), "pdf", &[(agent, "v1")]);
+        let own = |body| copies(&dir, "pdf", &[("claude-code", body)]);
+
+        let (n, found) = hidden(global("claude-code"), own("v2"));
+        assert_eq!((n, found.len()), (1, 1));
+        assert_eq!(found[0].skill.as_deref(), Some("pdf"));
+        assert!(found[0].detail.contains("app"));
+
+        // Same content: hidden, but nothing is lost.
+        let (n, found) = hidden(global("claude-code"), own("v1"));
+        assert_eq!((n, found.len()), (1, 0));
+        // Claude Code doesn't have the global one.
+        assert_eq!(hidden(global("codex"), own("v2")).0, 0);
+        // The project's is the global one.
+        assert_eq!(hidden(global("claude-code"), global("claude-code")).0, 0);
     }
 
     #[test]

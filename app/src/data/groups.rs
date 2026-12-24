@@ -4,7 +4,9 @@
 //! Read-only.
 
 use skills_core::files::{read_excluded_files, read_skill_files};
-use skills_core::health::{pretty_path, round_k, startup_tokens};
+use skills_core::health::{
+    check_hidden, hidden_in_project, pretty_path, round_k, startup_tokens, Finding,
+};
 use skills_core::listing::{
     likely_dropped, simulate, Candidate, Listing, ListingSettings, Override, Shown,
     DEFAULT_WINDOW_TOKENS,
@@ -99,6 +101,8 @@ pub struct Groups {
     pub projects: GroupList,
     pub plugins: GroupList,
     pub listing: GroupList,
+    /// Project skills a global skill hides from Claude Code, for Health.
+    pub hidden: Vec<Finding>,
 }
 
 impl GroupList {
@@ -130,6 +134,7 @@ pub fn scan(env: &Env, global: &[InstalledSkill], usage: &Usage, today: Today) -
         projects: projects(env, known, &scanned, &used),
         plugins: plugins(env, &installed, &used),
         listing: listing(env, global, &scanned, &installed, &used),
+        hidden: check_hidden(global, &scanned, env.home()),
     }
 }
 
@@ -815,7 +820,7 @@ fn listing(
         }
         add_plugin_skills(&mut all, own_plugins.into_iter());
 
-        Some(listing_group(
+        let (is_over, mut group) = listing_group(
             env,
             folder_name(&project.dir),
             pretty_path(&project.dir, env.home()),
@@ -823,7 +828,21 @@ fn listing(
             &all,
             &ListingSettings::read(env, Some(&project.dir)),
             used,
-        ))
+        );
+        // Its own skills a global one hides: shown last, at no cost.
+        for hidden in hidden_in_project(global, &project.report.skills) {
+            let note = t!("This project · your global skill with this name is used instead");
+            let (_, mut row) = skill_row(
+                env,
+                &hidden.skill.meta,
+                hidden.path,
+                hidden.path,
+                note.to_owned(),
+            );
+            row.tokens = t!("not listed").to_owned();
+            group.skills.push(row);
+        }
+        Some((is_over, group))
     });
     for (is_over, group) in per_project.into_iter().flatten() {
         over += usize::from(is_over);
@@ -1283,6 +1302,40 @@ mod tests {
             .expect("the project's listing");
         assert_eq!(project.skills.len(), global.skills.len() + 1);
         assert!(list.trim(&scope).is_empty());
+    }
+
+    #[test]
+    fn a_project_skill_hidden_by_a_global_one_is_shown_as_not_listed() {
+        let home = testkit::home();
+        let scope = testkit::project(&home).display().to_string();
+        let project_listing = || {
+            let g = groups(&home, &Usage::default());
+            let group = g.listing.groups.into_iter().find(|g| g.scope == scope);
+            (group.expect("the project's listing"), g.hidden)
+        };
+        let (before, hidden) = project_listing();
+        assert!(hidden.is_empty());
+
+        let own = testkit::project(&home).join(".claude/skills").join(LOCAL);
+        testkit::write_skill(&own, LOCAL, "The project's own notes, for its releases.");
+        let (after, hidden) = project_listing();
+        assert_eq!(after.summary, before.summary, "it costs nothing");
+        assert_eq!(after.skills.len(), before.skills.len() + 1);
+        let row = after.skills.last().expect("rows");
+        assert_eq!(row.name, LOCAL);
+        assert_eq!(row.tokens, t!("not listed"));
+        assert!(
+            row.control.is_none(),
+            "a change would act on the global one"
+        );
+        let [finding] = hidden.as_slice() else {
+            panic!("one finding, got {}", hidden.len());
+        };
+        assert_eq!(finding.skill.as_deref(), Some(LOCAL));
+
+        // Health has it too.
+        let st = testkit::scanned(&home);
+        assert!(st.lock().library.health.findings.contains(finding));
     }
 
     #[test]

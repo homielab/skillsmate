@@ -1445,6 +1445,9 @@ Loại thay đổi này chỉ hoàn tác được ngay sau khi làm.
 This project
 Project này
 
+This project · your global skill with this name is used instead
+Project này · skill global cùng tên của bạn được dùng thay
+
 This skill has no SKILL.md to open.
 Skill này không có SKILL.md để mở.
 
@@ -2202,6 +2205,9 @@ Không agent nào thấy
 
 Agents have different versions
 Các agent có phiên bản khác nhau
+
+Hides a project's skill of the same name
+Che mất skill cùng tên của một project
 
 Name doesn't follow the Agent Skills spec
 Tên không theo chuẩn Agent Skills

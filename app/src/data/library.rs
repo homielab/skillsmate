@@ -702,7 +702,9 @@ fn scan(env: &Env) -> LibraryState {
         projects,
         plugins,
         listing,
+        hidden,
     } = groups::scan(env, &report.skills, &usage, today);
+    health.add(hidden);
     let startup = crate::data::health::startup_tile(&health);
     let mut overview = overview(&summary, today, lock_note, startup);
     if summary.total == 0 {
