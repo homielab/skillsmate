@@ -56,7 +56,7 @@ It reads and writes the same files as the [`skills` CLI](https://github.com/verc
 | System | Get it |
 | --- | --- |
 | **macOS** 11+, Apple silicon and Intel | [Mac App Store](https://apps.apple.com/app/skillsmate-agent-skills/id6833176697) · `brew install --cask homielab/tap/skillsmate` · [.dmg](https://github.com/homielab/skillsmate/releases/latest) |
-| **Windows**, x64 | Scoop (below) · [installer](https://github.com/homielab/skillsmate/releases/latest) · Microsoft Store (coming soon) |
+| **Windows**, x64 | [Microsoft Store](https://apps.microsoft.com/detail/9P09X6FFRK8P) · Scoop (below) · [installer](https://github.com/homielab/skillsmate/releases/latest) |
 | **Ubuntu** 22.04+ | PPA (below) · [.deb](https://github.com/homielab/skillsmate/releases/latest) |
 | **Other Linux**, x86-64 | [AppImage](https://github.com/homielab/skillsmate/releases/latest) |
 
