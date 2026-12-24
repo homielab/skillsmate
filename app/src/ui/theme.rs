@@ -100,6 +100,33 @@ pub fn pal(cx: &App) -> Palette {
     *cx.global::<Palette>()
 }
 
+/// Windows draws the title bar and GPUI colours it after the system, so with
+/// `SKILLSMATE_THEME` set it would stay in the system's colour.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn title_bar(window: &Window, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let on = i32::from(dark);
+    // SAFETY: the handle is this live window's, and `on` is the 4-byte BOOL
+    // the attribute takes, alive for the whole call.
+    unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get() as _,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            std::ptr::from_ref(&on).cast(),
+            4,
+        );
+    }
+}
+
 /// Sets light or dark: `SKILLSMATE_THEME` when set, else the window's
 /// (the system's) appearance. Also themes the text fields, which come from
 /// gpui-component.
@@ -112,6 +139,10 @@ pub fn apply(window: &mut Window, cx: &mut App) {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
+    #[cfg(windows)]
+    if crate::data::app::theme_override().is_some() {
+        title_bar(window, dark);
+    }
     let palette = if dark {
         Palette::dark()
     } else {

@@ -28,6 +28,11 @@ objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSData", "NSError", "NSString", "NSURL", "NSArray"] }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSResponder", "NSApplication", "NSRunningApplication"] }
 
+# The title bar's colour when `SKILLSMATE_THEME` overrides the system (`ui/theme.rs`).
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
 # The .exe icon (build.rs). Windows packages are only built on Windows.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

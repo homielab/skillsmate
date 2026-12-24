@@ -6,6 +6,10 @@
 - Health warns when agents have different versions of the same skill and there is no main copy to compare them with.
 - Health and Visibility tell you when a global skill hides a project's skill of the same name from Claude Code.
 
+### Fixed
+- Windows: with `SKILLSMATE_THEME` set, the title bar takes the app's light or dark colour instead of staying in the system's.
+- An update is installed only when its signature names that exact version and file, so a file signed for another version or system is refused.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
