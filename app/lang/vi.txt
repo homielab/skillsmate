@@ -2200,6 +2200,9 @@ Không kiểm tra được
 Not visible to any agent
 Không agent nào thấy
 
+Agents have different versions
+Các agent có phiên bản khác nhau
+
 Name doesn't follow the Agent Skills spec
 Tên không theo chuẩn Agent Skills
 

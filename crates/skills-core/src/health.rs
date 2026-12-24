@@ -124,6 +124,16 @@ impl HealthReport {
     }
 }
 
+/// Worst first, then by skill.
+fn sort(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| {
+        a.severity
+            .cmp(&b.severity)
+            .then_with(|| a.skill.cmp(&b.skill))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+}
+
 /// Shows a path relative to the home folder (`~/.claude/skills/x`).
 pub fn pretty_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
@@ -225,7 +235,7 @@ pub fn check_listed(
         }
         let files = read.unwrap_or_default();
         let profile = profile(skill, &files);
-        check_skill(skill, &files, &profile, &display_name, &mut found);
+        check_skill(skill, &files, &profile, home, &display_name, &mut found);
         let rest = rest.unwrap_or_default();
         for risk in security::scan_with(&files, &rest, Some(&skill.meta)) {
             found.push(Finding::new(
@@ -291,12 +301,7 @@ pub fn check_listed(
         }
     }
 
-    findings.sort_by(|a, b| {
-        a.severity
-            .cmp(&b.severity)
-            .then_with(|| a.skill.cmp(&b.skill))
-            .then_with(|| a.title.cmp(&b.title))
-    });
+    sort(&mut findings);
     HealthReport {
         findings,
         profiles,
@@ -318,6 +323,7 @@ fn check_skill(
     skill: &InstalledSkill,
     files: &FileMap,
     profile: &SkillProfile,
+    home: &Path,
     display_name: &impl Fn(AgentId) -> &'static str,
     out: &mut Vec<Finding>,
 ) {
@@ -356,6 +362,8 @@ fn check_skill(
                 out.push(f);
             }
         }
+    } else if let Some(f) = differing_copies(skill, home, display_name) {
+        out.push(f);
     }
 
     // Name rules.
@@ -445,6 +453,66 @@ fn check_skill(
             format!("{list}{more}.{tools} Review scripts before trusting a skill from someone you don't know."),
         ));
     }
+}
+
+/// Without a main copy no version is the right one, so there is nothing to
+/// relink to: says which agents have which version of `skill`, when the
+/// copies in their folders differ.
+fn differing_copies(
+    skill: &InstalledSkill,
+    home: &Path,
+    display_name: &impl Fn(AgentId) -> &'static str,
+) -> Option<Finding> {
+    // Agents that share a folder, or link to the same one, have one copy.
+    let mut folders: Vec<(PathBuf, &Path, Vec<&'static str>)> = Vec::new();
+    for install in &skill.installs {
+        let real = real_path(&install.path);
+        let agent = display_name(install.agent);
+        match folders.iter_mut().find(|(r, ..)| *r == real) {
+            Some((.., agents)) => agents.push(agent),
+            None => folders.push((real, &install.path, vec![agent])),
+        }
+    }
+    if folders.len() < 2 {
+        return None;
+    }
+    // One that can't be read isn't known to differ.
+    let copies: Vec<(FileMap, &Path, Vec<&'static str>)> = folders
+        .into_iter()
+        .filter_map(|(real, path, agents)| Some((read_skill_files(&real).ok()?, path, agents)))
+        .collect();
+    let (first, ..) = copies.first()?;
+    if copies.iter().all(|(files, ..)| files == first) {
+        return None;
+    }
+    let places: Vec<String> = copies
+        .iter()
+        .map(|(_, path, agents)| {
+            let more = agents.len().saturating_sub(3);
+            let named = agents[..agents.len() - more].join(", ");
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            format!("{named}{more} ({})", pretty_path(path, home))
+        })
+        .collect();
+    Some(Finding::new(
+        Severity::Warning,
+        Some(&skill.meta.name),
+        "Agents have different versions".into(),
+        format!(
+            "The copies of {} aren't all the same, so it behaves differently depending on the agent: {}. There is no main copy to go by: compare them and keep the version you want in each folder.",
+            skill.meta.display_name(),
+            places.join("; ")
+        ),
+    ))
+}
+
+/// `path` with its links followed; `path` itself when that fails.
+fn real_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Why `name` breaks the spec's rules, if it does.
@@ -833,6 +901,65 @@ mod tests {
             .expect("drift finding");
         assert_eq!(f.fix, Some(Fix::RelinkCopy));
         assert_eq!(f.path.as_deref(), Some(copy.as_path()));
+    }
+
+    /// Installs of `name`, one per agent, in folders of `home` with `bodies`.
+    fn copies(home: &Path, name: &str, bodies: &[(AgentId, &str)]) -> InstalledSkill {
+        let mut s = skill(name, GOOD, "", &[]);
+        for (agent, body) in bodies {
+            let path = home.join(agent).join(name);
+            std::fs::create_dir_all(&path).expect("mkdir");
+            std::fs::write(path.join("SKILL.md"), body).expect("write");
+            s.installs.push(AgentInstall {
+                agent,
+                path,
+                kind: LinkKind::Copy,
+            });
+        }
+        s
+    }
+
+    #[test]
+    fn copies_that_differ_without_a_main_copy_are_flagged() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let found = |s: InstalledSkill| {
+            let report = ScanReport {
+                skills: vec![s],
+                ..ScanReport::default()
+            };
+            check(&report, home.path(), |id| id).findings
+        };
+
+        let same = copies(
+            home.path(),
+            "same",
+            &[("claude-code", "v1"), ("codex", "v1")],
+        );
+        assert!(found(same).is_empty());
+
+        let s = copies(
+            home.path(),
+            "pdf",
+            &[("claude-code", "v1"), ("codex", "v2")],
+        );
+        let [f] = &found(s.clone())[..] else {
+            panic!("one finding");
+        };
+        assert_eq!(f.skill.as_deref(), Some("pdf"));
+        assert!(f.detail.contains("claude-code (") && f.detail.contains("codex ("));
+        assert!(f.fix.is_none(), "no version is the right one");
+
+        // One that can't be read isn't known to differ.
+        std::fs::remove_dir_all(&s.installs[1].path).expect("remove");
+        assert!(!found(s.clone())
+            .iter()
+            .any(|f| f.detail.contains("codex (")));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&s.installs[0].path, &s.installs[1].path).expect("link");
+            assert!(found(s).is_empty(), "a link is the same copy");
+        }
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Health warns when agents have different versions of the same skill and there is no main copy to compare them with.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
