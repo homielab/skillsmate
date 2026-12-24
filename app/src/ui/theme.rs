@@ -142,6 +142,9 @@ pub fn apply(window: &mut Window, cx: &mut App) {
     #[cfg(windows)]
     if crate::data::app::theme_override().is_some() {
         title_bar(window, dark);
+        // When the system's appearance changes, GPUI colours the bar after
+        // this runs: do it again once it is done.
+        window.on_next_frame(move |window, _| title_bar(window, dark));
     }
     let palette = if dark {
         Palette::dark()
