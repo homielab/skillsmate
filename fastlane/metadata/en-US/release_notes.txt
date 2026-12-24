@@ -1,5 +1,3 @@
-Projects is a short list now: click a project to see its skills.
-Overview shows what your skills cost at the start of every session.
-Plugins you added on claude.ai show up under Plugins.
-SkillsMate is in Vietnamese too: pick the language on About.
-A new About page: what's new, feedback and updates in one place.
+Health warns when your agents have different versions of the same skill.
+Health tells you when a global skill hides a project's skill of the same name.
+Visibility marks those hidden skills in the project's list.

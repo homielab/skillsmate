@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Added
 - Health warns when agents have different versions of the same skill and there is no main copy to compare them with.
 - Health and Visibility tell you when a global skill hides a project's skill of the same name from Claude Code.

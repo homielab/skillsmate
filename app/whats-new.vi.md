@@ -1,6 +1,11 @@
 <!-- What's New in Vietnamese: the same releases and the same number of lines
      as whats-new.md, written naturally, not word for word. -->
 
+## 0.7.0
+- Health cảnh báo khi các agent đang giữ những bản khác nhau của cùng một skill.
+- Health cho biết khi một skill global che mất skill cùng tên của project.
+- Visibility đánh dấu các skill bị che đó trong danh sách của project.
+
 ## 0.6.0
 - Projects giờ là một danh sách gọn: bấm vào project để xem skill của nó.
 - Overview cho biết skill của bạn tốn bao nhiêu token mỗi lần mở session.

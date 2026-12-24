@@ -3,6 +3,11 @@
      plain bullets each: what people can now do. Same text as the store's
      release notes. -->
 
+## 0.7.0
+- Health warns when your agents have different versions of the same skill.
+- Health tells you when a global skill hides a project's skill of the same name.
+- Visibility marks those hidden skills in the project's list.
+
 ## 0.6.0
 - Projects is a short list now: click a project to see its skills.
 - Overview shows what your skills cost at the start of every session.
