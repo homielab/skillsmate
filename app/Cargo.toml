@@ -16,7 +16,7 @@ gpui-kit.workspace = true
 sys-locale = "0.3"
 # Installs a newer version from inside the app (feature `self-update`).
 cargo-packager-updater = { version = "0.2.3", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 
 [dev-dependencies]
 skills-core = { workspace = true, features = ["fixture"] }
@@ -31,7 +31,7 @@ objc2-app-kit = { version = "0.3", optional = true, default-features = false, fe
 # The title bar's colour when `SKILLSMATE_THEME` overrides the system (`ui/theme.rs`).
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 # The .exe icon (build.rs). Windows packages are only built on Windows.
 [target.'cfg(windows)'.build-dependencies]
